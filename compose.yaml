@@ -12,6 +12,30 @@ x-app: &app
     ENABLE_USER_REGISTRATION: ${ENABLE_USER_REGISTRATION:-false}
     EMAIL_URL: ${EMAIL_URL:-}
     FRONTEND_ORIGINS: '${FRONTEND_ORIGINS:-["http://localhost:3000"]}'
+    PRODUCTION: ${PRODUCTION:-false}
+    ENABLE_DOCS: ${ENABLE_DOCS:-true}
+    SESSION_TTL_SECONDS: ${SESSION_TTL_SECONDS:-604800}
+    SERVER_WORKERS: ${SERVER_WORKERS:-1}
+    DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+    FILE_STORAGE: ${FILE_STORAGE:-local}
+    S3_BUCKET: ${S3_BUCKET:-erivo}
+    INGEST_MAX_ENVELOPE_BYTES: ${INGEST_MAX_ENVELOPE_BYTES:-20971520}
+    INGEST_MAX_EVENT_BYTES: ${INGEST_MAX_EVENT_BYTES:-1048576}
+    INGEST_MAX_ATTACHMENT_BYTES: ${INGEST_MAX_ATTACHMENT_BYTES:-20971520}
+    INGEST_BUFFER_HIGH_WATERMARK: ${INGEST_BUFFER_HIGH_WATERMARK:-200000}
+    PIPELINE_BATCH_SIZE: ${PIPELINE_BATCH_SIZE:-500}
+    PIPELINE_BATCH_MAX_WAIT_MS: ${PIPELINE_BATCH_MAX_WAIT_MS:-100}
+    PIPELINE_MAX_DELIVERIES: ${PIPELINE_MAX_DELIVERIES:-5}
+    FINGERPRINT_CACHE_SIZE: ${FINGERPRINT_CACHE_SIZE:-50000}
+    STORE_PER_ISSUE_HOURLY: ${STORE_PER_ISSUE_HOURLY:-25}
+    TAG_VALUES_PER_KEY_CAP: ${TAG_VALUES_PER_KEY_CAP:-100}
+    EVENT_RETENTION_DAYS: ${EVENT_RETENTION_DAYS:-90}
+    ISSUE_RETENTION_DAYS: ${ISSUE_RETENTION_DAYS:-180}
+    PARTITION_AHEAD_DAYS: ${PARTITION_AHEAD_DAYS:-7}
+    SOURCEMAP_CACHE_BYTES: ${SOURCEMAP_CACHE_BYTES:-67108864}
+    S3_ENDPOINT:
+    S3_ACCESS_KEY:
+    S3_SECRET_KEY:
   volumes:
     - files:/data
   stop_grace_period: 90s
@@ -22,6 +46,7 @@ x-app: &app
       condition: service_healthy
 services:
   postgres:
+    restart: unless-stopped
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: erivo
@@ -35,6 +60,7 @@ services:
       timeout: 3s
       retries: 30
   valkey:
+    restart: unless-stopped
     image: valkey/valkey:8-alpine
     command: [valkey-server, --appendonly, 'yes', --appendfsync, everysec, --maxmemory-policy, noeviction]
     volumes:
@@ -50,6 +76,12 @@ services:
     restart: 'no'
   api:
     <<: *app
+    healthcheck: &api-health
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     environment:
       <<: *env
       SERVER_ROLE: api
@@ -62,6 +94,12 @@ services:
     restart: unless-stopped
   worker:
     <<: *app
+    healthcheck: &background-health
+      test: [CMD, python, -m, erivo.core.health]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     environment:
       <<: *env
       SERVER_ROLE: worker
@@ -72,6 +110,7 @@ services:
     restart: unless-stopped
   beat:
     <<: *app
+    healthcheck: *background-health
     environment:
       <<: *env
       SERVER_ROLE: beat
@@ -109,6 +148,7 @@ services:
     restart: unless-stopped
   all:
     <<: *app
+    healthcheck: *api-health
     profiles: [single]
     environment:
       <<: *env
