@@ -46,7 +46,7 @@
   "flowStorage": "存储",
   "flowApi": "MCP 工具",
   "quickstartTitle": "发送第一个错误",
-  "quickstartBody": "从仓库启动 Lite 进行本地测试。创建项目并替换示例中的 DSN。",
+  "quickstartBody": "打开 localhost:8000，创建管理员账户，然后使用 DSN 连接项目。",
   "editionsTitle": "选择部署方式",
   "editionStorage": "数据库",
   "editionQueue": "队列",

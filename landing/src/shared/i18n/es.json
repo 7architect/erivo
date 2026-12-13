@@ -46,7 +46,7 @@
   "flowStorage": "Almacenamiento",
   "flowApi": "Herramientas MCP",
   "quickstartTitle": "Envía tu primer error",
-  "quickstartBody": "Inicia Lite desde el repositorio para una prueba local. Crea un proyecto y sustituye el DSN del ejemplo.",
+  "quickstartBody": "Abre localhost:8000, crea tu cuenta de administrador y conecta un proyecto con su DSN.",
   "editionsTitle": "Elige un despliegue",
   "editionStorage": "Base de datos",
   "editionQueue": "Cola",

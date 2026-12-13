@@ -46,7 +46,7 @@
   "flowStorage": "Armazenamento",
   "flowApi": "Ferramentas MCP",
   "quickstartTitle": "Envie seu primeiro erro",
-  "quickstartBody": "Execute o Lite a partir do repositório para um teste local. Crie um projeto e substitua o DSN de exemplo.",
+  "quickstartBody": "Abra localhost:8000, crie sua conta de administrador e conecte um projeto usando o DSN.",
   "editionsTitle": "Escolha a implantação",
   "editionStorage": "Banco de dados",
   "editionQueue": "Fila",

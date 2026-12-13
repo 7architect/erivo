@@ -27,4 +27,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t erivo:smoke .
+      - run: deploy/scripts/smoke-lite.sh erivo:smoke
       - run: deploy/scripts/smoke.sh erivo:smoke
