@@ -7,7 +7,7 @@ import zstandard
 
 from erivo.api.errors import not_found
 from erivo.core.db import Database
-from erivo.domains.events.models import Event
+from erivo.domains.events.models import Attachment, Event
 from erivo.domains.events.redaction import redact_event
 from erivo.domains.events.repository import EventRepository
 from erivo.domains.events.schemas import EventOut
@@ -86,3 +86,15 @@ class EventService:
         decompressed = zstandard.ZstdDecompressor().decompress(payload)
         data = cast("dict[str, Any]", orjson.loads(decompressed))
         return data
+
+    async def attachments(
+        self,
+        user: AuthenticatedUser,
+        organization_ref: str,
+        project_ref: str,
+        event_id: UUID,
+        stream_id: str | None = None,
+    ) -> list[Attachment]:
+        async with self._database.session() as session:
+            project = await ProjectAccess(session).require(user, organization_ref, project_ref)
+            return await EventRepository(session).attachments(project.id, event_id, stream_id)

@@ -17,6 +17,7 @@ from erivo.domains.alerts.repository import DELIVERY_CHANNEL, AlertRepository, O
 from erivo.domains.alerts.schemas import CHANNEL_CREDENTIALS, DeliveryOut, RuleIn, action_id
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.projects.access import ProjectAccess
+from erivo.domains.telemetry.statistics import StatisticsRepository
 
 logger = logging.getLogger(__name__)
 
@@ -238,36 +239,62 @@ class AlertService:
         for rule in rules:
             if event.status == "ignored":
                 continue
-            if not await self._matches(repository, rule, event):
+            if await self._cooling_down(repository, rule, event.issue_id):
                 continue
-            cooldown_key = f"alert:cooldown:{rule.id}:{event.issue_id or 0}"
-            if not await self._redis.set(
-                cooldown_key,
-                "1",
-                nx=True,
-                ex=rule.cooldown,
+            await self._queue_actions(repository, rule, event)
+
+    async def _cooling_down(
+        self, repository: AlertRepository, rule: AlertRule, issue_id: int | None
+    ) -> bool:
+        seconds = (
+            max(rule.cooldown, 60) if rule.kind in {"metric", "event_frequency"} else rule.cooldown
+        )
+        return await repository.cooling_down(
+            rule.id, issue_id, datetime.now(UTC) - timedelta(seconds=seconds)
+        )
+
+    async def _trigger(self, rule: AlertRule, issue_id: int | None) -> None:
+        async with self._database.transaction() as session:
+            repository = AlertRepository(session)
+            current = await repository.get_rule(rule.project_id, rule.id, lock=True)
+            if (
+                not current
+                or not current.is_active
+                or (current.kind, current.window_minutes, current.filters, current.threshold)
+                != (rule.kind, rule.window_minutes, rule.filters, rule.threshold)
             ):
-                continue
-            title = event.title
-            level = event.level
-            if event.kind == "metric":
-                title = title or f"Metric alert: {rule.name}"
-                level = level or "error"
-            payload = {
-                "id": event.id,
-                "project_id": event.project_id,
-                "issue_id": event.issue_id,
-                "kind": event.kind,
-                "title": title,
-                "level": level,
-            }
-            for index, action in enumerate(rule.actions):
-                await repository.insert_delivery(
-                    rule.id,
-                    event.id,
-                    index,
-                    {**payload, DELIVERY_CHANNEL: action_id(rule.id, index, action)},
-                )
+                return
+            if await self._cooling_down(repository, current, issue_id):
+                return
+            event = await repository.triggered_event(current, issue_id)
+            if event is not None:
+                await self._queue_actions(repository, current, event)
+
+    async def _queue_actions(
+        self, repository: AlertRepository, rule: AlertRule, event: OutboxEvent
+    ) -> None:
+        if not await self._matches(repository, rule, event):
+            return
+        title = event.title
+        level = event.level
+        if event.kind == "metric":
+            title = title or f"Metric alert: {rule.name}"
+            level = level or "error"
+        payload = {
+            "id": event.id,
+            "project_id": event.project_id,
+            "issue_id": event.issue_id,
+            "kind": event.kind,
+            "title": title,
+            "level": level,
+        }
+        for index, action in enumerate(rule.actions):
+            await repository.insert_delivery(
+                rule.id,
+                event.id,
+                index,
+                {**payload, DELIVERY_CHANNEL: action_id(rule.id, index, action)},
+            )
 
     async def _matches(
         self,
@@ -331,25 +358,21 @@ class AlertService:
         for rule in rules:
             since = now - timedelta(minutes=rule.window_minutes)
             async with self._database.session() as session:
-                rows = await AlertRepository(session).metric_transactions(
-                    rule.project_id,
-                    since,
+                stats = await StatisticsRepository(session).transactions(
+                    since, project_id=rule.project_id
                 )
-            if not rows:
+            if not stats["count"]:
                 continue
             metric = str(rule.filters.get("metric", "error_rate"))
-            value = _metric_value(metric, rows)
-            if value is None or value < rule.threshold:
-                continue
-            key = f"alert:metric:{rule.id}"
-            if not await self._redis.set(key, "1", nx=True, ex=max(60, rule.cooldown)):
-                continue
-            async with self._database.transaction() as session:
-                await AlertRepository(session).enqueue_outbox(
-                    rule.project_id,
-                    None,
-                    "metric",
-                )
+            value = {
+                "transactions": stats["count"],
+                "error_rate": float(stats["error_rate"]) * 100,
+                "p50_ms": stats["p50_ms"],
+                "p95_ms": stats["p95_ms"],
+                "p99_ms": stats["p99_ms"],
+            }.get(metric)
+            if value is not None and value >= rule.threshold:
+                await self._trigger(rule, None)
 
     async def check_frequency(self) -> None:
         async with self._database.session() as session:
@@ -382,23 +405,7 @@ class AlertService:
                 if sum(int(value or 0) for value in values) < rule.threshold:
                     continue
 
-                trigger_key = f"freq:trigger:{rule.id}:{issue_id or 0}"
-                if not await self._redis.set(
-                    trigger_key,
-                    "1",
-                    nx=True,
-                    ex=max(60, rule.cooldown),
-                ):
-                    continue
-
-                async with self._database.transaction() as session:
-                    repository = AlertRepository(session)
-                    if await repository.issue_not_ignored(issue_id):
-                        await repository.enqueue_outbox(
-                            rule.project_id,
-                            issue_id,
-                            "event_frequency",
-                        )
+                await self._trigger(rule, issue_id)
 
 
 def rule_values(
@@ -435,20 +442,3 @@ def rule_values(
         "window_minutes": body.window_minutes,
         "is_active": body.is_active,
     }
-
-
-def _metric_value(metric: str, rows: list[tuple[int | None, str | None]]) -> float | None:
-    if metric == "transactions":
-        return float(len(rows))
-    if metric == "error_rate":
-        errors = sum(1 for _, status in rows if status and status != "ok")
-        return errors / len(rows) * 100
-    if metric in ("p50_ms", "p95_ms", "p99_ms"):
-        durations = [duration for duration, _ in rows if duration is not None]
-        if not durations:
-            return None
-        ratio = {"p50_ms": 0.5, "p95_ms": 0.95, "p99_ms": 0.99}[metric]
-        ordered = sorted(durations)
-        index = int((len(ordered) - 1) * ratio + 0.5)
-        return float(ordered[min(len(ordered) - 1, index)])
-    return None

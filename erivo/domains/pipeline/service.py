@@ -24,6 +24,7 @@ from erivo.domains.telemetry.ingest import (
     parse_metrics,
     parse_telemetry,
 )
+from erivo.domains.telemetry.models import MetricPoint
 from erivo.domains.telemetry.repository import TelemetryRepository
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ class IngestPipelineService:
         self._cache: LRUCache[IssueKey, int] = LRUCache(maxsize=settings.FINGERPRINT_CACHE_SIZE)
 
     async def persist_batch(self, batch: list[Entry]) -> None:
-        attachments, events, telemetry, metrics = await self._prepare(batch)
+        attachments, events, telemetry = await self._prepare(batch)
 
         async with self._database.transaction() as session:
             repository = PipelineRepository(session)
@@ -73,8 +74,17 @@ class IngestPipelineService:
             await repository.copy_events(records)
             await repository.persist_releases_outcomes(events, projects)
             await repository.insert_attachments(attachments)
-            await TelemetryRepository(session).save(telemetry)
-            await TelemetryRepository(session).save_metrics(metrics)
+            accepted = await repository.reserve_telemetry([entry for entry, _, _ in telemetry])
+            rows: list[TelemetryRecord] = []
+            points: list[MetricPoint] = []
+            for entry, telemetry_rows, metrics in telemetry:
+                key = (entry.project_id, entry.delivery_id)
+                if key in accepted:
+                    accepted.remove(key)
+                    rows.extend(telemetry_rows)
+                    points.extend(metrics)
+            await TelemetryRepository(session).save(rows)
+            await TelemetryRepository(session).save_metrics(points)
 
         self._cache.update(mapping)
         try:
@@ -88,8 +98,7 @@ class IngestPipelineService:
     ) -> tuple[
         list[tuple[Entry, str]],
         list[Normalized],
-        list[TelemetryRecord],
-        list[Any],
+        list[tuple[Entry, list[TelemetryRecord], list[MetricPoint]]],
     ]:
         project_ids = {entry.project_id for entry in batch}
         async with self._database.session() as session:
@@ -108,27 +117,32 @@ class IngestPipelineService:
                 if entry.type == "event"
             )
         )
-        parsed = await asyncio.gather(
+        telemetry = await asyncio.gather(
             *(
-                asyncio.to_thread(parse_telemetry, entry, scrubbers[entry.project_id])
+                asyncio.to_thread(self._decode_telemetry, entry, scrubbers[entry.project_id])
                 for entry in batch
                 if entry.type not in ("event", "attachment")
             )
         )
-        telemetry = [item for item in parsed if item is not None]
-        metric_batches = await asyncio.gather(
-            *(
-                asyncio.to_thread(parse_metrics, entry, scrubbers[entry.project_id])
-                for entry in batch
-                if entry.type == "trace_metric"
-            )
-        )
-        metrics = [item for rows in metric_batches for item in rows]
-        return list(attachments), list(events), telemetry, metrics
+        return list(attachments), list(events), list(telemetry)
+
+    @staticmethod
+    def _decode_telemetry(
+        entry: Entry, scrubber: Scrubber
+    ) -> tuple[Entry, list[TelemetryRecord], list[MetricPoint]]:
+        if entry.type == "trace_metric":
+            points = parse_metrics(entry, scrubber)
+            if not points:
+                raise ValueError("No valid metric samples")
+            return entry, [], points
+        record = parse_telemetry(entry, scrubber)
+        if record is None:
+            raise ValueError("Invalid or unsupported telemetry payload")
+        return entry, [record], []
 
     async def _store_attachment(self, entry: Entry) -> tuple[Entry, str]:
         digest = hashlib.sha256(entry.payload).hexdigest()
-        key = f"attachments/{entry.project_id}/{entry.event_id}/{digest}"
+        key = f"attachments/{entry.project_id}/{entry.event_id}/{entry.delivery_id}/{digest}"
         await self._storage.put(key, entry.payload)
         return entry, key
 
@@ -149,6 +163,7 @@ class IngestPipelineService:
                 users = {event.user_key for event in events if event.user_key}
                 if users:
                     pipe.pfadd(f"users:{issue_id}", *users)
+                    pipe.expire(f"users:{issue_id}", self._settings.ISSUE_RETENTION_DAYS * 86400)
                     pipe.sadd("users:dirty", issue_id)
                 project_id = events[0].entry.project_id
                 for key in (

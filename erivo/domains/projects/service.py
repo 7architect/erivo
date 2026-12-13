@@ -178,6 +178,7 @@ class ProjectService:
         settings: dict[str, Any] | None,
         is_active: bool | None,
         retention_days: int | None,
+        clear_retention: bool = False,
     ) -> Project:
         async with self._database.transaction() as session:
             project = await ProjectAccess(session).require(
@@ -193,6 +194,7 @@ class ProjectService:
                 settings=settings,
                 is_active=is_active,
                 retention_days=retention_days,
+                clear_retention=clear_retention,
             )
             if updated is None:
                 raise not_found()

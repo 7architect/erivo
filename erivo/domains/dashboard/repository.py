@@ -9,7 +9,7 @@ from erivo.domains.events.models import Event
 from erivo.domains.issues.models import Issue
 from erivo.domains.outcomes.models import Outcome
 from erivo.domains.projects.models import Project
-from erivo.domains.telemetry.models import LogRecord, Transaction
+from erivo.domains.telemetry.models import LogRecord
 
 
 class DashboardRepository:
@@ -91,26 +91,6 @@ class DashboardRepository:
         if project_id is not None:
             statement = statement.where(Project.id == project_id)
         return int(await self._session.scalar(statement) or 0)
-
-    async def transactions(
-        self,
-        organization_id: int,
-        project_id: int | None,
-        since: datetime,
-    ) -> list[tuple[int | None, str | None]]:
-        statement = (
-            select(Transaction.duration_ms, Transaction.status)
-            .join(Project, Project.id == Transaction.project_id)
-            .where(
-                Project.organization_id == organization_id,
-                Transaction.started_at >= since,
-            )
-            .limit(20000)
-        )
-        if project_id is not None:
-            statement = statement.where(Project.id == project_id)
-        rows = (await self._session.execute(statement)).all()
-        return [(row[0], row[1]) for row in rows]
 
     async def log_count(
         self,

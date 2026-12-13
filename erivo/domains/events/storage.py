@@ -37,6 +37,12 @@ class LocalStorage:
     async def get(self, key: str) -> bytes:
         return await asyncio.to_thread(self._path(key).read_bytes)
 
+    async def delete(self, key: str) -> None:
+        path = self._path(key)
+        if path != self._root / key:
+            raise ValueError("Invalid deletion path")
+        await asyncio.to_thread(path.unlink, missing_ok=True)
+
 
 class S3Storage:
     def __init__(self, settings: Settings) -> None:
@@ -68,4 +74,10 @@ class S3Storage:
             finally:
                 body.close()
 
-        return await asyncio.to_thread(read)
+        try:
+            return await asyncio.to_thread(read)
+        except self._client.exceptions.NoSuchKey as exc:
+            raise FileNotFoundError(key) from exc
+
+    async def delete(self, key: str) -> None:
+        await asyncio.to_thread(self._client.delete_object, Bucket=self._bucket, Key=key)

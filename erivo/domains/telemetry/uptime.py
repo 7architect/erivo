@@ -1,3 +1,4 @@
+import asyncio
 import time
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -112,17 +113,26 @@ class UptimeService:
 
     async def check_due(self) -> None:
         now = datetime.now(UTC)
-        async with self._database.session() as session:
-            monitors = await TelemetryRepository(session).uptime_monitors()
-        for monitor in monitors:
-            if monitor.last_checked_at is not None:
-                last_checked = monitor.last_checked_at
-                if last_checked.tzinfo is None:
-                    last_checked = last_checked.replace(tzinfo=UTC)
-                next_check = last_checked + timedelta(seconds=monitor.interval_seconds)
-                if next_check > now:
-                    continue
-            await self._check(monitor, now)
+        after = 0
+        while True:
+            async with self._database.session() as session:
+                monitors = await TelemetryRepository(session).uptime_monitors(after=after)
+            if not monitors:
+                return
+            after = monitors[-1].id
+            due = [monitor for monitor in monitors if self._due(monitor, now)]
+            width = 1 if self._settings.lite else 8
+            for offset in range(0, len(due), width):
+                await asyncio.gather(*(self._check(m, now) for m in due[offset : offset + width]))
+
+    @staticmethod
+    def _due(monitor: UptimeMonitor, now: datetime) -> bool:
+        last = monitor.last_checked_at
+        if last is None:
+            return True
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=UTC)
+        return last + timedelta(seconds=monitor.interval_seconds) <= now
 
     async def _check(self, monitor: UptimeMonitor, now: datetime) -> None:
         started = time.perf_counter()
@@ -130,13 +140,14 @@ class UptimeService:
         error = None
         try:
             await self._check_url(monitor.url)
-            response = await self._http.get(
+            async with self._http.stream(
+                "GET",
                 monitor.url,
                 timeout=monitor.timeout_seconds,
                 follow_redirects=False,
-            )
-            if response.status_code == monitor.expected_status:
-                status = "ok"
+            ) as response:
+                if response.status_code == monitor.expected_status:
+                    status = "ok"
         except Exception as exc:
             error = type(exc).__name__
         duration = int((time.perf_counter() - started) * 1000)

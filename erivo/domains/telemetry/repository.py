@@ -26,10 +26,14 @@ class TelemetryRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def uptime_monitors(self, project_id: int | None = None) -> list[UptimeMonitor]:
+    async def uptime_monitors(
+        self, project_id: int | None = None, *, after: int = 0
+    ) -> list[UptimeMonitor]:
         statement = select(UptimeMonitor).order_by(UptimeMonitor.id)
         if project_id is None:
-            statement = statement.where(UptimeMonitor.is_active.is_(True)).limit(50)
+            statement = statement.where(
+                UptimeMonitor.is_active.is_(True), UptimeMonitor.id > after
+            ).limit(50)
         else:
             statement = statement.where(UptimeMonitor.project_id == project_id)
         return list((await self._session.scalars(statement)).all())
@@ -106,20 +110,6 @@ class TelemetryRepository:
         ]
         await self._session.execute(insert_for(self._session, MetricPoint).values(values))
 
-    async def metric_points(
-        self,
-        project_id: int,
-        since: datetime,
-        limit: int = 20000,
-    ) -> list[MetricPoint]:
-        statement = (
-            select(MetricPoint)
-            .where(MetricPoint.project_id == project_id, MetricPoint.timestamp >= since)
-            .order_by(MetricPoint.timestamp.desc())
-            .limit(limit)
-        )
-        return list((await self._session.scalars(statement)).all())
-
     async def metrics(
         self,
         project_id: int,
@@ -181,28 +171,6 @@ class TelemetryRepository:
             .order_by(Transaction.started_at)
         )
         return list((await self._session.scalars(statement)).all())
-
-    async def transaction_summary(
-        self,
-        project_id: int,
-        since: datetime,
-        release: str | None = None,
-        environment: str | None = None,
-    ) -> list[tuple[str, int | None, str | None]]:
-        statement = select(
-            Transaction.name,
-            Transaction.duration_ms,
-            Transaction.status,
-        ).where(
-            Transaction.project_id == project_id,
-            Transaction.started_at >= since,
-        )
-        if release:
-            statement = statement.where(Transaction.release == release)
-        if environment:
-            statement = statement.where(Transaction.environment == environment)
-        rows = (await self._session.execute(statement.limit(20000))).all()
-        return [(row[0], row[1], row[2]) for row in rows]
 
     async def transaction(self, project_id: int, transaction_id: UUID) -> Transaction | None:
         statement = select(Transaction).where(
@@ -349,7 +317,11 @@ class TelemetryRepository:
     async def user_reports_for_issue(self, issue_id: int, limit: int) -> list[UserReport]:
         statement = (
             select(UserReport)
-            .join(Event, Event.event_id == UserReport.event_id)
+            .join(
+                Event,
+                (Event.event_id == UserReport.event_id)
+                & (Event.project_id == UserReport.project_id),
+            )
             .where(Event.issue_id == issue_id)
             .order_by(UserReport.timestamp.desc())
             .limit(limit)

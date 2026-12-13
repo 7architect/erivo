@@ -1,8 +1,8 @@
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatch
 from typing import Any, cast
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydash import get as get_setting
 from sqlalchemy import case, func, select, update
@@ -51,6 +51,36 @@ class PipelineRepository:
         return await ProjectRepository(self._session).lock_many(
             event.entry.project_id for event in events
         )
+
+    async def reserve_telemetry(self, entries: list[Entry]) -> set[tuple[int, str]]:
+        if not entries:
+            return set()
+        identities = {
+            (
+                entry.project_id,
+                uuid5(NAMESPACE_URL, f"erivo/stream/{entry.delivery_id}/{entry.event_id}"),
+            ): entry
+            for entry in entries
+        }
+        rows = [
+            {
+                "project_id": project_id,
+                "event_id": receipt_id,
+                "received_at": datetime.fromtimestamp(entry.received_ms / 1000, UTC),
+            }
+            for (project_id, receipt_id), entry in identities.items()
+        ]
+        statement = (
+            insert_for(self._session, EventReceipt)
+            .values(rows)
+            .on_conflict_do_nothing()
+            .returning(EventReceipt.project_id, EventReceipt.event_id)
+        )
+        inserted = await self._session.execute(statement)
+        return {
+            (row["project_id"], identities[row["project_id"], row["event_id"]].delivery_id)
+            for row in inserted.mappings()
+        }
 
     async def reserve_events(self, events: list[Normalized]) -> list[Normalized]:
         if not events:
@@ -465,7 +495,7 @@ class PipelineRepository:
             {
                 "project_id": entry.project_id,
                 "event_id": UUID(entry.event_id),
-                "stream_id": entry.stream_id,
+                "stream_id": entry.delivery_id,
                 "name": entry.filename,
                 "storage_key": key,
                 "size": len(entry.payload),

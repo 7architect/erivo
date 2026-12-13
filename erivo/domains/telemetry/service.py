@@ -1,7 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
 from uuid import UUID
 
 from erivo.api.errors import DomainError, not_found
@@ -27,6 +26,7 @@ from erivo.domains.telemetry.schemas import (
     ReplaySegmentOut,
     ReplaySummaryOut,
 )
+from erivo.domains.telemetry.statistics import StatisticsRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,38 +119,18 @@ class TelemetryService:
                 organization_ref,
                 project_ref,
             )
-            rows = await TelemetryRepository(session).transaction_summary(
-                project.id,
-                since,
-                release,
-                environment,
+            stats = StatisticsRepository(session)
+            overall = await stats.transactions(
+                since, project_id=project.id, release=release, environment=environment
             )
-        durations = [duration for _, duration, _ in rows if duration is not None]
-        errors = sum(1 for _, _, status in rows if status and status != "ok")
-        by_name: dict[str, list[tuple[int | None, str | None]]] = {}
-        for name, duration, status in rows:
-            by_name.setdefault(name, []).append((duration, status))
-        grouped: list[dict[str, Any]] = [
-            {
-                "name": name,
-                "count": len(items),
-                "p50_ms": _percentile([value for value, _ in items if value is not None], 0.5),
-                "p95_ms": _percentile([value for value, _ in items if value is not None], 0.95),
-                "p99_ms": _percentile([value for value, _ in items if value is not None], 0.99),
-                "error_rate": sum(1 for _, status in items if status and status != "ok")
-                / len(items),
-            }
-            for name, items in by_name.items()
-        ]
-        grouped.sort(key=lambda item: int(item["count"]), reverse=True)
-        return {
-            "count": len(rows),
-            "p50_ms": _percentile(durations, 0.5),
-            "p95_ms": _percentile(durations, 0.95),
-            "p99_ms": _percentile(durations, 0.99),
-            "error_rate": errors / len(rows) if rows else 0.0,
-            "by_name": grouped[:50],
-        }
+            breakdown = await stats.transactions(
+                since,
+                project_id=project.id,
+                release=release,
+                environment=environment,
+                group_names=True,
+            )
+            return overall | breakdown
 
     async def replays(
         self,
@@ -290,27 +270,7 @@ class TelemetryService:
                 organization_ref,
                 project_ref,
             )
-            rows = await TelemetryRepository(session).metric_points(project.id, since)
-        grouped: dict[tuple[str, str, str | None], list[float]] = {}
-        for row in rows:
-            grouped.setdefault((row.name, row.metric_type, row.unit), []).append(row.value)
-        result = [
-            MetricSummaryItemOut(
-                name=name,
-                type=metric_type,
-                unit=unit,
-                count=len(values),
-                sum=sum(values),
-                avg=sum(values) / len(values),
-                min=min(values),
-                max=max(values),
-                p50=_percentile_float(values, 0.5),
-                p95=_percentile_float(values, 0.95),
-            )
-            for (name, metric_type, unit), values in grouped.items()
-        ]
-        result.sort(key=lambda item: item.count, reverse=True)
-        return result
+            return await StatisticsRepository(session).metrics(project.id, since)
 
     async def logs(
         self,
@@ -424,14 +384,6 @@ def _time_page[T](
     return TelemetryPage(items, previous, next_cursor)
 
 
-def _percentile(values: list[int], ratio: float) -> int | None:
-    if not values:
-        return None
-    ordered = sorted(values)
-    index = int((len(ordered) - 1) * ratio + 0.5)
-    return ordered[min(len(ordered) - 1, index)]
-
-
 def _period_seconds(value: str) -> int:
     try:
         number = int(value[:-1])
@@ -442,9 +394,3 @@ def _period_seconds(value: str) -> int:
     except (ValueError, KeyError):
         raise DomainError(400, "invalid_period", "Invalid period") from None
     return seconds
-
-
-def _percentile_float(values: list[float], ratio: float) -> float:
-    ordered = sorted(values)
-    index = int((len(ordered) - 1) * ratio + 0.5)
-    return ordered[min(len(ordered) - 1, index)]
