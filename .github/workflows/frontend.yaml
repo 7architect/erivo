@@ -28,7 +28,7 @@ jobs:
           npm run api:update
           git diff --exit-code -- openapi.json src/shared/api/schema.ts
           npm run build
-      - run: uv run --with playwright==1.56.0 playwright install --with-deps chromium
+      - run: google-chrome --version
       - name: Verify language persistence and first event delivery
         env:
           PUBLIC_URL: http://127.0.0.1:8431
@@ -38,6 +38,7 @@ jobs:
           VALKEY_URL: ""
           DATABASE_URL: sqlite+aiosqlite:///./data/ui.db
           ERIVO_SCREENSHOTS: screenshots
+          CHROMIUM_PATH: /usr/bin/google-chrome
         run: |
           mkdir -p data screenshots
           .venv/bin/python -m erivo run &
