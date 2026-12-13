@@ -38,11 +38,13 @@ export function RegisterPage() {
 
 	const from = getAuthReturn(location.state);
 	const invitation = from.startsWith("/invite?") ? new URLSearchParams(from.slice(8)).get("token") ?? undefined : undefined;
-	const closed = !invitation && options?.registration === false;
+	const setup = options?.setup;
+	const closed = !setup && !invitation && options?.registration === false;
 	const onSubmit = form.handleSubmit(async (values) => {
 		setError(null);
 		try {
-			await sessionApi.register({ ...values, invitation });
+			if (setup) await sessionApi.bootstrap(values);
+			else await sessionApi.register({ ...values, invitation });
 			const issued = await sessionApi.login(values);
 			queryClient.clear();
 			setToken(issued.token);
@@ -50,6 +52,7 @@ export function RegisterPage() {
 			clearAuthReturn();
 			navigate(invitation ? "/" : from, { replace: true });
 		} catch (cause) {
+			if (setup) await queryClient.invalidateQueries({ queryKey: optionsQuery().queryKey });
 			setError(cause);
 		}
 	});
@@ -60,8 +63,8 @@ export function RegisterPage() {
 			<Card className="w-full max-w-sm">
 				<CardHeader className="items-center text-center">
 					<Logo className="mb-2 h-6 w-auto" />
-					<CardTitle><h1>{t("auth.registerTitle")}</h1></CardTitle>
-					<CardDescription>{t(closed ? "security.closed" : invitation ? "security.invited" : "auth.registerDescription")}</CardDescription>
+					<CardTitle><h1>{t(setup ? "setup.title" : "auth.registerTitle")}</h1></CardTitle>
+					<CardDescription>{t(setup ? "setup.description" : closed ? "security.closed" : invitation ? "security.invited" : "auth.registerDescription")}</CardDescription>
 				</CardHeader>
 				{!closed && <CardContent>
 					<form id="register" onSubmit={onSubmit} noValidate>
@@ -89,11 +92,11 @@ export function RegisterPage() {
 				</CardContent>}
 				<CardFooter className="flex-col gap-3">
 					{!closed && <Button type="submit" form="register" className="w-full" disabled={form.formState.isSubmitting}>
-						{t("auth.register")}
+						{t(setup ? "setup.create" : "auth.register")}
 					</Button>}
-					<p className="text-sm text-muted-foreground">
+					{!setup && <p className="text-sm text-muted-foreground">
 						{t("auth.haveAccount")} <Link className="underline" to="/login" state={location.state}>{t("auth.login")}</Link>
-					</p>
+					</p>}
 				</CardFooter>
 			</Card>
 		</main>

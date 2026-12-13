@@ -1065,5 +1065,10 @@
     "days": "Lifetime in days",
     "expired": "Expired",
     "invalidCode": "Enter a new code from your authenticator app."
+  },
+  "setup": {
+    "title": "Welcome to Erivo Lite",
+    "description": "Create your administrator account. Only invited users can join after setup.",
+    "create": "Create administrator"
   }
 }

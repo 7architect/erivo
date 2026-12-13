@@ -1065,5 +1065,10 @@
     "days": "Validade em dias",
     "expired": "Expirado",
     "invalidCode": "Digite um novo código do aplicativo autenticador."
+  },
+  "setup": {
+    "title": "Boas-vindas ao Erivo Lite",
+    "description": "Crie sua conta de administrador. Depois, o cadastro será permitido apenas por convite.",
+    "create": "Criar administrador"
   }
 }

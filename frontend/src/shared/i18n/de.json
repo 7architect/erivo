@@ -1065,5 +1065,10 @@
     "days": "Gültigkeitsdauer in Tagen",
     "expired": "Abgelaufen",
     "invalidCode": "Gib einen neuen Code aus deiner Authentifikator-App ein."
+  },
+  "setup": {
+    "title": "Willkommen bei Erivo Lite",
+    "description": "Erstellen Sie Ihr Administratorkonto. Anschließend ist die Registrierung nur auf Einladung möglich.",
+    "create": "Administratorkonto erstellen"
   }
 }

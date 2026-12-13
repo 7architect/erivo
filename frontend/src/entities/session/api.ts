@@ -44,6 +44,7 @@ export const sessionApi = {
 	disableFactor: (password: string, code: string) =>
 		unwrap(apiClient.POST("/api/0/auth/security/disable/", { body: { password, code } })),
 	login: (body: Credentials) => unwrap(apiClient.POST("/api/0/auth/login/", { body })),
+	bootstrap: (body: Credentials) => unwrap(apiClient.POST("/api/0/auth/bootstrap/", { body })),
 	register: (body: { email: string; password: string; invitation?: string }) => unwrap(apiClient.POST("/api/0/auth/register/", { body })),
 	logout: () => unwrap(apiClient.POST("/api/0/auth/logout/")),
 	createToken: (name: string, scopes: ApiTokenScope[], expires_in_days: number) =>
