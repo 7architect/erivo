@@ -31,3 +31,9 @@ class EventOut(BaseModel):
             release=event.release,
             environment=event.environment,
         )
+
+
+class AttachmentOut(BaseModel):
+    id: str
+    name: str
+    size: int

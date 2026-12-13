@@ -17,16 +17,10 @@ export function EditionsSection() {
           </thead>
           <tbody>
             <tr>
-              <th>{t("editionStack")}</th>
-              <td>{t("liteStack")}</td>
-              <td>{t("proStack")}</td>
-              <td>{t("duckStack")}</td>
-            </tr>
-            <tr>
               <th>{t("editionStorage")}</th>
               <td>{"SQLite"}</td>
               <td>{"PostgreSQL 17"}</td>
-              <td>{"PostgreSQL 17 and DuckDB"}</td>
+              <td>{"PostgreSQL 17 + DuckDB"}</td>
             </tr>
             <tr>
               <th>{t("editionQueue")}</th>

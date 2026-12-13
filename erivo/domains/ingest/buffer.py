@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import time
 from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 from redis.asyncio import Redis
 from redis.exceptions import ResponseError
@@ -24,6 +24,15 @@ return 1
 """
 
 
+MOVE_TO_DEAD = """
+local p = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
+if #p == 0 or p[1][2] ~= ARGV[3] then return 0 end
+redis.call('XADD', KEYS[2], '*', unpack(ARGV, 4))
+redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+return redis.call('XDEL', KEYS[1], ARGV[2])
+"""
+
+
 @dataclass(frozen=True, slots=True)
 class Entry:
     project_id: int
@@ -34,6 +43,11 @@ class Entry:
     payload: bytes
     filename: str = ""
     stream_id: str = ""
+    original_id: str = ""
+
+    @property
+    def delivery_id(self) -> str:
+        return self.original_id or self.stream_id
 
     def fields(self) -> dict[str, str | int | bytes]:
         return {
@@ -57,6 +71,7 @@ class Entry:
             payload=fields[b"d"],
             filename=fields.get(b"fn", b"").decode(),
             stream_id=identifier.decode(),
+            original_id=fields.get(b"origin", b"").decode(),
         )
 
 
@@ -120,7 +135,7 @@ class ValkeyStreamBuffer:
                 self._consumer,
                 {STREAM: ">"},
                 count=max_items,
-                block=max_wait,
+                block=max(1, max_wait),
             ),
         )
         entries: list[Entry] = []
@@ -143,22 +158,23 @@ class ValkeyStreamBuffer:
         if not raw_entries:
             return []
 
-        pending = await self._redis.xpending_range(
-            STREAM,
-            GROUP,
-            min="-",
-            max="+",
-            count=count,
-        )
+        async with self._redis.pipeline(transaction=False) as pipe:
+            for identifier, _ in raw_entries:
+                message_id = identifier.decode()
+                pipe.xpending_range(STREAM, GROUP, min=message_id, max=message_id, count=1)
+            statuses = await pipe.execute()
         attempts = {
-            cast("bytes", item["message_id"]).decode(): int(item["times_delivered"])
-            for item in pending
+            row["message_id"].decode(): int(row["times_delivered"])
+            for status in statuses
+            for row in status
+            if row["consumer"].decode() == self._consumer
         }
-
         entries: list[Entry] = []
         for identifier, fields in raw_entries:
             entry = Entry.from_stream(identifier, fields)
-            delivered = attempts.get(entry.stream_id, 1)
+            delivered = attempts.get(entry.stream_id)
+            if delivered is None:
+                continue
             if delivered > max_deliveries:
                 await self.dead(entry, "max deliveries", delivered)
             else:
@@ -175,12 +191,15 @@ class ValkeyStreamBuffer:
             await pipe.execute()
 
     async def dead(self, entry: Entry, error: str, attempts: int = 1) -> None:
-        payload = entry.fields() | {"error": error[:500], "attempts": attempts}
-        async with self._redis.pipeline(transaction=True) as pipe:
-            pipe.xadd(DEAD, cast("dict[Any, Any]", payload))
-            pipe.xack(STREAM, GROUP, entry.stream_id)
-            pipe.xdel(STREAM, entry.stream_id)
-            await pipe.execute()
+        payload = entry.fields() | {
+            "error": error[:500],
+            "attempts": attempts,
+            "origin": entry.delivery_id,
+        }
+        arguments: list[str | int | bytes] = [GROUP, entry.stream_id, self._consumer]
+        for field, value in payload.items():
+            arguments.extend((field, value))
+        await self._redis.eval(MOVE_TO_DEAD, 2, STREAM, DEAD, *arguments)
 
     async def stats(self) -> dict[str, int]:
         async with self._redis.pipeline(transaction=False) as pipe:

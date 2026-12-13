@@ -1,15 +1,28 @@
 import re
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import delete, select, text, tuple_
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.core.db import Database
 from erivo.core.settings import Settings
-from erivo.core.sql import for_update, is_sqlite
+from erivo.core.sql import is_sqlite
 from erivo.domains.alerts.models import AlertDelivery, NotificationOutbox
-from erivo.domains.events.models import Event, EventReceipt
+from erivo.domains.events.models import Attachment, Event, EventReceipt
+from erivo.domains.events.storage import LocalStorage, S3Storage
 from erivo.domains.issues.models import Issue, IssueStatBucket
 from erivo.domains.outcomes.models import Outcome
+from erivo.domains.projects.models import Project
+from erivo.domains.telemetry.models import (
+    CheckIn,
+    LogRecord,
+    MetricPoint,
+    ProfileRecord,
+    ReplaySegment,
+    Session,
+    Transaction,
+    UserReport,
+)
 
 PARTITION = re.compile(r"^events_(\d{8})$")
 
@@ -32,9 +45,10 @@ class PartitionManager:
             if is_sqlite(check):
                 return
         today = datetime.now(UTC).date()
-        cutoff = today - timedelta(days=self._settings.EVENT_RETENTION_DAYS)
         async with self._database.transaction() as session:
             await session.execute(text("SELECT pg_advisory_xact_lock(850123)"))
+            longest = await session.scalar(select(func.max(Project.retention_days)))
+            cutoff = today - timedelta(days=max(longest or 0, self._settings.EVENT_RETENTION_DAYS))
             for day in partition_days(today, self._settings.PARTITION_AHEAD_DAYS):
                 name = partition_name(day)
                 end = day + timedelta(days=1)
@@ -64,43 +78,89 @@ class PartitionManager:
 
     async def cleanup(self) -> None:
         now = datetime.now(UTC)
-        event_cutoff = now - timedelta(days=self._settings.EVENT_RETENTION_DAYS)
-        issue_cutoff = now - timedelta(days=self._settings.ISSUE_RETENTION_DAYS)
+        days = func.coalesce(Project.retention_days, self._settings.EVENT_RETENTION_DAYS)
+        async with self._database.session() as session:
+            periods = list(await session.scalars(select(days).distinct()))
+        for period in periods:
+            async with self._database.transaction() as session:
+                expired = await self._expire_period(session, now, period)
+            if expired:
+                await self._remove_files(expired)
 
+        issue_cutoff = now - timedelta(days=self._settings.ISSUE_RETENTION_DAYS)
         async with self._database.transaction() as session:
-            if is_sqlite(session):
-                await session.execute(delete(Event).where(Event.received_at < event_cutoff))
-            await session.execute(
-                delete(EventReceipt).where(
-                    tuple_(EventReceipt.project_id, EventReceipt.event_id).in_(
-                        for_update(
-                            select(EventReceipt.project_id, EventReceipt.event_id)
-                            .where(EventReceipt.received_at < event_cutoff)
-                            .limit(1000),
-                            session,
-                            skip_locked=True,
-                        )
-                    )
-                )
-            )
-            await session.execute(
-                delete(IssueStatBucket).where(
-                    tuple_(IssueStatBucket.issue_id, IssueStatBucket.bucket).in_(
-                        for_update(
-                            select(IssueStatBucket.issue_id, IssueStatBucket.bucket)
-                            .where(IssueStatBucket.bucket < event_cutoff)
-                            .limit(1000),
-                            session,
-                            skip_locked=True,
-                        )
-                    )
-                )
-            )
-            await session.execute(delete(Outcome).where(Outcome.bucket < event_cutoff))
-            await session.execute(delete(Issue).where(Issue.last_seen < issue_cutoff))
             await session.execute(
                 delete(AlertDelivery).where(AlertDelivery.created_at < issue_cutoff)
             )
             await session.execute(
                 delete(NotificationOutbox).where(NotificationOutbox.processed_at < issue_cutoff)
             )
+
+    async def _expire_period(self, session: AsyncSession, now: datetime, days: int) -> set[str]:
+        projects = select(Project.id).where(
+            func.coalesce(Project.retention_days, self._settings.EVENT_RETENTION_DAYS) == days
+        )
+        cutoff = now - timedelta(days=days)
+        issue_cutoff = now - timedelta(days=max(days, self._settings.ISSUE_RETENTION_DAYS))
+        for model in (
+            LogRecord,
+            CheckIn,
+            Session,
+            ProfileRecord,
+            Transaction,
+            UserReport,
+            MetricPoint,
+            ReplaySegment,
+            EventReceipt,
+            Event,
+        ):
+            await session.execute(
+                delete(model)
+                .where(model.project_id.in_(projects), model.received_at < cutoff)
+                .execution_options(synchronize_session=False)
+            )
+        await session.execute(
+            delete(Outcome).where(Outcome.project_id.in_(projects), Outcome.bucket < cutoff)
+        )
+        await session.execute(
+            delete(IssueStatBucket).where(
+                IssueStatBucket.issue_id.in_(
+                    select(Issue.id).where(Issue.project_id.in_(projects))
+                ),
+                IssueStatBucket.bucket < cutoff,
+            )
+        )
+        await session.execute(
+            delete(Issue).where(
+                Issue.project_id.in_(projects),
+                Issue.last_seen < issue_cutoff,
+                ~select(Event.issue_id).where(Event.issue_id == Issue.id).exists(),
+            )
+        )
+        stream_cutoff = f"{int(cutoff.timestamp() * 1000)}-0"
+        expired = (
+            delete(Attachment)
+            .where(
+                Attachment.project_id.in_(projects),
+                func.substr(Attachment.stream_id, 14, 1) == "-",
+                Attachment.stream_id < stream_cutoff,
+            )
+            .returning(Attachment.storage_key)
+        )
+        return set(await session.scalars(expired))
+
+    async def _remove_files(self, keys: set[str]) -> None:
+        storage = (
+            LocalStorage(self._settings.FILE_STORAGE_PATH)
+            if self._settings.FILE_STORAGE == "local"
+            else S3Storage(self._settings)
+        )
+        pending = list(keys)
+        for start in range(0, len(pending), 500):
+            batch = pending[start : start + 500]
+            async with self._database.session() as session:
+                live = select(Attachment.storage_key).where(Attachment.storage_key.in_(batch))
+                referenced = set(await session.scalars(live))
+            for key in batch:
+                if key not in referenced and key.startswith("attachments/"):
+                    await storage.delete(key)

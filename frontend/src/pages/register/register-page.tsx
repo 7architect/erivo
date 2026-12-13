@@ -1,11 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router";
 import { z } from "zod";
-import { meQuery, sessionApi } from "@/entities/session";
+import { LanguageSwitch } from "@/components/language-switch";
+import { meQuery, optionsQuery, sessionApi } from "@/entities/session";
 import { ErrorAlert } from "@/components/error-alert";
 import { clearAuthReturn, getAuthReturn } from "@/shared/lib/auth-return";
 import { setToken } from "@/shared/api/token";
@@ -28,22 +29,26 @@ export function RegisterPage() {
 	const navigate = useNavigate();
 	const location = useLocation();
 	const queryClient = useQueryClient();
+	const { data: options } = useQuery(optionsQuery());
 	const [error, setError] = useState<unknown>(null);
 	const form = useForm<FormValues>({
 		resolver: zodResolver(schema),
 		defaultValues: { email: "", password: "" },
 	});
 
+	const from = getAuthReturn(location.state);
+	const invitation = from.startsWith("/invite?") ? new URLSearchParams(from.slice(8)).get("token") ?? undefined : undefined;
+	const closed = !invitation && options?.registration === false;
 	const onSubmit = form.handleSubmit(async (values) => {
 		setError(null);
 		try {
-			await sessionApi.register(values);
+			await sessionApi.register({ ...values, invitation });
 			const issued = await sessionApi.login(values);
+			queryClient.clear();
 			setToken(issued.token);
 			await queryClient.fetchQuery(meQuery());
-			const from = getAuthReturn(location.state);
 			clearAuthReturn();
-			navigate(from, { replace: true });
+			navigate(invitation ? "/" : from, { replace: true });
 		} catch (cause) {
 			setError(cause);
 		}
@@ -51,14 +56,14 @@ export function RegisterPage() {
 
 	return (
 		<main className="relative flex min-h-svh items-center justify-center p-4 pt-16 sm:pt-4">
-			<ThemeSwitch className="absolute top-4 right-4" />
+			<div className="absolute top-4 right-4 flex gap-2"><LanguageSwitch /><ThemeSwitch /></div>
 			<Card className="w-full max-w-sm">
 				<CardHeader className="items-center text-center">
 					<Logo className="mb-2 h-6 w-auto" />
 					<CardTitle><h1>{t("auth.registerTitle")}</h1></CardTitle>
-					<CardDescription>{t("auth.registerDescription")}</CardDescription>
+					<CardDescription>{t(closed ? "security.closed" : invitation ? "security.invited" : "auth.registerDescription")}</CardDescription>
 				</CardHeader>
-				<CardContent>
+				{!closed && <CardContent>
 					<form id="register" onSubmit={onSubmit} noValidate>
 						<FieldGroup>
 							<Field>
@@ -81,11 +86,11 @@ export function RegisterPage() {
 							<ErrorAlert error={error} />
 						</div>
 					</form>
-				</CardContent>
+				</CardContent>}
 				<CardFooter className="flex-col gap-3">
-					<Button type="submit" form="register" className="w-full" disabled={form.formState.isSubmitting}>
+					{!closed && <Button type="submit" form="register" className="w-full" disabled={form.formState.isSubmitting}>
 						{t("auth.register")}
-					</Button>
+					</Button>}
 					<p className="text-sm text-muted-foreground">
 						{t("auth.haveAccount")} <Link className="underline" to="/login" state={location.state}>{t("auth.login")}</Link>
 					</p>

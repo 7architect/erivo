@@ -91,12 +91,12 @@
   min-width: 0;
 }
 
-@media (min-width: 832px) {
+@media (min-width: 1050px) {
   .site-header-nav { display: block; }
   .site-header-menu { display: none; }
 }
 
-@media (max-width: 359px) {
+@media (max-width: 435px) {
   .site-header-github-label { display: none; }
 }
 
@@ -116,7 +116,7 @@
 .flow-list {
   display: grid;
   gap: 20px;
-  margin: 0;
+  margin: 40px 0 0;
   padding: 0;
   list-style: none;
 }
@@ -264,4 +264,28 @@
   .dashboard-feature {
     grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   }
+}
+
+.language-picker { position: relative; }
+.language-picker > div {
+  position: absolute;
+  right: -40px;
+  top: 54px;
+  padding: 8px;
+  border-radius: 16px;
+  background: #0b1220;
+  box-shadow: 0 12px 40px #0008;
+  border: 1px solid #fff2;
+  min-width: 174px;
+}
+.language-picker a { display: block; padding: 7px 12px; border-radius: 10px; }
+.language-picker a:hover, .language-picker a[aria-current] { color: #b6deff; background: #2e76ee30; }
+.preview-tab { cursor: pointer; color: #bbceec; font-size: .85rem; padding: .5rem .85rem; border-radius: 30px; }
+.preview-tab:hover, .preview-tab[aria-pressed=true] { color: white; background: #ffffff19; }
+.shot { aspect-ratio: 1440/1040; object-fit: cover; object-position: top left; }
+#features .bento:has(.ui) { min-height: 450px; }
+@media (max-width: 430px) {
+  #features .bento:has(.ui) { min-height: 500px; }
+  .site-header-brand img { width: 96px; }
+  .site-header-actions .btn { padding-inline: 8px; }
 }

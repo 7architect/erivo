@@ -1,0 +1,21 @@
+groups:
+  - name: erivo
+    rules:
+      - alert: ErivoApiUnavailable
+        expr: up{job="erivo"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: Check Erivo API health and Prometheus authorization
+      - alert: ErivoIngestLag
+        expr: erivo_stream_lag_ms{job="erivo"} > 60000
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Oldest outstanding event is over one minute old
+      - alert: ErivoDeadLetters
+        expr: erivo_stream_dead{job="erivo"} > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Inspect Erivo worker logs and dead letters

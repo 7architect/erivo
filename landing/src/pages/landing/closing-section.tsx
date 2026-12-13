@@ -1,15 +1,20 @@
 import { useLanding } from "./use-landing";
 
 export function ClosingSection() {
-  const { repo, t } = useLanding();
+  const { guides, t } = useLanding();
   return (
-    <section className="relative overflow-hidden py-28 text-center" style={{"background": "radial-gradient(ellipse at 50% 100%,rgba(7,104,255,.28),transparent 65%)"}}>
-      <div className="mx-auto max-w-[760px] px-5">
-        <h2 className="h-sec metal">{t("closingTitle")}<br />{t("closingSubtitle")}</h2>
-        <div className="mt-9 flex flex-wrap justify-center gap-3">
-          <a className="btn btn-glow rounded-full min-h-11 px-8" href={repo}>{t("githubAction")}</a>
-          <a className="btn btn-ghost glass rounded-full min-h-11 px-8" href="#quickstart">{t("quickstartNav")}</a>
-        </div>
+    <section className="mx-auto max-w-[760px] px-5 py-20">
+      <h2 className="h-sec metal mb-10">{t("faq")}</h2>
+      {(["faqSdk", "faqPrice"] as const).map(question => (
+        <details key={question} className="border-t border-white/15 py-5">
+          <summary className="cursor-pointer text-lg text-base-content">{t(question)}</summary>
+          <p className="mt-4">{t(`${question}Answer`)}</p>
+        </details>
+      ))}
+      <div className="mt-10 flex flex-wrap gap-6 text-accent">
+        <a href={guides + "docs/migration/"}>{t("migration")} →</a>
+        <a href={guides + "benchmarks/"}>{t("performanceNav")} →</a>
+        <a href={guides + "docs/production/"}>{t("production")} →</a>
       </div>
     </section>
   );

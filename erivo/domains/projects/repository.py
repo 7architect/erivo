@@ -71,6 +71,7 @@ class ProjectRepository:
         settings: dict[str, Any] | None,
         is_active: bool | None,
         retention_days: int | None,
+        clear_retention: bool = False,
     ) -> Project | None:
         values: dict[str, Any] = {}
         if name is not None:
@@ -81,7 +82,7 @@ class ProjectRepository:
             values["settings"] = settings
         if is_active is not None:
             values["is_active"] = is_active
-        if retention_days is not None:
+        if retention_days is not None or clear_retention:
             values["retention_days"] = retention_days
         if not values:
             return await self._session.get(Project, project_id)

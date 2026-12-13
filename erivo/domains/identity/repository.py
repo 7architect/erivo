@@ -4,7 +4,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.domains.identity.entities import AuthenticatedUser
-from erivo.domains.identity.models import ApiToken, User
+from erivo.domains.identity.models import ApiToken, Authenticator, User
 
 
 class IdentityRepository:
@@ -100,3 +100,47 @@ class IdentityRepository:
     async def list_tokens(self, user_id: int) -> list[ApiToken]:
         statement = select(ApiToken).where(ApiToken.user_id == user_id).order_by(ApiToken.id)
         return list((await self._session.scalars(statement)).all())
+
+    async def lock_user(self, user_id: int, password_hash: str) -> bool:
+        statement = (
+            update(User)
+            .where(
+                User.id == user_id, User.password_hash == password_hash, User.is_active.is_(True)
+            )
+            .values(password_hash=password_hash)
+            .returning(User.id)
+        )
+        return await self._session.scalar(statement) is not None
+
+    async def reset_password(self, user_id: int, new_hash: str) -> None:
+        await self._session.execute(
+            update(User).where(User.id == user_id).values(password_hash=new_hash)
+        )
+        await self._session.execute(delete(ApiToken).where(ApiToken.user_id == user_id))
+
+    async def end_sessions(self, user_id: int, keep: int | None = None) -> None:
+        rows = await self.list_tokens(user_id)
+        ids = [row.id for row in rows if row.scopes == ["*"] and row.id != keep]
+        if ids:
+            await self._session.execute(delete(ApiToken).where(ApiToken.id.in_(ids)))
+
+    async def authenticator(self, user_id: int) -> Authenticator | None:
+        return await self._session.get(Authenticator, user_id)
+
+    async def add_factor(self, user_id: int, encrypted: str, counter: int) -> None:
+        self._session.add(
+            Authenticator(user_id=user_id, encrypted_secret=encrypted, last_counter=counter)
+        )
+        await self._session.flush()
+
+    async def delete_factor(self, user_id: int) -> None:
+        await self._session.execute(delete(Authenticator).where(Authenticator.user_id == user_id))
+
+    async def use_counter(self, user_id: int, counter: int) -> bool:
+        statement = (
+            update(Authenticator)
+            .where(Authenticator.user_id == user_id, Authenticator.last_counter < counter)
+            .values(last_counter=counter)
+            .returning(Authenticator.user_id)
+        )
+        return await self._session.scalar(statement) is not None

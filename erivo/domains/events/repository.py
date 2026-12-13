@@ -3,7 +3,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from erivo.domains.events.models import Event
+from erivo.domains.events.models import Attachment, Event
 
 
 class EventRepository:
@@ -40,3 +40,13 @@ class EventRepository:
             .limit(1)
         )
         return await self._session.scalar(statement)
+
+    async def attachments(
+        self, project_id: int, event_id: UUID, stream_id: str | None
+    ) -> list[Attachment]:
+        statement = select(Attachment).where(
+            Attachment.project_id == project_id, Attachment.event_id == event_id
+        )
+        if stream_id is not None:
+            statement = statement.where(Attachment.stream_id == stream_id)
+        return list((await self._session.scalars(statement.order_by(Attachment.stream_id))).all())

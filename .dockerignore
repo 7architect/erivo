@@ -15,3 +15,10 @@ erivo/static
 .idea
 speed-test
 design
+
+landing
+docs
+deploy
+frontend/.env*
+**/node_modules
+**/.env.*

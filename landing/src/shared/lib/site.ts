@@ -1,12 +1,19 @@
-import { defaultLanguage, type Language } from "@/shared/i18n";
+import { defaultLanguage, supportedLanguages, type Language } from "@/shared/i18n";
 
 export const repositoryUrl = "https://github.com/yaroslavlky/erivo";
 
-export const localePaths = { en: "", ru: "ru/" } satisfies Record<Language, string>;
-export const localeEntries = { index: defaultLanguage, "ru/index": "ru" } as const;
+export function localePath(language: Language) {
+  return language === defaultLanguage ? "" : language.toLowerCase() + "/";
+}
+
+export const localeEntries = Object.fromEntries(
+  supportedLanguages.map(language => [localePath(language) + "index", language]),
+);
 
 export function localeUrls(base: URL) {
-	return { en: new URL(localePaths.en, base).href, ru: new URL(localePaths.ru, base).href };
+  return Object.fromEntries(
+    supportedLanguages.map(language => [language, new URL(localePath(language), base).href]),
+  );
 }
 
 export function localeAssetPrefix(language: Language) {

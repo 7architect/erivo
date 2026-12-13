@@ -1,0 +1,10 @@
+errors.example.org {
+    @private path /metrics /metrics/*
+    respond @private 404
+    request_body {
+        max_size 100MB
+    }
+    reverse_proxy 127.0.0.1:8000 {
+        flush_interval -1
+    }
+}

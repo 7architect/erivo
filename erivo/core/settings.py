@@ -1,12 +1,14 @@
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
+    PRODUCTION: bool = False
     SECRET_KEY: str = "development-only-change-me"
     PUBLIC_URL: str = "http://localhost:8000"
 
@@ -36,8 +38,7 @@ class Settings(BaseSettings):
     INGEST_MAX_ENVELOPE_BYTES: int = 20 * 1024 * 1024
     INGEST_MAX_EVENT_BYTES: int = 1024 * 1024
     INGEST_MAX_ATTACHMENT_BYTES: int = 20 * 1024 * 1024
-    INGEST_BUFFER_HIGH_WATERMARK: int = 200000
-    INGEST_BUFFER_HARD_MAXLEN: int = 500000
+    INGEST_BUFFER_HIGH_WATERMARK: int = Field(default=200000, ge=1)
 
     PIPELINE_BATCH_SIZE: int = Field(default=500, ge=1)
     PIPELINE_BATCH_MAX_WAIT_MS: int = Field(default=100, ge=0)
@@ -63,4 +64,24 @@ class Settings(BaseSettings):
     def validate_analytics(self) -> "Settings":
         if self.lite and self.ANALYTICS_ENGINE == "duckdb":
             raise ValueError("ANALYTICS_ENGINE=duckdb is not supported with SQLite")
+        return self
+
+    @model_validator(mode="after")
+    def validate_production(self) -> "Settings":
+        if not self.PRODUCTION:
+            return self
+        url = urlsplit(self.PUBLIC_URL)
+        if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
+            raise ValueError("Use an HTTPS origin for PUBLIC_URL in production")
+        if url.path not in ("", "/"):
+            raise ValueError("PUBLIC_URL must have no subpath")
+        if len(self.SECRET_KEY.strip()) < 32:
+            raise ValueError("Generate a long random SECRET_KEY for production")
+        if self.lite or not self.VALKEY_URL:
+            raise ValueError("PostgreSQL and Valkey are required for production")
+        password = urlsplit(self.DATABASE_URL).password
+        if not password or password == "erivo":
+            raise ValueError("Configure a non-default database password for production")
+        if self.ALLOW_PRIVATE_WEBHOOKS or "*" in self.FRONTEND_ORIGINS:
+            raise ValueError("Restrict outbound requests and frontend origins for production")
         return self

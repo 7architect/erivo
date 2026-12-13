@@ -17,6 +17,7 @@ from erivo.api.errors import DomainError
 from erivo.api.live import LiveService
 from erivo.core.crypto import SecretBox
 from erivo.core.db import Database
+from erivo.core.health import report_health
 from erivo.core.settings import Settings
 from erivo.core.valkey import create_valkey
 from erivo.domains.alerts.service import AlertService
@@ -53,6 +54,9 @@ class TaskSupervisor:
 
     def start(self, coroutine: Coroutine[Any, Any, None], name: str) -> None:
         self._tasks.append(asyncio.create_task(coroutine, name=name))
+
+    def monitor(self, database: Database, redis: Redis) -> None:
+        self.start(report_health(tuple(self._tasks), database, redis), "heartbeat")
 
     async def stop(self) -> None:
         for task in self._tasks:
@@ -376,6 +380,9 @@ async def running(container: AsyncContainer) -> AsyncIterator[AsyncContainer]:
                 ),
                 "lite-maintenance",
             )
+
+        if role in ("worker", "beat"):
+            supervisor.monitor(await container.get(Database), await container.get(Redis))
 
         yield container
     finally:

@@ -14,7 +14,6 @@ from erivo.domains.alerts.models import (
 from erivo.domains.issues.models import Issue, IssueTagValue
 from erivo.domains.organizations.models import Organization
 from erivo.domains.projects.models import Project
-from erivo.domains.telemetry.models import Transaction
 
 DELIVERY_CHANNEL = "_channel_id"
 
@@ -293,21 +292,18 @@ class AlertRepository:
         )
         return list((await self._session.scalars(statement)).all())
 
-    async def metric_transactions(
-        self,
-        project_id: int,
-        since: datetime,
-    ) -> list[tuple[int | None, str | None]]:
+    async def cooling_down(self, rule_id: int, issue_id: int | None, since: datetime) -> bool:
         statement = (
-            select(Transaction.duration_ms, Transaction.status)
+            select(AlertDelivery.id)
+            .join(NotificationOutbox, NotificationOutbox.id == AlertDelivery.outbox_id)
             .where(
-                Transaction.project_id == project_id,
-                Transaction.started_at >= since,
+                AlertDelivery.rule_id == rule_id,
+                AlertDelivery.created_at >= since,
+                NotificationOutbox.issue_id == issue_id,
             )
-            .limit(20000)
+            .limit(1)
         )
-        rows = (await self._session.execute(statement)).all()
-        return [(row[0], row[1]) for row in rows]
+        return await self._session.scalar(statement) is not None
 
     async def frequency_rules(self) -> list[AlertRule]:
         statement = (
@@ -320,23 +316,21 @@ class AlertRepository:
         )
         return list((await self._session.scalars(statement)).all())
 
-    async def issue_not_ignored(self, issue_id: int | None) -> bool:
-        if issue_id is None:
-            return True
-        statement = select(Issue.status).where(Issue.id == issue_id)
-        status = await self._session.scalar(statement)
-        return status is not None and status != "ignored"
-
-    async def enqueue_outbox(
-        self,
-        project_id: int,
-        issue_id: int | None,
-        kind: str,
-    ) -> None:
-        await self._session.execute(
-            insert_for(self._session, NotificationOutbox).values(
-                project_id=project_id,
-                issue_id=issue_id,
-                kind=kind,
+    async def triggered_event(self, rule: AlertRule, issue_id: int | None) -> OutboxEvent | None:
+        title = level = status = ""
+        if issue_id is not None:
+            issue = await self._session.scalar(
+                select(Issue).where(Issue.id == issue_id, Issue.project_id == rule.project_id)
             )
+            if issue is None or issue.status == "ignored":
+                return None
+            title, level, status = issue.title, issue.level, issue.status
+        event = NotificationOutbox(
+            project_id=rule.project_id,
+            issue_id=issue_id,
+            kind=rule.kind,
+            processed_at=datetime.now(UTC),
         )
+        self._session.add(event)
+        await self._session.flush()
+        return OutboxEvent(event.id, rule.project_id, issue_id, rule.kind, title, level, status)

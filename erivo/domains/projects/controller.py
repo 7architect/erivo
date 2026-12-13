@@ -157,6 +157,7 @@ async def update_project(
         settings=body.settings,
         is_active=body.is_active,
         retention_days=body.retention_days,
+        clear_retention="retention_days" in body.model_fields_set and body.retention_days is None,
     )
     return project_out(updated)
 

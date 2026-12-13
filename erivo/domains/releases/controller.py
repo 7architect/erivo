@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import Annotated, Any, cast
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
@@ -24,12 +25,16 @@ from erivo.domains.releases.service import MAX_CHUNK_BYTES, MAX_FILE_BYTES, Rele
 router = APIRouter(route_class=DishkaRoute, tags=["releases"])
 
 
+def release_timestamp(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
 def release_out(release: Release, projects: list[Project]) -> ReleaseOut:
     return ReleaseOut(
         version=release.version,
         ref=release.ref,
-        dateCreated=release.date_created,
-        dateReleased=release.date_released,
+        dateCreated=release_timestamp(release.date_created),
+        dateReleased=release_timestamp(release.date_released) if release.date_released else None,
         projects=[
             ProjectRefOut(id=project.id, slug=project.slug, name=project.name)
             for project in projects

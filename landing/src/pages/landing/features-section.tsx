@@ -1,7 +1,7 @@
 import { useLanding } from "./use-landing";
 
 export function FeaturesSection() {
-  const { assets, language, t } = useLanding();
+  const { assets, screenshot, t } = useLanding();
   return (
     <section id="features" className="mx-auto max-w-[1200px] px-5 md:px-8 py-20 md:py-[120px]">
       <h2 className="h-sec text-center">{t("featuresTitle")}<br /><span className="metal">{t("featuresSubtitle")}</span></h2>
@@ -35,7 +35,7 @@ export function FeaturesSection() {
           <h3 className="text-lg font-medium tracking-tight text-base-content">{t("dashboardsTitle")}</h3>
           <p className="mt-2 text-sm">{t("dashboardsBody")}</p>
         </div>
-        <img className="dashboard-feature-shot" src={`${assets}img/dashboard-${language}.webp`} width="1200" height="820" alt={t("dashboardsAlt")} loading="lazy" />
+        <img className="dashboard-feature-shot" src={`${assets}img/dashboard-${screenshot}.webp`} width="1200" height="820" alt={t("dashboardsAlt")} loading="lazy" />
       </article>
       <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <div className="bento !p-6">

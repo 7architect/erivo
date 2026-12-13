@@ -1,0 +1,30 @@
+name: Compatibility
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  integrations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: uv sync --locked
+      - run: npm ci && npx playwright install --with-deps chromium
+        working-directory: examples
+      - run: uv run --locked python scripts/sdk_check.py
+      - run: npm ci && npm run build
+        working-directory: landing
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t erivo:smoke .
+      - run: deploy/scripts/smoke.sh erivo:smoke

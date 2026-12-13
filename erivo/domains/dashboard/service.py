@@ -1,4 +1,3 @@
-import asyncio
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from math import ceil
@@ -19,6 +18,7 @@ from erivo.domains.dashboard.schemas import (
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.organizations.access import OrganizationAccess
 from erivo.domains.projects.access import ProjectAccess
+from erivo.domains.telemetry.statistics import StatisticsRepository
 
 
 class DashboardService:
@@ -113,21 +113,16 @@ class DashboardService:
                 )
                 project_id = project.id
             repository = DashboardRepository(session)
-            issue_counts, events, transactions, logs, outcomes = await asyncio.gather(
-                repository.issue_counts(organization.organization.id, project_id),
-                repository.event_count(organization.organization.id, project_id, since),
-                repository.transactions(organization.organization.id, project_id, since),
-                repository.log_count(organization.organization.id, project_id, since),
-                repository.outcome_counts(
-                    organization.organization.id,
-                    project_id,
-                    since,
-                    now,
-                    by_bucket=include_ingestion,
-                ),
+            org_id = organization.organization.id
+            issue_counts = await repository.issue_counts(org_id, project_id)
+            events = await repository.event_count(org_id, project_id, since)
+            transactions = await StatisticsRepository(session).transactions(
+                since, project_id=project_id, organization_id=org_id
             )
-        durations = [duration for duration, _ in transactions if duration is not None]
-        errors = sum(1 for _, status in transactions if status and status != "ok")
+            logs = await repository.log_count(org_id, project_id, since)
+            outcomes = await repository.outcome_counts(
+                org_id, project_id, since, now, by_bucket=include_ingestion
+            )
         totals: Counter[str] = Counter()
         for _, outcome, count in outcomes:
             totals[outcome] += count
@@ -139,13 +134,7 @@ class DashboardService:
                 ignored=issue_counts.get("ignored", 0),
             ),
             events=events,
-            transactions=DashboardTransactionStats(
-                count=len(transactions),
-                p50_ms=_percentile(durations, 0.5),
-                p95_ms=_percentile(durations, 0.95),
-                p99_ms=_percentile(durations, 0.99),
-                error_rate=errors / len(transactions) if transactions else 0.0,
-            ),
+            transactions=DashboardTransactionStats.model_validate(transactions),
             logs=logs,
             outcomes=[
                 DashboardOutcomeOut(outcome=outcome, count=count)
@@ -191,14 +180,6 @@ def _ingestion_series(
             for at in range(start, end + 1, interval)
         ],
     )
-
-
-def _percentile(values: list[int], ratio: float) -> int | None:
-    if not values:
-        return None
-    ordered = sorted(values)
-    index = int((len(ordered) - 1) * ratio + 0.5)
-    return ordered[min(len(ordered) - 1, index)]
 
 
 def _period_seconds(value: str) -> int:
