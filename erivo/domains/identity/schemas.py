@@ -14,6 +14,7 @@ class TokenInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=100)
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
     scopes: list[str] = Field(default_factory=lambda: ["org:read", "project:read", "event:read"])
 
 
@@ -39,3 +40,42 @@ class TokenOut(BaseModel):
     scopes: list[str]
     last_used_at: datetime | None
     expires_at: datetime | None
+
+
+class Registration(Credentials):
+    invitation: str | None = Field(default=None, min_length=16, max_length=128)
+
+
+class SignIn(Credentials):
+    code: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
+
+
+class AccountOptions(BaseModel):
+    registration: bool
+    recovery: bool
+
+
+class RecoveryRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class PasswordReset(BaseModel):
+    token: str = Field(min_length=16, max_length=128)
+    password: str = Field(min_length=8, max_length=1024)
+
+
+class Confirmation(BaseModel):
+    password: str = Field(min_length=8, max_length=1024)
+
+
+class FactorConfirmation(Confirmation):
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class SecurityStatus(BaseModel):
+    second_factor: bool
+    session_id: int
+
+
+class FactorSetup(BaseModel):
+    secret: str

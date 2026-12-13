@@ -41,11 +41,17 @@ async def background(settings: Settings) -> None:
         await stop.wait()
 
 
-async def create_superuser(settings: Settings, email: str, password: str) -> None:
+async def manage_account(
+    settings: Settings, command: str, email: str, password: str, clear_factor: bool
+) -> None:
     container = create_container(settings)
     try:
         service = await container.get(IdentityService)
-        user = await service.create_user(email, password, is_superuser=True)
+        if command == "reset-password":
+            await service.admin_reset(email, password, clear_factor=clear_factor)
+            print("Password updated. Sessions and API tokens revoked.")
+            return
+        user = await service.create_user(email, password, is_superuser=command == "create-admin")
         print({"id": user.id, "email": user.email, "is_superuser": user.is_superuser})
     finally:
         await container.close()
@@ -76,11 +82,24 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "command",
-        choices=["run", "create-user", "create-token", "migrate", "mcp"],
+        choices=[
+            "run",
+            "create-admin",
+            "create-user",
+            "reset-password",
+            "create-token",
+            "migrate",
+            "mcp",
+        ],
         default="run",
         nargs="?",
     )
     parser.add_argument("--email")
+    parser.add_argument(
+        "--clear-factor",
+        action="store_true",
+        help="Remove a lost authenticator during an administrative password reset",
+    )
     parser.add_argument("--name", default="mcp")
     parser.add_argument(
         "--scopes",
@@ -96,12 +115,15 @@ def main() -> None:
         migrate()
         return
 
-    if args.command == "create-user":
+    if args.clear_factor and args.command != "reset-password":
+        parser.error("--clear-factor requires reset-password")
+
+    if args.command in ("create-user", "create-admin", "reset-password"):
         email = args.email or input("Email: ")
         password = getpass.getpass("Password: ")
-        if len(password) < 8:
-            parser.error("Password must be at least 8 characters")
-        asyncio.run(create_superuser(settings, email, password))
+        if not 8 <= len(password) <= 1024:
+            parser.error("Password must be 8 to 1024 characters")
+        asyncio.run(manage_account(settings, args.command, email, password, args.clear_factor))
         return
 
     if args.command == "create-token":

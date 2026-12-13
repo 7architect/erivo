@@ -1,7 +1,9 @@
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks
 
+from erivo.core.settings import Settings
 from erivo.domains.identity.entities import AuthenticatedUser
+from erivo.domains.identity.notification import send_link
 from erivo.domains.organizations.schemas import (
     InvitationAccept,
     InvitationCreate,
@@ -89,11 +91,22 @@ async def list_members(
 async def invite_member(
     org: str,
     body: InvitationCreate,
+    tasks: BackgroundTasks,
+    settings: FromDishka[Settings],
     user: FromDishka[AuthenticatedUser],
     service: FromDishka[OrganizationService],
 ) -> InvitationOut:
     user.require_scope("org:write", "org:admin")
     invitation, token = await service.invite(user, org, body.email, body.role)
+    if settings.EMAIL_URL:
+        tasks.add_task(
+            send_link,
+            settings,
+            invitation.email,
+            "Join an organization on Erivo",
+            f"invite?token={token}",
+            "7 days",
+        )
     return InvitationOut(
         id=invitation.id,
         email=invitation.email,

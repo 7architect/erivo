@@ -42,3 +42,16 @@ class ApiToken(Base):
     )
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Authenticator(Base):
+    __tablename__ = "authenticators"
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+        autoincrement=False,
+    )
+    encrypted_secret: Mapped[str] = mapped_column(Text)
+    last_counter: Mapped[int] = mapped_column(BigInteger)
