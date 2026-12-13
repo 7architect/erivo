@@ -124,6 +124,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/0/auth/bootstrap/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bootstrap */
+        post: operations["identity_bootstrap_1874819995"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/0/auth/password/request/": {
         parameters: {
             query?: never;
@@ -1521,6 +1538,8 @@ export interface components {
     schemas: {
         /** AccountOptions */
         AccountOptions: {
+            /** Setup */
+            setup: boolean;
             /** Registration */
             registration: boolean;
             /** Recovery */
@@ -1547,6 +1566,13 @@ export interface components {
             to?: string | null;
             /** From */
             from?: string | null;
+        };
+        /** AdminSetup */
+        AdminSetup: {
+            /** Email */
+            email: string;
+            /** Password */
+            password: string;
         };
         /** AssembleInput */
         AssembleInput: {
@@ -3138,6 +3164,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountOptions"];
+                };
+            };
+        };
+    };
+    identity_bootstrap_1874819995: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminSetup"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -1,13 +1,17 @@
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from erivo.core.lite import persistent_secret
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
+    LITE_DATA_DIR: Path | None = None
     PRODUCTION: bool = False
     SECRET_KEY: str = "development-only-change-me"
     PUBLIC_URL: str = "http://localhost:8000"
@@ -55,6 +59,29 @@ class Settings(BaseSettings):
     SESSION_TTL_SECONDS: int = 86400 * 7
 
     ANALYTICS_ENGINE: Literal["postgres", "duckdb"] = "postgres"
+
+    @property
+    def standalone(self) -> bool:
+        return self.LITE_DATA_DIR is not None
+
+    @model_validator(mode="before")
+    @classmethod
+    def docker_defaults(cls, values: dict[str, object]) -> dict[str, object]:
+        if "DATABASE_URL" in values:
+            return {**values, "LITE_DATA_DIR": None}
+        directory = values.get("LITE_DATA_DIR")
+        if not directory:
+            return values
+        path = Path(str(directory))
+        defaults = {
+            **values,
+            "DATABASE_URL": f"sqlite+aiosqlite:///{path / 'erivo.db'}",
+            "VALKEY_URL": "",
+            "FILE_STORAGE_PATH": str(path),
+        }
+        if "SECRET_KEY" not in values:
+            defaults["SECRET_KEY"] = persistent_secret(path)
+        return defaults
 
     @property
     def lite(self) -> bool:

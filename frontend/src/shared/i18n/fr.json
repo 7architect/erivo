@@ -1065,5 +1065,10 @@
     "days": "Durée de validité en jours",
     "expired": "Expiré",
     "invalidCode": "Saisissez un nouveau code de votre application d’authentification."
+  },
+  "setup": {
+    "title": "Bienvenue dans Erivo Lite",
+    "description": "Créez votre compte administrateur. Les inscriptions suivantes se feront sur invitation.",
+    "create": "Créer le compte administrateur"
   }
 }

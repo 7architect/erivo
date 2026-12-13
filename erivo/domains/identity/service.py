@@ -31,6 +31,22 @@ class IdentityService:
         self._passwords = PasswordHasher()
         self._box = SecretBox(settings.SECRET_KEY)
 
+    async def needs_admin(self) -> bool:
+        if not self._settings.standalone or self._settings.ENABLE_USER_REGISTRATION:
+            return False
+        async with self._database.session() as session:
+            return not await IdentityRepository(session).has_users()
+
+    async def bootstrap(self, email: str, password: str) -> None:
+        if not await self.needs_admin():
+            raise forbidden()
+        password_hash = await asyncio.to_thread(self._passwords.hash, password)
+        async with self._database.transaction() as session:
+            if not await IdentityRepository(session).create_first_admin(
+                email.strip().lower(), password_hash
+            ):
+                raise forbidden()
+
     async def create_user(
         self,
         email: str,

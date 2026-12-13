@@ -10,13 +10,17 @@ Erivo is a self-hosted error tracker that accepts telemetry from existing Sentry
 
 ### Lite
 
-Lite runs Granian, SQLite, and in-process `fakeredis` in a single container. Use it for local development or a small deployment.
+With Docker installed, run this on your computer. No checkout or environment file is required.
 
 ```sh
-docker compose -f compose.lite.yaml up -d --build
+docker run -d --name erivo --restart unless-stopped -p 127.0.0.1:8000:8000 -v erivo-data:/data ghcr.io/yaroslavlky/erivo:latest
 ```
 
-Open `http://localhost:8000/`, register and create an organization. Create a project and use **Connect SDK** to verify your first event. Demo data is opt-in via `docker compose -f compose.lite.yaml --profile demo up -d --build`. Use the demo profile only on a private test machine.
+Open [localhost:8000](http://localhost:8000), create the administrator account, then create an organization and project. Use **Connect SDK** to check your first event. The first visitor can claim a fresh instance. Keep the port on loopback and complete setup on a trusted machine.
+
+The named volume contains SQLite, files and the generated encryption key. Back up the entire volume while stopped, including hidden files. Resume with `docker start erivo`. Pending events in the in-memory queue can be lost on restart. [Lifecycle and upgrades](landing/content/en/installation.md).
+
+For development from a checkout, use `docker compose -f compose.lite.yaml up -d --build`. This profile explicitly enables ordinary registration. Add `--profile demo` before `up` only on a private test machine.
 
 ### Pro
 
@@ -43,7 +47,7 @@ docker compose -f compose.yaml -f compose.analytics.yaml --profile single up -d 
 
 ### Versioned images
 
-Every `vX.Y.Z` tag builds and publishes `ghcr.io/yaroslavlky/erivo` to GitHub Container Registry. The same image runs both Lite and Pro. Tags `X.Y.Z`, `X.Y`, `X` and `latest` are kept, so older versions stay available; prereleases skip `latest`.
+Every `vX.Y.Z` tag builds and publishes `ghcr.io/yaroslavlky/erivo` to GitHub Container Registry. The same image runs both Lite and Pro. The `latest` tag follows successful image builds on `main`. Release tags publish version aliases separately. Pin a compatible version or digest for repeatable deployments. Version 0.1.0 predates automatic Lite setup.
 
 ```sh
 docker pull ghcr.io/yaroslavlky/erivo:0.1.0

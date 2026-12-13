@@ -46,7 +46,7 @@
   "flowStorage": "Stockage",
   "flowApi": "Outils MCP",
   "quickstartTitle": "Envoyez votre première erreur",
-  "quickstartBody": "Lancez Lite depuis le dépôt pour un test local. Créez un projet et remplacez le DSN de l’exemple.",
+  "quickstartBody": "Ouvrez localhost:8000, créez un compte administrateur et connectez un projet avec son DSN.",
   "editionsTitle": "Choisissez un déploiement",
   "editionStorage": "Base de données",
   "editionQueue": "File d’attente",

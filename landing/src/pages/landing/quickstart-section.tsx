@@ -1,3 +1,4 @@
+import { liteCommand } from "./lite-command";
 import { CopyButton } from "@/components/copy-button";
 import { useLanding } from "./use-landing";
 
@@ -12,9 +13,9 @@ export function QuickstartSection() {
           <input type="radio" name="s" className="tab" aria-label="Lite" defaultChecked />
           <div className="tab-content pt-4">
             <div className="mockup-code w-full bg-base-300 text-sm">
-              <pre data-prefix="$"><code id="cmd">{"docker compose -f compose.lite.yaml up -d --build"}</code></pre>
+              <pre data-prefix="$"><code className="whitespace-pre-wrap break-words">{liteCommand}</code></pre>
               <pre data-prefix=">" className="text-success"><code>{"http://localhost:8000"}</code></pre>
-              <div className="ml-5 mt-3"><CopyButton /></div>
+              <div className="ml-5 mt-3"><CopyButton code={liteCommand} /></div>
             </div>
           </div>
           <input type="radio" name="s" className="tab" aria-label="Pro" />

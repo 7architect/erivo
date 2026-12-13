@@ -4,16 +4,13 @@ Run Erivo locally, connect an application and check that the error reaches your 
 
 ## Start Lite
 
-Install Git, Docker Engine and Docker Compose v2. These commands start a local service bound to the loopback interface.
+With Docker installed, run the command below on a trusted local machine. The first visitor creates the administrator account. Keep the port bound to loopback.
 
 ```bash
-git clone https://github.com/yaroslavlky/erivo.git
-cd erivo
-docker compose -f compose.lite.yaml up -d --build
-curl -fsS http://localhost:8000/health/ready
+docker run -d --name erivo --restart unless-stopped -p 127.0.0.1:8000:8000 -v erivo-data:/data ghcr.io/yaroslavlky/erivo:latest
 ```
 
-Wait for `{"status":"ok"}`. Open `http://localhost:8000`, register, and create an organization. In **Projects**, create a Python project and copy its public DSN. You can retrieve it later from the project's key settings.
+Open `http://localhost:8000`, create the administrator account, then create an organization. In **Projects**, create a Python project and copy its public DSN. You can retrieve it later from the project's key settings.
 
 ## Send an exception
 
@@ -39,4 +36,4 @@ PY
 
 Open **Issues**, select the project and search for `Order total`. Check the stack, release and environment. Repeat the command to confirm that the count increases on the same issue. If nothing arrives, follow [Troubleshooting](troubleshooting/).
 
-> Lite keeps its queue in memory. Restarting it can discard pending events. When testing is complete, run `docker compose -f compose.lite.yaml down`. This keeps the SQLite volume.
+> Lite keeps its queue in memory. Restarting it can discard pending events. Stop with `docker stop erivo`. Start again with `docker start erivo`.

@@ -46,7 +46,7 @@
   "flowStorage": "Speicherung",
   "flowApi": "MCP-Werkzeuge",
   "quickstartTitle": "Ersten Fehler senden",
-  "quickstartBody": "Starte Lite zum lokalen Test im Repository. Erstelle ein Projekt und ersetze die Beispiel-DSN.",
+  "quickstartBody": "Öffnen Sie localhost:8000, erstellen Sie Ihr Administratorkonto und verbinden Sie ein Projekt über dessen DSN.",
   "editionsTitle": "Installationsart wählen",
   "editionStorage": "Datenbank",
   "editionQueue": "Warteschlange",

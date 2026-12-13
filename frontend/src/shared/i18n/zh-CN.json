@@ -1065,5 +1065,10 @@
     "days": "有效天数",
     "expired": "已过期",
     "invalidCode": "请输入身份验证器中的新验证码。"
+  },
+  "setup": {
+    "title": "欢迎使用 Erivo Lite",
+    "description": "创建管理员账户。设置完成后，其他用户只能通过邀请注册。",
+    "create": "创建管理员"
   }
 }

@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useNavigate } from "react-router";
+import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { z } from "zod";
 import { LanguageSwitch } from "@/components/language-switch";
 import { meQuery, optionsQuery, sessionApi } from "@/entities/session";
@@ -58,6 +58,8 @@ export function LoginPage() {
 			setError(cause);
 		}
 	});
+
+	if (options?.setup) return <Navigate to="/register" replace />;
 
 	return (
 		<main className="relative flex min-h-svh items-center justify-center p-4 pt-16 sm:pt-4">

@@ -242,6 +242,40 @@
         }
       }
     },
+    "/api/0/auth/bootstrap/": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Bootstrap",
+        "operationId": "identity_bootstrap_1874819995",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/0/auth/password/request/": {
       "post": {
         "tags": [
@@ -6874,6 +6908,10 @@
     "schemas": {
       "AccountOptions": {
         "properties": {
+          "setup": {
+            "type": "boolean",
+            "title": "Setup"
+          },
           "registration": {
             "type": "boolean",
             "title": "Registration"
@@ -6885,6 +6923,7 @@
         },
         "type": "object",
         "required": [
+          "setup",
           "registration",
           "recovery"
         ],
@@ -6990,6 +7029,29 @@
           "type"
         ],
         "title": "Action"
+      },
+      "AdminSetup": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "pattern": "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 1024,
+            "minLength": 8,
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "AdminSetup"
       },
       "AssembleInput": {
         "properties": {
