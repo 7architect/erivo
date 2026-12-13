@@ -4,6 +4,7 @@ import { MagnifierIcon } from "@solar-icons/react/linear/magnifier";
 import { AppBreadcrumbs, type Crumb } from "@/components/app-breadcrumbs";
 import { CustomSidebarTrigger } from "@/components/custom-sidebar-trigger";
 import { ThemeSwitch } from "@/components/theme-switch";
+import { LanguageSwitch } from "@/components/language-switch";
 import { Button } from "@/shared/ui/button";
 import { Kbd, KbdGroup } from "@/shared/ui/kbd";
 import { Separator } from "@/shared/ui/separator";
@@ -23,6 +24,7 @@ export function AppHeader({ crumbs, account, onSearch }: { crumbs: Crumb[]; acco
 					<span className="hidden flex-1 text-left sm:inline">{t("nav.searchShort")}</span>
 					<KbdGroup className="hidden sm:inline-flex"><Kbd>⌘</Kbd><Kbd>K</Kbd></KbdGroup>
 				</Button>
+				<LanguageSwitch />
 				<ThemeSwitch />
 				{account}
 			</div>

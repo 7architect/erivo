@@ -18,7 +18,8 @@ import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
 import { RelativeTime } from "@/components/relative-time";
 import { DataTable } from "@/components/data-table";
-import { i18next, supportedLanguages } from "@/shared/i18n";
+import { SecurityCard } from "./security-card";
+import { i18next, languageNames, supportedLanguages } from "@/shared/i18n";
 import { Button } from "@/shared/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Checkbox } from "@/shared/ui/checkbox";
@@ -30,6 +31,7 @@ import type { ApiToken } from "@/entities/session";
 
 const schema = z.object({
 	name: z.string().trim().min(1),
+	days: z.number().int().min(1).max(3650),
 	scopes: z.array(z.string()).min(1),
 });
 
@@ -42,15 +44,15 @@ export function AccountPage() {
 	const [issued, setIssued] = useState<IssuedToken | null>(null);
 	const form = useForm<FormValues>({
 		resolver: zodResolver(schema),
-		defaultValues: { name: "", scopes: ["org:read", "project:read", "event:read"] },
+		defaultValues: { name: "", days: 90, scopes: ["org:read", "project:read", "event:read"] },
 	});
 
 	const create = useMutation({
 		mutationFn: (values: FormValues) =>
-			sessionApi.createToken(values.name, values.scopes as ApiTokenScope[]),
+			sessionApi.createToken(values.name, values.scopes as ApiTokenScope[], values.days),
 		onSuccess: (token) => {
 			setIssued(token);
-			form.reset({ name: "", scopes: form.getValues("scopes") });
+			form.reset({ name: "", days: 90, scopes: form.getValues("scopes") });
 			void queryClient.invalidateQueries({ queryKey: sessionKeys.tokens });
 		},
 	});
@@ -81,6 +83,13 @@ export function AccountPage() {
 			cell: ({ row }) => <RelativeTime value={row.original.last_used_at} />,
 		},
 		{
+			accessorKey: "expires_at",
+			header: t("security.expiration"),
+			cell: ({ row }) => row.original.expires_at && Date.parse(row.original.expires_at) < Date.now()
+				? t("security.expired")
+				: <RelativeTime value={row.original.expires_at} />,
+		},
+		{
 			id: "actions",
 			header: "",
 			cell: ({ row }) => (
@@ -100,7 +109,8 @@ export function AccountPage() {
 		<div className="space-y-6">
 			<PageHeader title={t("account.title")} description={t("account.description")} />
 			<div className="grid gap-6 xl:grid-cols-[1fr_22rem]">
-				<div className="space-y-6">
+				<div className="min-w-0 space-y-6">
+					<SecurityCard />
 					<Card>
 						<CardHeader>
 							<CardTitle>{t("account.tokens.title")}</CardTitle>
@@ -130,6 +140,11 @@ export function AccountPage() {
 										<FieldLabel htmlFor="token-name">{t("account.tokens.name")}</FieldLabel>
 										<Input id="token-name" aria-invalid={Boolean(form.formState.errors.name)} {...form.register("name")} />
 										{form.formState.errors.name && <FieldError>{t("common.required")}</FieldError>}
+									</Field>
+									<Field>
+										<FieldLabel htmlFor="token-days">{t("security.days")}</FieldLabel>
+										<Input id="token-days" type="number" min={1} max={3650} {...form.register("days", { valueAsNumber: true })} />
+										{form.formState.errors.days && <FieldError>{t("common.invalidValue")}</FieldError>}
 									</Field>
 									<Field>
 										<FieldLabel>{t("account.tokens.scopes")}</FieldLabel>
@@ -179,14 +194,14 @@ export function AccountPage() {
 						<CardHeader>
 							<CardTitle>{t("account.language")}</CardTitle>
 						</CardHeader>
-						<CardContent className="flex gap-2">
+						<CardContent className="flex flex-wrap gap-2">
 							{supportedLanguages.map((language) => (
 								<Button
 									key={language}
 									variant={i18n.resolvedLanguage === language ? "default" : "outline"}
 									onClick={() => void i18next.changeLanguage(language)}
 								>
-									{language === "ru" ? "Русский" : "English"}
+									{languageNames[language]}
 								</Button>
 							))}
 						</CardContent>

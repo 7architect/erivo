@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import i18next from "i18next";
+import { languageNames, supportedLanguages } from "@/shared/i18n";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -176,9 +176,14 @@ export function CommandMenu({ org, navGroups, open, onOpenChange, onHelp }: {
 							{resolvedTheme === "dark" ? <SunIcon /> : <MoonIcon />}
 							{t(resolvedTheme === "dark" ? "nav.themeLight" : "nav.themeDark")}
 						</CommandItem>
-						<CommandItem value="language" onSelect={() => { void i18next.changeLanguage(i18n.resolvedLanguage === "ru" ? "en" : "ru"); onOpenChange(false); }}>
-							<GlobalIcon />{i18n.resolvedLanguage === "ru" ? "English" : "Русский"}
-						</CommandItem>
+						{supportedLanguages.filter((code) => code !== i18n.resolvedLanguage).map((code) => (
+							<CommandItem key={code} value={`language ${code} ${languageNames[code]}`} onSelect={() => {
+								void i18n.changeLanguage(code);
+								onOpenChange(false);
+							}}>
+								<GlobalIcon /><span lang={code}>{languageNames[code]}</span>
+							</CommandItem>
+						))}
 						<CommandItem value="shortcuts help" onSelect={() => { onOpenChange(false); onHelp(); }}>
 							<KeyboardIcon />{t("nav.shortcuts")}<CommandShortcut>?</CommandShortcut>
 						</CommandItem>

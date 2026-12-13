@@ -29,6 +29,7 @@ import { DataTable } from "@/components/data-table";
 import { UserAvatar } from "@/components/user-avatar";
 import { EmptyState } from "@/components/empty-state";
 import { ErrorAlert } from "@/components/error-alert";
+import { EventDiff } from "./event-diff";
 import { EventInspector, tagQuery } from "./event-inspector";
 import { OptionPicker } from "@/components/option-picker";
 import { useUrlFilters } from "@/shared/hooks/use-url-filters";
@@ -127,7 +128,7 @@ export function IssueDetailPage() {
 
 			{data && (
 				<Tabs value={["events", "tags", "comments", "reports"].includes(params.get("tab") ?? "") ? params.get("tab")! : "details"} onValueChange={(tab) => apply({ tab: tab === "details" ? null : tab })}>
-					<TabsList>
+					<TabsList className="h-auto max-w-full flex-wrap">
 						<TabsTrigger value="details">{t("issues.tabs.details")}</TabsTrigger>
 						<TabsTrigger value="events">{t("issues.tabs.events")}</TabsTrigger>
 						<TabsTrigger value="tags">{t("issues.tabs.tags")}</TabsTrigger>
@@ -153,7 +154,12 @@ export function IssueDetailPage() {
 						</div>
 						{events.isPending || (latestId && latest.isPending) ? <Skeleton className="h-40" /> : null}
 						<ErrorAlert error={events.error ?? latest.error} />
-						{latest.data && latestId && <EventInspector key={latestId} event={latest.data} org={org} eventId={latestId} />}
+						{latest.data && latestId && (
+							<>
+								<EventDiff org={org} issueId={issueId} selected={latest.data} events={events.data ?? []} />
+								<EventInspector key={latestId} event={latest.data} project={data.project.slug} org={org} eventId={String(latest.data.id)} />
+							</>
+						)}
 						{!latestId && !events.isPending && !events.error && <EmptyState title={t("issues.detail.noEvents")} description={t("issues.detail.noStoredEvents")} />}
 
 					</TabsContent>

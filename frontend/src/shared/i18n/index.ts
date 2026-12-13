@@ -1,30 +1,48 @@
-import i18next from "i18next";
+import i18next, { type BackendModule } from "i18next";
 import { initReactI18next } from "react-i18next";
 import en from "@/shared/i18n/en.json";
-import ru from "@/shared/i18n/ru.json";
 
-export const supportedLanguages = ["ru", "en"] as const;
-export type Language = (typeof supportedLanguages)[number];
+export const languageNames = {
+	en: "English",
+	ru: "Русский",
+	es: "Español",
+	"pt-BR": "Português (Brasil)",
+	fr: "Français",
+	de: "Deutsch",
+	"zh-CN": "简体中文",
+} as const;
 
-void i18next.use(initReactI18next).init({
-	resources: {
-		ru: { translation: ru },
-		en: { translation: en },
+export type Language = keyof typeof languageNames;
+export const supportedLanguages = Object.keys(languageNames) as Language[];
+
+const dictionaries: BackendModule = {
+	type: "backend",
+	init() {},
+	async read(language, _namespace, callback) {
+		try {
+			const dictionary = await import(`./${language}.json`);
+			callback(null, dictionary.default);
+		} catch (error) {
+			callback(error instanceof Error ? error : String(error), false);
+		}
 	},
-	lng: localStorage.getItem("erivo.language") === "en" ? "en" : "ru",
-	fallbackLng: "en",
-	supportedLngs: supportedLanguages,
-	interpolation: {
-		escapeValue: false,
-	},
+};
+
+const preferred = localStorage.getItem("erivo.language");
+i18next.on("languageChanged", () => {
+	const current = i18next.resolvedLanguage ?? "en";
+	document.documentElement.lang = current;
+	localStorage.setItem("erivo.language", current);
 });
 
-function syncLanguage(language: string) {
-	document.documentElement.lang = language;
-	localStorage.setItem("erivo.language", language);
-}
-
-i18next.on("languageChanged", syncLanguage);
-if (i18next.resolvedLanguage) syncLanguage(i18next.resolvedLanguage);
+export const translationsReady = i18next.use(dictionaries).use(initReactI18next).init({
+	resources: { en: { translation: en } },
+	partialBundledLanguages: true,
+	load: "currentOnly",
+	lng: preferred && Object.hasOwn(languageNames, preferred) ? preferred : "en",
+	fallbackLng: "en",
+	supportedLngs: supportedLanguages,
+	interpolation: { escapeValue: false },
+});
 
 export { i18next };

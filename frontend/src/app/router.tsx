@@ -5,6 +5,7 @@ import { FullPageLoading } from "@/components/loading";
 
 
 export const router = createBrowserRouter([
+	{ path: "/reset-password", lazy: async () => ({ Component: (await import("@/pages/login/recovery-page")).RecoveryPage }) },
 	{ path: "/login", lazy: async () => ({ Component: (await import("@/pages/login/login-page")).LoginPage }) },
 	{ path: "/register", lazy: async () => ({ Component: (await import("@/pages/register/register-page")).RegisterPage }) },
 	{

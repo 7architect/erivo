@@ -15,6 +15,7 @@ import { EmptyState } from "@/components/empty-state";
 import { JsonView } from "@/components/json-view";
 import { DetailList } from "@/components/overtrue/detail-list";
 import { codeLanguage } from "@/shared/lib/highlighter";
+import { EventAttachments } from "./event-attachments";
 import { EventBreadcrumbs } from "./event-breadcrumbs";
 
 function readText(value: unknown) {
@@ -32,7 +33,7 @@ export function tagQuery(key: string, value: string) {
 	return `${key}:"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }
 
-export function EventInspector({ event, org, eventId }: { event: Record<string, unknown>; org: string; eventId: string }) {
+export function EventInspector({ event, org, project, eventId }: { project: string; event: Record<string, unknown>; org: string; eventId: string }) {
 	const { t } = useTranslation();
 	const format = useFormatters();
 	const [showSystem, setShowSystem] = useState(false);
@@ -42,6 +43,11 @@ export function EventInspector({ event, org, eventId }: { event: Record<string, 
 	const breadcrumbs = records(asRecord(event.breadcrumbs)?.values ?? event.breadcrumbs);
 	const tags = tagPairs(event.tags);
 	const contexts = asRecord(event.contexts);
+	const traceId = readText(asRecord(contexts?.trace)?.trace_id);
+	const replayId = readText(asRecord(contexts?.replay)?.replay_id) ?? tags.find(([key]) => key === "replayId")?.[1];
+	const request = asRecord(event.request);
+	const user = asRecord(event.user);
+	const base = `/o/${org}/p/${project}`;
 	const release = readText(event.release);
 	const created = readText(event.dateCreated);
 	const environment = readText(event.environment);
@@ -49,12 +55,26 @@ export function EventInspector({ event, org, eventId }: { event: Record<string, 
 
 	return (
 		<Tabs defaultValue="event" className="gap-3">
-			<TabsList>
+			<TabsList className="h-auto max-w-full flex-wrap">
 				<TabsTrigger value="event">{t("issues.detail.eventOverview")}</TabsTrigger>
 				<TabsTrigger value="breadcrumbs">{t("issues.detail.breadcrumbs")} · {breadcrumbs.length}</TabsTrigger>
+				{request && <TabsTrigger value="request">{t("guide.request")}</TabsTrigger>}
+				{user && <TabsTrigger value="user">{t("guide.user")}</TabsTrigger>}
 				<TabsTrigger value="raw">{t("issues.detail.raw")}</TabsTrigger>
 			</TabsList>
+			{request && <TabsContent value="request"><JsonView value={request} /></TabsContent>}
+			{user && <TabsContent value="user"><JsonView value={user} /></TabsContent>}
 			<TabsContent value="event" className="space-y-4">
+				{(traceId || replayId) && (
+					<nav className="flex flex-wrap gap-2" aria-label={t("guide.inspect")}>
+						{traceId && <>
+							<Button variant="outline" size="sm" asChild><Link to={`${base}/traces/${encodeURIComponent(traceId)}`}>{t("guide.trace")}</Link></Button>
+							<Button variant="outline" size="sm" asChild><Link to={`/o/${org}/logs?${new URLSearchParams({ project, trace: traceId })}`}>{t("guide.logs")}</Link></Button>
+						</>}
+						{replayId && <Button variant="outline" size="sm" asChild><Link to={`${base}/replays/${encodeURIComponent(replayId)}`}>{t("guide.replay")}</Link></Button>}
+					</nav>
+				)}
+				<EventAttachments org={org} project={project} eventId={eventId} />
 				<div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_17rem]">
 					<Card>
 						<CardHeader>
@@ -140,7 +160,7 @@ export function EventInspector({ event, org, eventId }: { event: Record<string, 
 			</TabsContent>
 			<TabsContent value="raw">
 				<Tabs defaultValue="tree" className="gap-3">
-					<TabsList>
+					<TabsList className="h-auto max-w-full flex-wrap">
 						<TabsTrigger value="tree">{t("json.tree")}</TabsTrigger>
 						<TabsTrigger value="code">JSON</TabsTrigger>
 					</TabsList>

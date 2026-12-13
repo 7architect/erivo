@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { Link, useNavigate, useParams } from "react-router";
 import { z } from "zod";
 import { projectApi, projectKeys, projectsQuery, type Project } from "@/entities/project";
-import { CopyButton } from "@/components/copy-button";
+import { ConnectSdk, platforms } from "@/blocks/connect-sdk";
 import { SearchField } from "@/components/search-field";
 import { OptionPicker } from "@/components/option-picker";
 import { DataTable } from "@/components/data-table";
@@ -38,11 +38,10 @@ export function ProjectsPage() {
 	const list = useQuery(projectsQuery(org));
 	const [search, setSearch] = useState("");
 	const [state, setState] = useState<string[]>([]);
-	const [created, setCreated] = useState<{ slug: string; dsn?: string } | null>(null);
+	const [created, setCreated] = useState<Pick<Project, "slug" | "platform"> | null>(null);
 	const rows = (list.data ?? []).filter((item) =>
 		(item.name + " " + item.slug + " " + (item.platform ?? "")).toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()) &&
 		(!state.length || item.is_active === (state[0] === "active")));
-	const platforms = ["javascript", "typescript", "python", "node", "go", "java", "dotnet", "php", "ruby", "rust", "android", "ios"];
 	const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: { name: "", slug: "", platform: "" } });
 
 	const create = useMutation({
@@ -52,7 +51,7 @@ export function ProjectsPage() {
 			await queryClient.invalidateQueries({ queryKey: projectKeys.list(org) });
 			setOpen(false);
 			form.reset();
-			setCreated({ slug: project.slug, dsn: project.keys[0]?.dsn.public });
+			setCreated({ slug: project.slug, platform: project.platform });
 		},
 	});
 
@@ -97,7 +96,12 @@ export function ProjectsPage() {
 								<FieldGroup>
 									<Field>
 										<FieldLabel htmlFor="project-name">{t("projects.columns.name")}</FieldLabel>
-										<Input id="project-name" aria-invalid={Boolean(form.formState.errors.name)} {...form.register("name")} />
+										<Input id="project-name" aria-invalid={Boolean(form.formState.errors.name)} {...form.register("name", { onChange: (event) => {
+											if (!form.getFieldState("slug").isDirty) {
+												const slug = event.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 63).replace(/^-|-$/g, "");
+												form.setValue("slug", slug);
+											}
+										} })} />
 										{form.formState.errors.name && <FieldError>{t("common.invalidValue")}</FieldError>}
 									</Field>
 									<Field>
@@ -107,7 +111,7 @@ export function ProjectsPage() {
 									</Field>
 									<Field>
 										<FieldLabel htmlFor="project-platform">{t("projects.columns.platform")}</FieldLabel>
-										<Controller name="platform" control={form.control} render={({ field }) => <OptionPicker id="project-platform" label={t("projects.columns.platform")} placeholder={t("projects.columns.platform")} items={platforms.map((value) => ({ value, label: value }))} values={field.value ? [field.value] : []} onChange={([value]) => field.onChange(value ?? "")} />} />
+										<Controller name="platform" control={form.control} render={({ field }) => <OptionPicker id="project-platform" label={t("projects.columns.platform")} placeholder={t("projects.columns.platform")} items={Object.entries(platforms).map(([value, label]) => ({ value, label }))} values={field.value ? [field.value] : []} onChange={([value]) => field.onChange(value ?? "")} />} />
 									</Field>
 								</FieldGroup>
 								<ErrorAlert error={create.error} />
@@ -121,13 +125,9 @@ export function ProjectsPage() {
 					</Dialog>
 				}
 			/>
-			<Dialog open={Boolean(created)} onOpenChange={(open) => { if (!open) setCreated(null); }}>
-				<DialogContent>
-					<DialogHeader><DialogTitle>{t("projects.setup")}</DialogTitle><DialogDescription>{t("projects.setupDescription")}</DialogDescription></DialogHeader>
-					{created?.dsn && <div className="flex items-start justify-between gap-2 rounded-lg border bg-muted p-3"><code className="min-w-0 break-all text-xs">{created.dsn}</code><CopyButton value={created.dsn} /></div>}
-					<DialogFooter><Button asChild><Link to={`/o/${org}/p/${created?.slug}`}>{t("projects.tabs.overview")}</Link></Button></DialogFooter>
-				</DialogContent>
-			</Dialog>
+			{created && (
+				<ConnectSdk org={org} project={created.slug} initialPlatform={created.platform} onClose={() => setCreated(null)} />
+			)}
 			<div className="flex flex-wrap items-center gap-2">
 				<SearchField className="max-w-sm" label={t("projects.search")} value={search} onChange={setSearch} />
 				<OptionPicker label={t("projects.columns.status")} placeholder={t("issues.allStatuses")} items={["active", "inactive"].map((value) => ({ value, label: t(`projects.${value}`) }))} values={state} onChange={setState} />

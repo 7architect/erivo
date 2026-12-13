@@ -1,11 +1,13 @@
+import { ApiError } from "@/shared/api/unwrap";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate } from "react-router";
 import { z } from "zod";
-import { meQuery, sessionApi } from "@/entities/session";
+import { LanguageSwitch } from "@/components/language-switch";
+import { meQuery, optionsQuery, sessionApi } from "@/entities/session";
 import { ErrorAlert } from "@/components/error-alert";
 import { clearAuthReturn, getAuthReturn } from "@/shared/lib/auth-return";
 import { setToken } from "@/shared/api/token";
@@ -19,6 +21,7 @@ import { ThemeSwitch } from "@/components/theme-switch";
 const schema = z.object({
 	email: z.string().trim().email(),
 	password: z.string().min(1),
+	code: z.string().optional(),
 });
 
 type FormValues = z.infer<typeof schema>;
@@ -28,29 +31,37 @@ export function LoginPage() {
 	const navigate = useNavigate();
 	const location = useLocation();
 	const queryClient = useQueryClient();
+	const { data: options } = useQuery(optionsQuery());
 	const [error, setError] = useState<unknown>(null);
 	const form = useForm<FormValues>({
 		resolver: zodResolver(schema),
 		defaultValues: { email: "", password: "" },
 	});
 	const from = getAuthReturn(location.state);
+	const invited = from.startsWith("/invite?");
+	const [needsCode, setNeedsCode] = useState(false);
 
 	const onSubmit = form.handleSubmit(async (values) => {
 		setError(null);
 		try {
-			const issued = await sessionApi.login(values);
+			const issued = await sessionApi.login({ ...values, code: values.code || undefined });
+			queryClient.clear();
 			setToken(issued.token);
 			await queryClient.fetchQuery(meQuery());
 			clearAuthReturn();
 			navigate(from, { replace: true });
 		} catch (cause) {
+			if (cause instanceof ApiError && cause.code === "code_required") {
+				setNeedsCode(true);
+				return;
+			}
 			setError(cause);
 		}
 	});
 
 	return (
 		<main className="relative flex min-h-svh items-center justify-center p-4 pt-16 sm:pt-4">
-			<ThemeSwitch className="absolute top-4 right-4" />
+			<div className="absolute top-4 right-4 flex gap-2"><LanguageSwitch /><ThemeSwitch /></div>
 			<Card className="w-full max-w-sm">
 				<CardHeader className="items-center text-center">
 					<Logo className="mb-2 h-6 w-auto" />
@@ -75,9 +86,15 @@ export function LoginPage() {
 								/>
 								{form.formState.errors.password && <FieldError>{t("auth.passwordRequired")}</FieldError>}
 							</Field>
+							{needsCode && (
+								<Field>
+									<FieldLabel htmlFor="login-code">{t("security.code")}</FieldLabel>
+									<Input id="login-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...form.register("code")} />
+								</Field>
+							)}
 						</FieldGroup>
 						<div className="mt-4">
-							<ErrorAlert error={error} />
+							<ErrorAlert error={error} title={error instanceof ApiError && error.code === "invalid_code" ? t("security.invalidCode") : undefined} />
 						</div>
 					</form>
 				</CardContent>
@@ -85,9 +102,10 @@ export function LoginPage() {
 					<Button type="submit" form="login" className="w-full" disabled={form.formState.isSubmitting}>
 						{t("auth.login")}
 					</Button>
-					<p className="text-sm text-muted-foreground">
+					{options?.recovery && <Link className="text-sm underline" to="/reset-password">{t("security.forgot")}</Link>}
+					{(invited || options?.registration) && <p className="text-sm text-muted-foreground">
 						{t("auth.noAccount")} <Link className="underline" to="/register" state={location.state}>{t("auth.register")}</Link>
-					</p>
+					</p>}
 				</CardFooter>
 			</Card>
 		</main>

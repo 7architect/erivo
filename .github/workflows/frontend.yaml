@@ -1,0 +1,53 @@
+name: Interface
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      UV_LOCKED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: uv sync --locked
+      - working-directory: frontend
+        run: |
+          npm ci
+          npm run api:update
+          git diff --exit-code -- openapi.json src/shared/api/schema.ts
+          npm run build
+      - run: uv run --with playwright==1.56.0 playwright install --with-deps chromium
+      - name: Verify language persistence and first event delivery
+        env:
+          PUBLIC_URL: http://127.0.0.1:8431
+          HOST: 127.0.0.1
+          PORT: "8431"
+          ENABLE_USER_REGISTRATION: "true"
+          VALKEY_URL: ""
+          DATABASE_URL: sqlite+aiosqlite:///./data/ui.db
+          ERIVO_SCREENSHOTS: screenshots
+        run: |
+          mkdir -p data screenshots
+          .venv/bin/python -m erivo run &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          curl --retry 20 --retry-connrefused --retry-delay 1 -fsS "$PUBLIC_URL/health/ready"
+          uv run --with playwright==1.56.0 python scripts/ui_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-screenshots
+          path: screenshots/
+          retention-days: 7

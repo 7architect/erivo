@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { ConnectSdk } from "@/blocks/connect-sdk";
 import { useQuery } from "@tanstack/react-query";
 import { useUrlFilters } from "@/shared/hooks/use-url-filters";
 import { useTranslation } from "react-i18next";
@@ -23,6 +25,7 @@ export function ProjectOverviewPage() {
 	const requested = params.get("period") as StatsPeriod | null;
 	const period = requested && statsPeriods.includes(requested) ? requested : "24h";
 	const base = `/o/${org}/p/${project}`;
+	const [connecting, setConnecting] = useState(false);
 	const details = useQuery(projectQuery(org, project));
 	const outcomes = useQuery(projectOutcomesQuery(org, project));
 	const summary = useQuery(transactionSummaryQuery(org, project, period));
@@ -34,9 +37,10 @@ export function ProjectOverviewPage() {
 
 	return (
 		<div className="space-y-6">
+			{connecting && <ConnectSdk org={org} project={project} initialPlatform={details.data?.platform} onClose={() => setConnecting(false)} />}
 			<ErrorAlert error={details.error ?? outcomes.error ?? summary.error} />
 			<PageHeader title={details.data?.name ?? project} description={[details.data?.slug, details.data?.platform, details.data?.is_active === false ? t("projects.inactive") : null].filter(Boolean).join(" · ")} actions={
-				<><Button variant="outline" asChild><Link to={`${base}/keys`}>{t("projects.setup")}</Link></Button><PeriodSelect value={period} options={statsPeriods} onValueChange={(period) => apply({ period })} /></>
+				<><Button onClick={() => setConnecting(true)}>{t("guide.connect")}</Button><PeriodSelect value={period} options={statsPeriods} onValueChange={(period) => apply({ period })} /></>
 			} />
 			<div className="flex flex-wrap gap-2">
 				<Button variant="secondary" size="sm" asChild><Link to={`/o/${org}/issues?project=${project}&period=${period}`}>{t("overview.showIssues")}</Link></Button>
