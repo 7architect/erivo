@@ -1,3 +1,4 @@
+import { guides } from "./guides";
 import type { RsbuildPlugin } from "@rsbuild/core";
 import { renderToStaticMarkup, renderToString } from "react-dom/server";
 import { createI18n, defaultLanguage, type Language } from "@/shared/i18n";
@@ -12,7 +13,7 @@ export async function renderStaticPage(language: Language, site: URL) {
 	const t = i18n.getFixedT(language);
 	return {
 		language,
-		title: t("title"),
+		title: "Erivo · " + t("title"),
 		head: renderToStaticMarkup(<DocumentHead language={language} site={site} t={t} />),
 		body: renderToString(<App i18n={i18n} />),
 	};
@@ -24,15 +25,17 @@ function escapeXml(value: string) {
 
 export function pluginSitemap(site: URL): RsbuildPlugin {
 	const urls = localeUrls(site);
+	const docs = guides(site);
 	const alternate = Object.entries({ ...urls, "x-default": urls[defaultLanguage] })
 		.map(([language, url]) => `    <xhtml:link rel="alternate" hreflang="${language}" href="${escapeXml(url)}"/>`).join("\n");
 	const locations = Object.values(urls)
-		.map(url => `  <url>\n    <loc>${escapeXml(url)}</loc>\n${alternate}\n  </url>`).join("\n");
+		.map(url => `  <url>\n    <loc>${escapeXml(url)}</loc>\n${alternate}\n  </url>`).concat(docs.locations.map(url => `  <url><loc>${escapeXml(url)}</loc></url>`)).join("\n");
 
 	return {
 		name: "erivo:sitemap",
 		setup(api) {
 			api.processAssets({ stage: "additional" }, ({ compilation, sources }) => {
+				for (const [file, body] of docs.files) compilation.emitAsset(file, new sources.RawSource(body));
 				compilation.emitAsset("robots.txt", new sources.RawSource(
 					`User-agent: *\nAllow: /\nSitemap: ${new URL("sitemap.xml", site).href}\n`,
 				));

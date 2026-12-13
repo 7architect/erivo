@@ -1,14 +1,17 @@
+import { languages, supportedLanguages } from "@/shared/i18n";
+import { localePath } from "@/shared/lib/site";
 import { useRef } from "react";
 import { useLanding } from "./use-landing";
 
 export function SiteHeader() {
-  const { assets, repo, t, alternatePath, alternateLang, alternateLabel } = useLanding();
+  const { assets, repo, t, language, root, guides } = useLanding();
   const mobileMenu = useRef<HTMLDetailsElement>(null);
   const links = [
     { href: "#features", label: t("featuresNav") },
     { href: "#quickstart", label: t("quickstartNav") },
     { href: "#editions", label: "Lite & Pro" },
-    { href: "#performance", label: t("performanceNav") },
+    { href: guides + "docs/", label: t("docs") },
+    { href: guides + "benchmarks/", label: t("performanceNav") },
   ];
 
   function closeMenu() {
@@ -28,7 +31,21 @@ export function SiteHeader() {
       </nav>
 
       <div className="site-header-actions">
-        <a className="btn btn-ghost btn-sm" href={alternatePath} lang={alternateLang} hrefLang={alternateLang} aria-label={t("switchLanguage")}>{alternateLabel}</a>
+        <details className="language-picker" onKeyDown={event => {
+          if (event.key === "Escape") event.currentTarget.open = false;
+        }} onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+        }}>
+          <summary className="btn btn-sm btn-ghost" aria-label={t("switchLanguage")}>
+            {language.slice(0, 2).toUpperCase()} ⌄
+          </summary>
+          <div>
+            {supportedLanguages.map(lang => (
+              <a key={lang} href={root + localePath(lang)} lang={lang} hrefLang={lang}
+                aria-current={lang === language ? "page" : undefined}>{languages[lang]}</a>
+            ))}
+          </div>
+        </details>
         <a className="btn btn-sm rounded-full btn-glow" href={repo} aria-label="GitHub">
           <img className="lg !h-4 !w-4 !opacity-100" src={`${assets}logos/github.svg`} alt="" />
           <span className="site-header-github-label">GitHub</span>

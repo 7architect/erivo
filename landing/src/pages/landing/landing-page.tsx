@@ -5,7 +5,7 @@ import { EditionsSection } from "./editions-section";
 import { FeaturesSection } from "./features-section";
 import { HeroSection } from "./hero-section";
 import { IntegrationsSection } from "./integrations-section";
-import { PerformanceSection } from "./performance-section";
+
 import { QuickstartSection } from "./quickstart-section";
 import { SiteFooter } from "./site-footer";
 import { SiteHeader } from "./site-header";
@@ -22,7 +22,7 @@ export function LandingPage() {
         <ArchitectureSection />
         <QuickstartSection />
         <EditionsSection />
-        <PerformanceSection />
+
         <ClosingSection />
       </main>
       <SiteFooter />

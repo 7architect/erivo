@@ -1,25 +1,35 @@
-import type { CSSProperties } from "react";
+import { useState } from "react";
 import { useLanding } from "./use-landing";
-import { CopyButton } from "@/components/copy-button";
 
 export function HeroSection() {
-  const { assets, language, t } = useLanding();
+  const { assets, screenshot, guides, t } = useLanding();
+  const [selected, select] = useState(0);
+  const views = [
+    { file: "overview-" + screenshot, label: t("overviewAlt") },
+    { file: "stack", label: t("stackAlt") },
+    { file: "dashboard-" + screenshot, label: t("dashboardsAlt") },
+  ];
+
   return (
-    <section className="hero pt-36 md:pt-44 text-center">
+    <section className="hero pt-32 md:pt-40 text-center">
       <div className="beam" aria-hidden="true" />
-      <div className="flare" aria-hidden="true" />
       <div className="relative z-10 mx-auto max-w-[1200px] px-5 md:px-8">
-        <h1 style={{"--i": "0"} as CSSProperties} className="st h-hero metal mx-auto max-w-[760px]">{t("heroTitle")}</h1>
-        <p style={{"--i": "1"} as CSSProperties} className="st mx-auto mt-5 max-w-[560px]">{t("heroBody")}</p>
-        <div style={{"--i": "2"} as CSSProperties} className="st glass mx-auto mt-9 flex max-w-[560px] items-center gap-2 rounded-full p-2 pl-5 text-left">
-          <code id="cmd" className="min-w-0 flex-1 truncate font-mono text-xs sm:text-sm text-base-content" style={{"fontFamily": "'Geist Mono',monospace"}}>{"docker compose -f compose.lite.yaml up -d --build"}</code>
-          {"\n   "}
-          <CopyButton />
+        <h1 className="h-hero metal mx-auto max-w-[760px] text-balance">{t("heroTitle")}</h1>
+        <p className="mx-auto mt-5 max-w-[560px] text-balance text-lg text-blue-100/85">{t("heroBody")}</p>
+        <div className="mx-auto mt-8 flex flex-wrap items-center justify-center gap-3">
+          <a className="btn btn-glow rounded-full min-h-12 px-6" href={guides + "docs/"}>{t("install")} →</a>
+          <a className="btn glass rounded-full min-h-12 px-6" href={guides + "docs/migration/"}>{t("migration")}</a>
         </div>
-        <p className="mt-3 text-xs text-base-content/50">{t("heroHint")}</p>
-        <div style={{"--i": "4"} as CSSProperties} className="st relative mx-auto mt-14 max-w-[1100px]">
+        <div className="mt-12 mb-4 flex flex-wrap justify-center gap-1">
+          {views.map(({ file, label }, index) => (
+            <button type="button" className="preview-tab" key={file} aria-pressed={selected === index}
+              onClick={() => select(index)}>{label}</button>
+          ))}
+        </div>
+        <div className="relative mx-auto max-w-[1100px]">
           <div className="tilt" id="tilt">
-            <img className="shot w-full" src={`${assets}img/overview-${language}.webp`} width="1440" height="1040" alt={t("overviewAlt")} />
+            <img className="shot w-full" src={assets + "img/" + views[selected].file + ".webp"}
+              width="1440" height="1040" alt={views[selected].label} />
           </div>
         </div>
       </div>

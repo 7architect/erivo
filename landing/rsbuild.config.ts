@@ -10,7 +10,7 @@ const site = getSiteUrl(process.env.LANDING_URL);
 export default defineConfig({
 	plugins: [pluginReact(), pluginSitemap(site)],
 	source: {
-		entry: { index: "./src/main.tsx", "ru/index": "./src/main.tsx" },
+		entry: Object.fromEntries(Object.keys(localeEntries).map(name => [name, "./src/main.tsx"])),
 	},
 	html: {
 		template: "./index.html",
@@ -23,7 +23,7 @@ export default defineConfig({
 		assetPrefix: "auto",
 	},
 	dev: {
-		watchFiles: { paths: ["src/**/*.tsx", "src/shared/i18n/*.json"], type: "restart" },
+		watchFiles: { paths: ["src/**/*.tsx", "src/shared/i18n/*.json", "content/**/*.md"], type: "restart" },
 	},
 	server: {
 		port: 4173,
