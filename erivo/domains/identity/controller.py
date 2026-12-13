@@ -8,6 +8,7 @@ from erivo.core.settings import Settings
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.identity.schemas import (
     AccountOptions,
+    AdminSetup,
     Confirmation,
     FactorConfirmation,
     FactorSetup,
@@ -119,10 +120,25 @@ async def revoke_token(
 
 
 @router.get("/auth/options/")
-async def account_options(settings: FromDishka[Settings]) -> AccountOptions:
+async def account_options(
+    settings: FromDishka[Settings], service: FromDishka[IdentityService]
+) -> AccountOptions:
     return AccountOptions(
-        registration=settings.ENABLE_USER_REGISTRATION, recovery=bool(settings.EMAIL_URL)
+        setup=await service.needs_admin(),
+        registration=settings.ENABLE_USER_REGISTRATION,
+        recovery=bool(settings.EMAIL_URL),
     )
+
+
+@router.post("/auth/bootstrap/", status_code=204)
+async def bootstrap(
+    body: AdminSetup, request: Request, service: FromDishka[IdentityService]
+) -> None:
+    if request.url.hostname not in {"localhost", "127.0.0.1", "::1"}:
+        raise forbidden()
+    if request.headers.get("origin") != str(request.base_url).rstrip("/"):
+        raise forbidden()
+    await service.bootstrap(body.email, body.password)
 
 
 @router.post("/auth/password/request/", status_code=202)

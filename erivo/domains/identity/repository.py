@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, exists, insert, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.domains.identity.entities import AuthenticatedUser
@@ -18,6 +18,20 @@ class IdentityRepository:
     async def find_user_by_email(self, email: str) -> User | None:
         statement = select(User).where(User.email == email)
         return await self._session.scalar(statement)
+
+    async def has_users(self) -> bool:
+        return bool(await self._session.scalar(select(exists().where(User.id.is_not(None)))))
+
+    async def create_first_admin(self, email: str, password_hash: str) -> bool:
+        values = select(literal(email), literal(password_hash), literal(True)).where(
+            ~exists(select(User.id))
+        )
+        statement = (
+            insert(User)
+            .from_select(["email", "password_hash", "is_superuser"], values)
+            .returning(User.id)
+        )
+        return await self._session.scalar(statement) is not None
 
     async def create_user(
         self,

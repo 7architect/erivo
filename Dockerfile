@@ -25,6 +25,7 @@ COPY --chown=app:app scripts scripts
 COPY --from=frontend /src/frontend/dist /app/erivo/static
 COPY --chown=app:app alembic.ini pyproject.toml ./
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 FILE_STORAGE_PATH=/data
+ENV LITE_DATA_DIR=/data
 USER app
 EXPOSE 8000
 CMD ["python", "-m", "erivo", "run"]
