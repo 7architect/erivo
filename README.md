@@ -1,3 +1,7 @@
+# Erivo
+
+[Documentation](https://yaroslavlky.github.io/erivo/docs/) · [Production guide](https://yaroslavlky.github.io/erivo/docs/production/) · [Move from Sentry](https://yaroslavlky.github.io/erivo/docs/migration/) · [Apache 2.0](LICENSE)
+
 ![Erivo is open-source, self-hosted error tracking compatible with Sentry SDKs. Triage issues, follow trace waterfalls, run Erivo Lite in one container, and query telemetry through MCP.](docs/assets/erivo-overview.webp)
 
 Erivo is a self-hosted error tracker that accepts telemetry from existing Sentry SDKs. Point your SDK at Erivo by changing its DSN. You run the server and set your own limits. Erivo is free and open source, with no usage fees or outbound product telemetry.
@@ -12,11 +16,7 @@ Lite runs Granian, SQLite, and in-process `fakeredis` in a single container. Use
 docker compose -f compose.lite.yaml up -d --build
 ```
 
-Open `http://localhost:8000/`. On the first run, Lite seeds a demo project and account. Registration is open by default.
-
-```text
-demo@erivo.local / demo-password
-```
+Open `http://localhost:8000/`, register and create an organization. Create a project and use **Connect SDK** to verify your first event. Demo data is opt-in via `docker compose -f compose.lite.yaml --profile demo up -d --build`. Use the demo profile only on a private test machine.
 
 ### Pro
 
@@ -26,7 +26,7 @@ Pro uses PostgreSQL 17 and Valkey Streams. Compose runs migrations before starti
 cp .env.example .env
 # Set SECRET_KEY, PUBLIC_URL, and POSTGRES_PASSWORD.
 docker compose up -d --build
-docker compose exec api python -m erivo create-user --email admin@example.com
+docker compose exec api python -m erivo create-admin --email admin@example.com
 ```
 
 Open `http://localhost:8000/`. To run all roles in one process, use the single profile.
@@ -109,7 +109,7 @@ browser:"Chrome 120" !tag:canary payment*
 
 ### Release uploads from CI
 
-Create a scoped API token and point `sentry-cli` at Erivo. The full upload flow with a specific CLI version still needs an end-to-end check.
+Create a scoped API token and point `sentry-cli` at Erivo. The SDK smoke test uses sentry-cli 3.8.4 with a real React build and verifies the recovered TSX line.
 
 ```sh
 docker compose exec api python -m erivo create-token \
@@ -164,7 +164,7 @@ In this profile comparison, `pg_duckdb` sped up the heavy `GROUP BY` by about 1.
 
 - The Sentry management API is partial. Teams API and session or release health screens are missing, and `stats_v2` is incomplete. Replay and profiling cover recordings and sampled profiles. Continuous profiling is unavailable.
 - The repo has Python and JavaScript examples and envelope fixtures. Go and Java SDKs still need CI coverage with real SDKs. Native symbolication has been tested with ELF. PDB, PE, and Breakpad still need tests with real files.
-- Retention is global even if a project has `retention_days` set. Erivo stores attachments, but a download API and orphan-file cleanup are pending.
+- Project retention affects cleanup. Test policy changes on a backup. Inspect orphaned attachments with `python -m erivo.domains.events.garbage` before using its deletion mode.
 - SSO, SAML, SCIM, audit logs, marketplace integrations, and a verified high-availability setup are unavailable. MCP uses a single token. OAuth and hosted multi-tenant MCP are pending.
 - Before a public deployment, put Erivo behind a TLS reverse proxy, rotate secrets, restrict egress, verify SSRF protections, and load-test your setup.
 
