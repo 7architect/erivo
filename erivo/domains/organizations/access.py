@@ -11,7 +11,7 @@ from erivo.domains.organizations.repository import OrganizationRepository
 @dataclass(frozen=True, slots=True)
 class OrganizationAccessInfo:
     organization: Organization
-    role: str | None
+    role: str
 
 
 class OrganizationAccess:
@@ -30,7 +30,7 @@ class OrganizationAccess:
         if organization is None:
             raise not_found()
         if user.is_superuser:
-            return OrganizationAccessInfo(organization, None)
+            return OrganizationAccessInfo(organization, "owner")
 
         membership = await self._repository.find_membership(organization.id, user.id)
         if membership is None:

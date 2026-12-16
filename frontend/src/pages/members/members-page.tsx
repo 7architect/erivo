@@ -8,7 +8,7 @@ import { useParams } from "react-router";
 import { z } from "zod";
 import {
 	canChangeMemberRole,
-	canManageOrganization,
+	isOrganizationOwner,
 	membersQuery,
 	organizationApi,
 	organizationKeys,
@@ -46,7 +46,7 @@ export function MembersPage() {
 	const [inviteToken, setInviteToken] = useState<string | null>(null);
 	const { data: organization } = useQuery(organizationQuery(org));
 	const { data: members = [], isPending, error } = useQuery(membersQuery(org));
-	const canManage = canManageOrganization(organization?.role);
+	const canInvite = isOrganizationOwner(organization?.role);
 	const form = useForm<InviteValues>({
 		resolver: zodResolver(inviteSchema),
 		defaultValues: { email: "", role: "member" },
@@ -88,7 +88,7 @@ export function MembersPage() {
 			accessorKey: "role",
 			header: t("members.columns.role"),
 			cell: ({ row }) =>
-				canChangeMemberRole(organization?.role, row.original.role as "owner") && canManage ? (
+				canChangeMemberRole(organization?.role, row.original.role) ? (
 					<Select
 						value={row.original.role}
 						onValueChange={(role) => changeRole.mutate({ id: row.original.id, role: role as "manager" | "member" })}
@@ -109,7 +109,7 @@ export function MembersPage() {
 			id: "actions",
 			header: "",
 			cell: ({ row }) =>
-				canChangeMemberRole(organization?.role, row.original.role as "owner") && canManage ? (
+				canChangeMemberRole(organization?.role, row.original.role) ? (
 					<div className="flex justify-end">
 						<ConfirmDialog
 							trigger={<Button variant="destructive" size="sm">{t("members.remove")}</Button>}
@@ -130,7 +130,7 @@ export function MembersPage() {
 				title={t("members.title")}
 				description={t("members.description")}
 				actions={
-					canManage && (
+					canInvite && (
 						<Dialog open={inviteOpen} onOpenChange={(open) => { setInviteOpen(open); setInviteToken(null); }}>
 							<DialogTrigger asChild>
 								<Button>{t("members.invite")}</Button>

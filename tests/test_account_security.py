@@ -13,7 +13,7 @@ ACCOUNT = {"email": "owner@example.com", "password": "for-testing-only"}
 
 
 @pytest.fixture
-async def account(tmp_path, monkeypatch):
+async def account(tmp_path, monkeypatch, request):
     sender = AsyncMock()
     monkeypatch.setattr("erivo.domains.identity.notification.aiosmtplib.send", sender)
     app = create_app(
@@ -28,7 +28,7 @@ async def account(tmp_path, monkeypatch):
     )
     async with app.router.lifespan_context(app):
         identity = await app.state.container.get(IdentityService)
-        await identity.create_user(**ACCOUNT)
+        await identity.create_user(**ACCOUNT, is_superuser=getattr(request, "param", False))
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),
             base_url="http://test/api/0/",
@@ -38,11 +38,24 @@ async def account(tmp_path, monkeypatch):
             yield client, sender
 
 
-async def test_invite_only_registration(account):
+@pytest.mark.parametrize("account", [True, False], indirect=True, ids=["superuser", "owner"])
+async def test_owner_can_invite_members(account):
+    client, _ = account
+    await client.post("organizations/", json={"name": "Acme", "slug": "acme"})
+    org = await client.get("organizations/acme/")
+    assert org.json()["role"] == "owner"
+    invite = await client.post("organizations/acme/members/", json={"email": "new@example.com"})
+    assert invite.status_code == 201
+
+
+@pytest.mark.parametrize("role", ["member", "manager"])
+async def test_invite_only_registration(account, role):
     client, sender = account
     await client.post("organizations/", json={"name": "Acme", "slug": "acme"})
     invited = {"email": "team@example.com", "password": "safe-test-password"}
-    response = await client.post("organizations/acme/members/", json={"email": invited["email"]})
+    response = await client.post(
+        "organizations/acme/members/", json={"email": invited["email"], "role": role}
+    )
     assert response.status_code == 201
     token = response.json()["token"]
     assert token in sender.await_args.args[0].get_content()
@@ -58,7 +71,9 @@ async def test_invite_only_registration(account):
     login = await client.post("auth/login/", json=invited)
     client.headers["Authorization"] = "Bearer " + login.json()["token"]
     org = await client.get("organizations/acme/")
-    assert org.json()["role"] == "member"
+    assert org.json()["role"] == role
+    invite = await client.post("organizations/acme/members/", json={"email": "new@example.com"})
+    assert invite.status_code == 403
 
 
 async def test_recovery_revokes_access_and_prevents_reuse(account):
