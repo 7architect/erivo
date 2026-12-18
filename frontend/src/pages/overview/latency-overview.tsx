@@ -4,14 +4,13 @@ import { ArrowRightIcon } from "@solar-icons/react/linear/arrow-right";
 import type { DashboardSummary } from "@/entities/dashboard";
 import { useFormatters } from "@/shared/hooks/use-formatters";
 import { Button } from "@/shared/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Skeleton } from "@/shared/ui/skeleton";
 
-export function LatencyOverview({ data, pending, href, projectSelected }: {
+export function LatencyOverview({ data, pending, href }: {
 	data?: DashboardSummary["transactions"];
 	pending: boolean;
-	href: string;
-	projectSelected: boolean;
+	href?: string;
 }) {
 	const { t } = useTranslation();
 	const format = useFormatters();
@@ -24,18 +23,24 @@ export function LatencyOverview({ data, pending, href, projectSelected }: {
 
 	return (
 		<Card className="min-w-0 self-start">
-			<CardHeader>
-				<CardTitle><h2>{t("overview.latency")}</h2></CardTitle>
-				<CardAction>
+			<CardHeader className="flex flex-wrap items-center justify-between gap-2">
+				<CardTitle><h2>{t("overview.performance")}</h2></CardTitle>
+				{href && (
 					<Button asChild variant="ghost" size="xs">
-						<Link to={href}>{t(projectSelected ? "transactions.title" : "projects.title")} <ArrowRightIcon aria-hidden="true" /></Link>
+						<Link to={href}>{t("transactions.title")} <ArrowRightIcon aria-hidden="true" /></Link>
 					</Button>
-				</CardAction>
+				)}
 			</CardHeader>
-			<CardContent>
+			<CardContent className="space-y-4">
+				{data && data.count > 0 && (
+					<div className="border-b pb-3">
+						<p className="text-xs text-muted-foreground">{t("transactions.summary.errorRate")}</p>
+						<p className="text-2xl font-semibold tabular-nums">{format.percent(data.error_rate)}</p>
+					</div>
+				)}
 				{pending && <Skeleton className="h-28 w-full" />}
 				{data && (percentiles.some(({ value }) => value != null) ? (
-					<dl className="space-y-3">
+					<dl aria-label={t("overview.latency")} className="space-y-3">
 						{percentiles.map(({ key, value }) => (
 							<div key={key} className="grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-3">
 								<dt className="font-mono text-xs font-medium text-muted-foreground">{t(`overview.percentiles.${key}`)}</dt>

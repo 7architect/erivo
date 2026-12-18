@@ -215,7 +215,23 @@
     "noRecentIssues": "Sin incidencias pendientes en este período",
     "showIssues": "Ver incidencias",
     "showLogs": "Ver registros",
-    "showStats": "Estadísticas de ingesta"
+    "showStats": "Estadísticas de ingesta",
+    "queue": {
+      "freq": "Más frecuentes",
+      "fatal": "Fatales",
+      "user": "Más usuarios afectados",
+      "date": "Más recientes"
+    },
+    "queueScope": "Incidencias con actividad en este período. Los recuentos de eventos y usuarios afectados abarcan todo el historial.",
+    "projectQueueScope": "Incidencias con actividad en este período, ordenadas por el número total de eventos de todo el historial. El recuento de usuarios afectados también abarca todo el historial.",
+    "noFatal": "No hay incidencias fatales sin resolver en este período.",
+    "fatalOnly": "Solo incidencias fatales",
+    "savedEvents": "Eventos almacenados",
+    "startTitle": "Crea tu primer proyecto",
+    "startHint": "Abre «Proyectos», crea un proyecto para tu aplicación, integra el SDK y envía un error de prueba.",
+    "quietTitle": "No hay actividad en este período",
+    "quietHint": "Amplía el período o comprueba la conexión del SDK y envía un error de prueba.",
+    "openProject": "Abrir proyecto"
   },
   "outcomes": {
     "byHour": "Ingesta por hora",
@@ -348,7 +364,15 @@
       "deleteDescription": "El proyecto y todos sus eventos se eliminarán de forma permanente.",
       "delete": "Eliminar proyecto",
       "deleteTitle": "¿Eliminar el proyecto «{{name}}»?",
-      "retentionHint": "Deja este campo vacío para usar el período de retención de la instancia."
+      "retentionHint": "Deja este campo vacío para usar el período de retención de la instancia.",
+      "grouping": {
+        "title": "Agrupación de incidencias",
+        "sdk": "La huella personalizada que envía el SDK tiene prioridad en ambos modos.",
+        "default": "Tipo de error y traza de pila (predeterminado)",
+        "stack_message": "Tipo de error, traza de pila y mensaje normalizado",
+        "example": "Con la misma traza de pila, «ValueError: correo no válido» y «ValueError: falta el nombre» se agrupan en una sola incidencia de forma predeterminada. Si se tiene en cuenta el mensaje, se crean dos incidencias.",
+        "notice": "Los cambios solo se aplican a eventos futuros. Los eventos existentes se quedan en sus grupos."
+      }
     },
     "search": "Buscar proyecto",
     "setup": "Configurar el SDK",
@@ -442,7 +466,21 @@
       "newerEvent": "Evento más reciente",
       "olderEvent": "Evento anterior",
       "selectedEvent": "Evento",
-      "noStoredEvents": "Es posible que el muestreo o la política de retención hayan eliminado los datos del evento."
+      "noStoredEvents": "Es posible que el muestreo o la política de retención hayan eliminado los datos del evento.",
+      "eventId": "ID del evento",
+      "systemFrame": "Sistema",
+      "stackCopy": "Copiar la traza de pila",
+      "eventFailed": "No se pudo cargar el evento",
+      "eventsFailed": "No se pudieron cargar los eventos guardados",
+      "eventPosition": "Evento guardado {{index}} de {{count}}",
+      "showOtherFrames": "Mostrar los demás marcos",
+      "hideOtherFrames": "Ocultar los demás marcos",
+      "grouping": {
+        "sdk": "Agrupados por la huella personalizada que envió el SDK",
+        "stack": "Agrupados por tipo de error y traza de pila",
+        "stack_message": "Agrupados por tipo de error, traza de pila y mensaje normalizado",
+        "message": "Agrupados por mensaje normalizado"
+      }
     },
     "tags": {
       "empty": "La incidencia no tiene etiquetas",
@@ -487,6 +525,41 @@
       "release": "Versión",
       "platform": "Plataforma",
       "has": "Tiene etiqueta"
+    },
+    "inbox": {
+      "resolve": "Resolver",
+      "ignore": "Ignorar",
+      "reopen": "Reabrir",
+      "assign": "Asignar a…",
+      "assignMe": "Asignarme",
+      "unassign": "Quitar la asignación",
+      "actions": "Acciones para {{id}}",
+      "deselect": "Quitar selección",
+      "mergeInto": "Las demás incidencias seleccionadas se fusionarán con {{id}}. Esta acción no se puede deshacer.",
+      "sameProject": "Selecciona incidencias del mismo proyecto para fusionarlas.",
+      "noMatches": "Amplía el periodo o quita un filtro.",
+      "quiet": "No hay incidencias sin resolver en las últimas 24 horas",
+      "showAll": "Mostrar todas las incidencias sin límite de tiempo",
+      "firstPage": "Volver a la primera página",
+      "draft": "Cambios de búsqueda sin aplicar",
+      "discard": "Descartar cambios",
+      "status": {
+        "unresolved": "Sin resolver",
+        "resolved": "Resuelta",
+        "ignored": "Ignorada"
+      }
+    },
+    "triage": {
+      "resolveNow": "Resolver ahora",
+      "resolveOptions": "Más opciones de resolución",
+      "nextRelease": "En la próxima versión",
+      "releaseHint": "Solo reabre la incidencia un evento de una versión detectada por primera vez en esta organización después de resolverla. El nombre y la fecha de la versión no importan. Los eventos sin versión no la reabren.",
+      "indefinitely": "Indefinidamente",
+      "hour": "Durante 1 hora",
+      "day": "Durante 1 día",
+      "week": "Durante 1 semana",
+      "until": "Hasta {{date}}",
+      "ignoreHint": "El vencimiento del plazo no cambia el estado. Solo el primer evento recibido a partir de ese momento reabre la incidencia, sin marcarla como regresión."
     }
   },
   "live": {
@@ -695,7 +768,11 @@
     "live": "En directo",
     "message": "Mensaje",
     "noAttributes": "Sin atributos",
-    "identifiers": "Identificadores"
+    "identifiers": "Identificadores",
+    "openSpan": "Ver el span en la traza",
+    "filterLevel": "Mostrar solo registros de nivel {{level}}",
+    "traceEmpty": "No hay registros para esta traza",
+    "traceEmptyHint": "Comprueba el proyecto y el periodo. Puede que el SDK no haya enviado registros con este ID de traza."
   },
   "releases": {
     "title": "Versiones",
@@ -727,7 +804,25 @@
     "filterStatus": "Estado de la versión",
     "relatedIssues": "Incidencias de la versión",
     "duplicateStatus": "Versión publicada",
-    "projects": "Proyectos de la versión"
+    "projects": "Proyectos de la versión",
+    "health": {
+      "title": "Estabilidad de la versión",
+      "project": "Proyecto para evaluar la estabilidad de la versión",
+      "choose": "Selecciona un proyecto",
+      "scope": "Sesiones conservadas para este proyecto y esta versión en todos los entornos.",
+      "noProject": "No se ha seleccionado ningún proyecto vinculado. Los indicadores de estabilidad no están disponibles.",
+      "empty": "No hay datos de sesiones para este proyecto y esta versión.",
+      "sessions": "Sesiones sin cierres inesperados",
+      "sessionCount": "Total de sesiones: {{total}}",
+      "users": "Usuarios sin cierres inesperados",
+      "userCount": "ID de usuario distintos del SDK (did): {{total}}",
+      "noUsers": "El SDK no envió ningún ID de usuario (did)",
+      "errors": "Errores de sesión",
+      "errorSource": "Suma de los contadores de errores del SDK, no el número de eventos de las incidencias",
+      "individual": "Sesiones individuales",
+      "aggregates": "Datos agregados del SDK",
+      "aggregateCounts": "Total de sesiones: {{total}} · Con cierre inesperado: {{crashed}}"
+    }
   },
   "monitors": {
     "title": "Monitores",
@@ -789,7 +884,16 @@
       "started": "Inicio"
     },
     "recent": "Transacciones en el intervalo seleccionado",
-    "allNames": "Todas las operaciones"
+    "allNames": "Todas las operaciones",
+    "insights": {
+      "title": "Rendimiento de SQL",
+      "heuristic": "Estos avisos se basan en heurísticas y señalan problemas posibles, no confirmados. Un mismo span puede aparecer en varios avisos.",
+      "repeated": "Posible N+1 · ×{{times}}",
+      "slow": "Consulta SQL lenta",
+      "total": "{{duration}} en total",
+      "normalized": "Consulta SQL normalizada",
+      "inspect": "Selecciona un span para ver su duración y contexto en el diagrama en cascada."
+    }
   },
   "traces": {
     "sql": "Consulta SQL",
@@ -814,7 +918,12 @@
     "spans_one": "{{count}} span",
     "spans_few": "{{count}} spans",
     "spans_many": "{{count}} spans",
-    "spans_other": "{{count}} spans"
+    "spans_other": "{{count}} spans",
+    "scope": "Alcance de la traza",
+    "onlyProject": "Solo {{project}}",
+    "service": "Proyecto o servicio",
+    "projects": "Proyectos en la traza",
+    "projectLogs": "Registros de la traza en {{project}}"
   },
   "replays": {
     "title": "Reproducciones",
@@ -918,7 +1027,8 @@
       "new_issue": "Nueva incidencia",
       "regression": "Regresión",
       "event_frequency": "Frecuencia de eventos",
-      "metric": "Métrica"
+      "metric": "Métrica",
+      "uptime": "Disponibilidad"
     },
     "channel": {
       "type": "Canal",
@@ -955,7 +1065,47 @@
       "transactions": "Cantidad de transacciones"
     },
     "rules": "Reglas",
-    "searchRules": "Buscar regla"
+    "searchRules": "Buscar regla",
+    "allMonitors": "Caída y recuperación · todos los monitores del proyecto",
+    "examples": {
+      "uptime": "Se aplica a todos los monitores de disponibilidad del proyecto. Si la página de pago se cae y luego vuelve a funcionar, ambos cambios generan avisos. No se aplican filtros ni pausas.",
+      "new_issue": "Comprueba el evento que crea una incidencia. Elige «error» y «production» para detectar errores nuevos en producción. Si un evento posterior de la misma incidencia cumple las condiciones, no cuenta como nuevo.",
+      "regression": "Comprueba el evento que reabre una incidencia resuelta. Elige, por ejemplo, «production» para detectar errores que vuelven a aparecer en producción tras corregirlos.",
+      "event_frequency": "Cuenta los eventos que cumplen las condiciones en los últimos minutos. Por ejemplo, con un umbral de 10 y un intervalo de 5 se comprueba si hubo al menos 10 eventos en 5 minutos, por incidencia o en todo el proyecto.",
+      "metric": "Comprueba las transacciones del proyecto, opcionalmente en un solo entorno. Por ejemplo, con p95, un umbral de 800 y un intervalo de 5 se comprueba si el percentil 95 de duración alcanza al menos 800 ms en 5 minutos."
+    },
+    "changeKind": "Confirmo que se sustituyan los filtros anteriores por las condiciones que se muestran para este tipo",
+    "pauseHint": "La pausa limita los avisos repetidos de esta regla para una misma incidencia.",
+    "periodicHint": "Las comprobaciones son periódicas. Si se sigue alcanzando el umbral, los avisos pueden repetirse tras una pausa de al menos 60 segundos.",
+    "anyEnvironment": "Cualquier entorno",
+    "matchAll": "El evento debe coincidir exactamente con todas las condiciones indicadas: nivel, entorno y etiquetas. Por ejemplo: service = checkout.",
+    "scope": "Contar eventos",
+    "perIssue": "Por incidencia",
+    "perProject": "En todo el proyecto",
+    "tagKey": "Clave de etiqueta",
+    "tagValue": "Valor de etiqueta",
+    "addTag": "Añadir etiqueta",
+    "removeTag": "Quitar etiqueta",
+    "duplicateTag": "Esta clave de etiqueta ya está en uso",
+    "atLeast": "≥ {{threshold}}{{unit}} en {{minutes}} min",
+    "percentThreshold": "Umbral en %",
+    "msThreshold": "Umbral en ms",
+    "optional": "(opcional)",
+    "invalidUrl": "Introduce una URL completa con HTTP o HTTPS",
+    "testHint": "La prueba envía un mensaje real a los canales guardados, aunque la regla esté desactivada. Las pruebas no aparecen en el historial de envíos.",
+    "testError": "La prueba se detuvo en el primer error. Es posible que los canales anteriores hayan recibido el mensaje. Comprueba el destino y las credenciales.",
+    "saveError": "No se guardó la regla. Comprueba las condiciones y la configuración de los canales.",
+    "removeHistory": "También se eliminará el historial de envíos de la regla.",
+    "historyHint": "Los últimos 100 envíos, separados por canal. «Enviado» no significa «leído». Si los errores persisten, comprueba los canales de la regla y ejecuta una prueba.",
+    "errorsOnly": "Solo con errores",
+    "deliveryStatus": {
+      "sent": "Enviado",
+      "delivered": "Entregado",
+      "failed": "Fallido",
+      "pending": "Pendiente"
+    },
+    "recovered": "Disponibilidad restablecida",
+    "down": "No disponible"
   },
   "debugFiles": {
     "title": "Archivos de depuración",
@@ -1070,5 +1220,33 @@
     "title": "Te damos la bienvenida a Erivo Lite",
     "description": "Crea tu cuenta de administrador. Después, solo se podrá acceder al registro con invitación.",
     "create": "Crear administrador"
+  },
+  "shell": {
+    "skip": "Saltar al contenido",
+    "globalPlaceholder": "Busca una organización, una página o una acción…",
+    "move": "Navegar",
+    "select": "Seleccionar"
+  },
+  "onboarding": {
+    "invitedLogin": "Inicia sesión con la dirección de correo a la que se envió la invitación.",
+    "codeHint": "Introduce el código de seis dígitos de tu aplicación de autenticación.",
+    "verify": "Verificar e iniciar sesión",
+    "credentials": "Comprueba tu dirección de correo y tu contraseña y vuelve a intentarlo.",
+    "rateLimit": "Demasiados intentos de inicio de sesión. Espera unos minutos antes de volver a intentarlo.",
+    "registerIntro": "Crea una cuenta de Erivo para configurar tu organización y conectar tu primera aplicación.",
+    "accountConflict": "Si ya tienes una cuenta, inicia sesión. Si no, prueba con otra dirección de correo.",
+    "invalidInvite": "Comprueba que tu dirección de correo coincide con la de la invitación. Si el enlace ha caducado, solicita uno nuevo.",
+    "signInAgain": "Tu cuenta ya está creada. Inicia sesión para continuar.",
+    "orgIntro": "Una organización reúne a tu equipo y tus proyectos. Crea una y abre «Proyectos» para conectar una aplicación. Si te han invitado a un equipo, sigue el enlace de la invitación.",
+    "firstProject": "Crea un proyecto para tu aplicación. Obtendrás un DSN y un ejemplo de código para enviar tu primer evento.",
+    "createProject": "Indica el nombre de tu aplicación o servicio. Elige una plataforma para obtener un ejemplo de código para el SDK correspondiente.",
+    "slugHint": "Se usa en las URL. Usa entre 1 y 63 caracteres: minúsculas (a–z), números o guiones. Empieza por una letra o un número.",
+    "slugConflict": "Este identificador ya está en uso. Prueba con otro, como checkout-api.",
+    "chooseLater": "Elegir más tarde",
+    "projectDenied": "Pide a un propietario o administrador de la organización que cree el proyecto.",
+    "sdkIntro": "¿Ya usas el SDK de Sentry? Sustituye su DSN. Para comprobar el envío, ejecuta el ejemplo de abajo con su mensaje único.",
+    "dsn": "DSN del proyecto",
+    "run": "Ejecuta este ejemplo en tu aplicación",
+    "paused": "No se encontró el mensaje de prueba. La comprobación automática está en pausa."
   }
 }

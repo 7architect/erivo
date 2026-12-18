@@ -21,7 +21,7 @@ export function AppLayout() {
 	const match = useMatch("/o/:org/*");
 	const org = match?.params.org;
 	const { project, inProject } = useActiveProject(org, pathname, search);
-	const navGroups = useNavGroups(org, project?.slug);
+	const navGroups = useNavGroups(org, project);
 	const [commandOpen, setCommandOpen] = useState(false);
 	const [helpOpen, setHelpOpen] = useState(false);
 	const openCommand = useCallback(() => setCommandOpen((open) => !open), []);
@@ -32,16 +32,20 @@ export function AppLayout() {
 	const layout = [...matches].reverse().map((item) => (item.handle as RouteHandle | undefined)?.layout).find(Boolean) ?? "page";
 	const active = navGroups.flatMap((group) => group.items).find((item) => isNavItemActive(item, pathname));
 	const crumbs: Crumb[] = [];
+	const projectSwitcher = org && project && <ProjectSwitcher org={org} project={project.slug} pathname={inProject ? pathname : `/o/${org}/projects`} />;
 	if (org && inProject && project) {
 		const [, , , , , section] = pathname.split("/");
-		crumbs.push({ node: <ProjectSwitcher org={org} project={project.slug} pathname={pathname} /> });
+		crumbs.push({ node: projectSwitcher, title: project.name, path: section ? `/o/${org}/p/${project.slug}` : undefined });
 		if (section) {
-			const sectionPath = `/o/${org}/p/${project.slug}/${section}`;
+			const sectionPath = `/o/${org}/p/${project.slug}/${section === "traces" ? "transactions" : section}`;
 			crumbs.push({ title: t(`projects.tabs.${projectSections[section] ?? section}`), path: pathname === sectionPath ? undefined : sectionPath });
 		}
 	} else if (active) {
-		const path = active.path?.split("?")[0];
+		const path = active.path;
 		crumbs.push({ title: active.title, icon: active.icon, path: pathname === path ? undefined : path });
+		const params = matches.at(-1)?.params;
+		if (params?.issueId) crumbs.push({ title: `#${params.issueId}` });
+		if (params?.version) crumbs.push({ title: params.version });
 	}
 
 	return (
@@ -49,12 +53,13 @@ export function AppLayout() {
 			org={org}
 			pathname={pathname}
 			navGroups={navGroups}
+			projectSwitcher={projectSwitcher}
 			layout={layout}
 			header={<AppHeader crumbs={crumbs} account={<AccountMenu />} onSearch={openCommand} />}
 		>
 			<Outlet />
 			<CommandMenu org={org} navGroups={navGroups} open={commandOpen} onOpenChange={setCommandOpen} onHelp={openHelp} />
-			<ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
+			<ShortcutsDialog navGroups={navGroups} open={helpOpen} onOpenChange={setHelpOpen} />
 		</AppShell>
 	);
 }

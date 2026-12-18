@@ -30,9 +30,11 @@ function tokenAt(draft: string, caret: number) {
 }
 
 type IssueSearchProps = {
+	revision: number;
 	org: string;
 	projects: string[];
 	query: string;
+	isPreset: boolean;
 	onApply: (query: string) => void;
 	invalid?: string;
 	tags: string[];
@@ -43,15 +45,16 @@ type IssueSearchProps = {
 
 export function IssueSearch(props: IssueSearchProps) {
 	const [recent, setRecent] = useState<string[]>([]);
-	return <IssueSearchForm key={props.query} {...props} recent={recent} onApply={(query) => {
+	return <IssueSearchForm key={props.revision} {...props} recent={recent} onApply={(query) => {
 		if (query) setRecent((current) => [query, ...current.filter((item) => item !== query)].slice(0, 5));
 		props.onApply(query);
 	}} />;
 }
 
-function IssueSearchForm({ org, projects, query, onApply, invalid, tags, assignees, releases, platforms, recent }: IssueSearchProps & { recent: string[] }) {
+function IssueSearchForm({ org, projects, query, isPreset, onApply, invalid, tags, assignees, releases, platforms, recent }: IssueSearchProps & { recent: string[] }) {
 	const { t } = useTranslation();
 	const input = useRef<HTMLInputElement>(null);
+	const [applied, setApplied] = useState(query);
 	const [draft, setDraft] = useState(query);
 	const [open, setOpen] = useState(false);
 	const [range, setRange] = useState<Range>({ start: query.length, end: query.length });
@@ -83,6 +86,14 @@ function IssueSearchForm({ org, projects, query, onApply, invalid, tags, assigne
 		? [...recent.map((value) => ({ value, label: value, kind: "recent" as const })), ...matches]
 		: matches;
 
+	if (applied !== query) {
+		setApplied(query);
+		setDraft(query);
+		setOpen(false);
+		setPrefix("");
+		setRange({ start: query.length, end: query.length });
+	}
+
 	function updateCaret(value: string, caret: number) {
 		const next = tokenAt(value, caret);
 		setRange(next);
@@ -108,7 +119,7 @@ function IssueSearchForm({ org, projects, query, onApply, invalid, tags, assigne
 
 	function select(item: Suggestion) {
 		if (item.kind === "recent") {
-			onApply(item.value);
+			submit(item.value);
 			return;
 		}
 		const token = item.kind === "field" ? `${negation}${item.value}:` : `${negation}${field}:${quote(item.value)}`;
@@ -122,12 +133,13 @@ function IssueSearchForm({ org, projects, query, onApply, invalid, tags, assigne
 
 	function submit(value: string) {
 		setOpen(false);
+		setDraft(value.trim());
 		onApply(value.trim());
 	}
 
 	return (
 		<div className="space-y-2">
-			<form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
+			<form role="search" data-page-search className="flex items-center gap-2 sm:flex-wrap" onSubmit={(event) => {
 				event.preventDefault();
 				submit(draft);
 			}}>
@@ -151,7 +163,7 @@ function IssueSearchForm({ org, projects, query, onApply, invalid, tags, assigne
 				>
 					<ComboboxInput
 						ref={input}
-						className="h-10 min-w-0 flex-1 basis-full font-mono sm:basis-52"
+						className="h-10 min-w-0 flex-1 font-mono sm:basis-52"
 						showTrigger={false}
 						aria-label={t("issues.search")}
 						placeholder={t("issues.searchPlaceholder")}
@@ -164,7 +176,7 @@ function IssueSearchForm({ org, projects, query, onApply, invalid, tags, assigne
 						}}
 						onSelect={(event) => updateCaret(draft, event.currentTarget.selectionStart ?? draft.length)}
 					>
-						<InputGroupAddon><MagnifierIcon aria-hidden="true" /></InputGroupAddon>
+						<InputGroupAddon className="hidden sm:flex"><MagnifierIcon aria-hidden="true" /></InputGroupAddon>
 						{draft && <InputGroupAddon align="inline-end">
 							<InputGroupButton type="button" size="icon-xs" aria-label={t("common.clear")} onClick={() => { setDraft(""); submit(""); }}><CloseCircleIcon /></InputGroupButton>
 						</InputGroupAddon>}
@@ -172,38 +184,47 @@ function IssueSearchForm({ org, projects, query, onApply, invalid, tags, assigne
 					<ComboboxContent className="w-[min(24rem,var(--anchor-width),var(--available-width))] min-w-0">
 						<div className="flex items-center justify-between gap-2 border-b px-3 py-2 text-xs text-muted-foreground">
 							<span>{separator >= 0 ? t("issues.filterValue") : t("issues.filterFields")}</span>
-							{field ? <code>{negation}{field}:</code> : <Kbd aria-hidden="true">↑ ↓</Kbd>}
+							{field ? <code className="truncate">{negation}{field}:</code> : <Kbd aria-hidden="true">↑ ↓</Kbd>}
 						</div>
 						<ComboboxEmpty className="px-3">{tagKey && values.isPending ? t("common.loading") : t("issues.enterToSearch")}</ComboboxEmpty>
-						<ComboboxList>
+						<ComboboxList className="max-h-[min(15rem,calc(var(--available-height)-7rem))]">
 							{(item: Suggestion) => <ComboboxItem key={`${item.kind}:${item.value}`} value={item}>
 								{item.kind === "recent" && <MagnifierIcon className="text-muted-foreground" />}
 								<span className="min-w-0 flex-1 truncate">{item.label}</span>
 								{(item.kind === "field" || (item.kind === "value" && item.value !== item.label)) && <code className="truncate text-xs text-muted-foreground">{item.value}{item.kind === "field" && ":"}</code>}
 							</ComboboxItem>}
 						</ComboboxList>
+						<p className="hidden border-t px-3 py-2 text-xs text-muted-foreground [@media(min-height:36rem)]:block">{t("issues.searchHelp")}</p>
 					</ComboboxContent>
 				</Combobox>
-				<Button variant="outline" type="button" onClick={addField}><FilterIcon />{t("issues.addFilter")}</Button>
-				<Button type="submit" className="ml-auto sm:ml-0">{t("common.search")}</Button>
+				<Button variant="outline" type="button" className="max-sm:size-10" title={t("issues.addFilter")} onClick={addField}><FilterIcon /><span className="max-sm:sr-only">{t("issues.addFilter")}</span></Button>
+				<Button type="submit" className="max-sm:size-10" title={t("common.search")}><MagnifierIcon className="sm:hidden" /><span className="max-sm:sr-only">{t("common.search")}</span></Button>
 			</form>
-			{invalid ? <p id="issue-search-error" role="alert" className="text-xs text-destructive">{t("issues.invalidSearch")} {invalid}</p>
+			{invalid ? <p id="issue-search-error" role="alert" className="text-xs wrap-anywhere text-destructive">{t("issues.invalidSearch")} {invalid}</p>
 				: <p id="issue-search-help" className="sr-only">{t("issues.searchHelp")}</p>}
-			<div className="flex flex-wrap gap-1.5 empty:hidden">
+			{draft.trim() !== query ? (
+				<div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+					<span>{t("issues.inbox.draft")}</span>
+					<Button type="button" size="xs" variant="outline" onClick={() => {
+						setDraft(query);
+						position(query, query.length);
+					}}>{t("issues.inbox.discard")}</Button>
+				</div>
+			) : <div className={`flex flex-wrap gap-1.5 empty:hidden ${isPreset ? "max-sm:hidden" : ""}`}>
 				{Array.from(query.matchAll(tokenPattern)).filter(([token]) => token.includes(":")).map(({ 0: token, index }) => {
 					const colon = token.indexOf(":") + 1;
-					return <div key={index} className="flex items-center rounded-md border bg-background">
-						<Button variant="ghost" size="xs" type="button" title={t("issues.editFilter")} onClick={() => {
+					return <div key={index} className="flex max-w-full items-center rounded-md border bg-muted/40">
+						<Button variant="ghost" size="xs" className="min-w-0 shrink" type="button" aria-label={`${t("issues.editFilter")} ${token}`} title={token} onClick={() => {
 							setDraft(query);
 							setOpen(true);
 							position(query, index + colon, index + token.length);
 						}}>
-							<code className="text-muted-foreground">{token.slice(0, colon)}</code><code>{token.slice(colon)}</code>
+							<code className="truncate text-muted-foreground">{token.slice(0, colon)}</code><code className="truncate">{token.slice(colon)}</code>
 						</Button>
 						<Button variant="ghost" size="icon-xs" type="button" aria-label={`${t("common.clear")} ${token}`} onClick={() => submit(query.slice(0, index) + query.slice(index + token.length))}><CloseCircleIcon /></Button>
 					</div>;
 				})}
-			</div>
+			</div>}
 		</div>
 	);
 }

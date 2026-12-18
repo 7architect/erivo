@@ -28,13 +28,15 @@ export function EventBreadcrumbs({ breadcrumbs }: { breadcrumbs: Record<string, 
 	const [query, setQuery] = useState("");
 	const [categories, setCategories] = useState<string[]>([]);
 	const rows = breadcrumbs.map((crumb, index) => {
+		const details = asRecord(crumb.data) ?? {};
 		const category = string(crumb.category) || string(crumb.type) || t("issues.detail.breadcrumbs");
 		return {
 			index,
 			category,
 			level: string(crumb.level),
-			message: string(crumb.message),
-			details: asRecord(crumb.data) ?? {},
+			message: string(crumb.message) || [string(details.method), string(details.url), details.status_code]
+				.filter(part => (typeof part === "string" && part) || typeof part === "number").join(" ") || string(details.to),
+			details,
 			time: timestamp(crumb.timestamp),
 		};
 	});
@@ -59,7 +61,7 @@ export function EventBreadcrumbs({ breadcrumbs }: { breadcrumbs: Record<string, 
 				{visible.map(({ index, category, level, message, details, time }) => (
 					<AccordionItem value={String(index)} key={index} className="relative pl-4 before:absolute before:inset-y-0 before:left-0 before:w-px before:bg-border">
 						<AccordionTrigger className="relative min-w-0 items-center gap-3 py-3 text-left hover:no-underline before:absolute before:top-1/2 before:-left-5 before:size-2 before:-translate-y-1/2 before:rounded-full before:border before:border-chart-2 before:bg-card">
-							<span className="grid min-w-0 flex-1 items-baseline gap-1 sm:grid-cols-[minmax(8rem,auto)_1fr_auto] sm:gap-3">
+							<span className="grid min-w-0 flex-1 items-baseline gap-1 sm:grid-cols-[minmax(8rem,22%)_minmax(0,1fr)_auto] sm:gap-3">
 								<span className="flex min-w-0 flex-wrap items-center gap-1.5">
 									<Badge variant="outline" className="max-w-full truncate">{category}</Badge>
 									{level && <StatusBadge tone={Object.hasOwn(tones, level) ? tones[level] : "neutral"}>{level}</StatusBadge>}
@@ -68,7 +70,7 @@ export function EventBreadcrumbs({ breadcrumbs }: { breadcrumbs: Record<string, 
 								{Number.isFinite(time) && <time className="text-xs tabular-nums text-muted-foreground">{format.dateTime(new Date(time).toISOString())}</time>}
 							</span>
 						</AccordionTrigger>
-						<AccordionContent>
+						<AccordionContent className="h-auto">
 							{Object.keys(details).length ? <JsonView title={t("issues.detail.breadcrumbData")} value={details} /> : <p className="text-xs text-muted-foreground">{t("common.empty")}</p>}
 						</AccordionContent>
 					</AccordionItem>

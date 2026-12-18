@@ -8,7 +8,7 @@ import type { DashboardSummary } from "@/entities/dashboard";
 import { parseApiDate } from "@/shared/lib/format";
 import { useFormatters } from "@/shared/hooks/use-formatters";
 import { Button } from "@/shared/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 
@@ -53,7 +53,7 @@ export function IngestionOverview({ data, pending, statsHref, filters }: {
 							</p>}
 						</div>
 						{total > 0 && points.length > 0 && (
-							<ToggleGroup type="single" value={view} onValueChange={(value) => { if (value) setView(value as View); }} size="sm" aria-label={t("overview.ingestion")}>
+							<ToggleGroup className="max-w-full flex-wrap" type="single" value={view} onValueChange={(value) => { if (value) setView(value as View); }} size="sm" aria-label={t("overview.ingestion")}>
 								{views.map((value) => <ToggleGroupItem key={value} value={value} className="px-2 text-xs">{viewLabel(value)}</ToggleGroupItem>)}
 							</ToggleGroup>
 						)}
@@ -85,13 +85,11 @@ export function IngestionOverview({ data, pending, statsHref, filters }: {
 				</CardContent>
 			</Card>
 			<Card className="min-w-0">
-				<CardHeader>
+				<CardHeader className="flex flex-wrap items-center justify-between gap-2">
 					<CardTitle><h2>{t("overview.outcomes")}</h2></CardTitle>
-					<CardAction>
-						<Button asChild variant="ghost" size="xs">
-							<Link to={`${statsHref}?${filters}`}>{t("overview.showStats")} <ArrowRightIcon aria-hidden="true" /></Link>
-						</Button>
-					</CardAction>
+					<Button asChild variant="ghost" size="xs">
+						<Link to={`${statsHref}?${filters}`}>{t("overview.showStats")} <ArrowRightIcon aria-hidden="true" /></Link>
+					</Button>
 				</CardHeader>
 				<CardContent className="space-y-3">
 					{pending && <Skeleton className="h-28 w-full" />}

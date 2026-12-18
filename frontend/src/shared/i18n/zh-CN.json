@@ -215,7 +215,23 @@
     "noRecentIssues": "此时段没有未解决的问题",
     "showIssues": "查看问题",
     "showLogs": "查看日志",
-    "showStats": "接收统计"
+    "showStats": "接收统计",
+    "quietHint": "请扩大时间范围，或检查 SDK 是否已接入并发送一条测试错误。",
+    "queue": {
+      "freq": "发生最频繁",
+      "fatal": "致命问题",
+      "date": "最新",
+      "user": "受影响用户最多"
+    },
+    "openProject": "打开项目",
+    "savedEvents": "已存储的事件",
+    "fatalOnly": "仅显示致命问题",
+    "quietTitle": "此时段没有活动",
+    "startHint": "打开「项目」，为应用创建项目，然后接入 SDK 并发送一条测试错误。",
+    "queueScope": "仅显示此时段内有活动的问题。事件数和受影响用户数按全部历史记录统计。",
+    "noFatal": "此时段没有未解决的致命问题。",
+    "projectQueueScope": "仅显示此时段内有活动的问题，按历史累计事件数排序。受影响用户数也按全部历史记录统计。",
+    "startTitle": "创建您的第一个项目"
   },
   "outcomes": {
     "byHour": "每小时接收量",
@@ -348,7 +364,15 @@
       "deleteDescription": "项目及所有事件将被永久删除。",
       "delete": "删除项目",
       "deleteTitle": "删除项目“{{name}}”？",
-      "retentionHint": "留空使用实例默认保留期。"
+      "retentionHint": "留空使用实例默认保留期。",
+      "grouping": {
+        "title": "问题分组",
+        "sdk": "两种模式都优先使用 SDK 提供的自定义指纹。",
+        "default": "按错误类型和堆栈跟踪分组（默认）",
+        "stack_message": "按错误类型、堆栈跟踪和规范化消息分组",
+        "example": "例如，「ValueError: 邮箱地址无效」和「ValueError: 未填写姓名」的堆栈跟踪相同时，默认会归为同一问题。若将消息也用于分组，则会归为两个问题。",
+        "notice": "更改仅适用于之后收到的事件，已有事件不会重新分组。"
+      }
     },
     "search": "查找项目",
     "setup": "配置 SDK",
@@ -442,7 +466,21 @@
       "newerEvent": "较新事件",
       "olderEvent": "较早事件",
       "selectedEvent": "事件",
-      "noStoredEvents": "事件内容可能因采样或保留策略被移除。"
+      "noStoredEvents": "事件内容可能因采样或保留策略被移除。",
+      "eventId": "事件 ID",
+      "systemFrame": "系统",
+      "stackCopy": "复制堆栈跟踪",
+      "eventFailed": "无法加载事件",
+      "eventsFailed": "无法加载已保存的事件",
+      "eventPosition": "已保存的事件：第 {{index}} 条，共 {{count}} 条",
+      "showOtherFrames": "显示其他帧",
+      "hideOtherFrames": "隐藏其他帧",
+      "grouping": {
+        "sdk": "按 SDK 发送的自定义指纹分组",
+        "stack": "按错误类型和堆栈跟踪分组",
+        "stack_message": "按错误类型、堆栈跟踪和规范化消息分组",
+        "message": "按规范化消息分组"
+      }
     },
     "tags": {
       "empty": "此问题没有标签",
@@ -487,6 +525,41 @@
       "release": "版本",
       "platform": "平台",
       "has": "包含标签"
+    },
+    "inbox": {
+      "resolve": "标记为已解决",
+      "ignore": "忽略",
+      "reopen": "重新打开",
+      "assign": "分配给…",
+      "assignMe": "分配给我",
+      "unassign": "取消分配",
+      "actions": "{{id}} 的操作",
+      "deselect": "清除选择",
+      "mergeInto": "将选中的其他问题合并到 {{id}}。此操作无法撤销。",
+      "sameProject": "请选择同一项目的问题进行合并。",
+      "noMatches": "请扩大时间范围或移除筛选条件。",
+      "quiet": "过去 24 小时没有未解决的问题",
+      "showAll": "显示所有时间的问题",
+      "firstPage": "返回第一页",
+      "draft": "搜索条件的更改尚未应用",
+      "discard": "放弃更改",
+      "status": {
+        "unresolved": "未解决",
+        "resolved": "已解决",
+        "ignored": "已忽略"
+      }
+    },
+    "triage": {
+      "resolveNow": "立即标记为已解决",
+      "resolveOptions": "更多解决选项",
+      "nextRelease": "在下一版本中",
+      "releaseHint": "仅当事件来自解决后在组织中首次出现的版本时，才会重新打开问题。版本名称和日期不影响判断；未关联版本的事件不会重新打开问题。",
+      "indefinitely": "无限期",
+      "hour": "1 小时",
+      "day": "1 天",
+      "week": "1 周",
+      "until": "截至 {{date}}",
+      "ignoreHint": "到期后收到的第一条新事件会重新打开问题，但不会标记为回归。在此之前，问题仍处于忽略状态。"
     }
   },
   "live": {
@@ -695,7 +768,11 @@
     "live": "实时",
     "message": "消息",
     "noAttributes": "无属性",
-    "identifiers": "标识符"
+    "identifiers": "标识符",
+    "openSpan": "查看追踪中的跨度",
+    "filterLevel": "仅显示 {{level}} 级别的日志",
+    "traceEmpty": "此追踪没有日志",
+    "traceEmptyHint": "请检查项目和时间范围。SDK 可能未发送带有此追踪 ID 的日志。"
   },
   "releases": {
     "title": "版本",
@@ -727,7 +804,25 @@
     "filterStatus": "发布状态",
     "relatedIssues": "版本问题",
     "duplicateStatus": "版本已发布",
-    "projects": "版本所属项目"
+    "projects": "版本所属项目",
+    "health": {
+      "scope": "统计此项目在该版本下所有环境中保留的会话。",
+      "empty": "此项目的该版本暂无会话数据。",
+      "individual": "单独上报的会话",
+      "aggregates": "SDK 聚合数据",
+      "aggregateCounts": "会话总数：{{total}} · 崩溃会话：{{crashed}}",
+      "title": "版本稳定性",
+      "project": "用于评估版本稳定性的项目",
+      "choose": "选择项目",
+      "noProject": "尚未选择关联项目，无法查看版本稳定性。",
+      "sessions": "无崩溃会话",
+      "sessionCount": "会话总数：{{total}}",
+      "users": "未遇到崩溃的用户",
+      "userCount": "不同的 SDK 用户 ID（did）：{{total}}",
+      "noUsers": "SDK 未上报用户 ID（did）",
+      "errors": "会话错误",
+      "errorSource": "统计 SDK 错误计数之和，而非问题的事件数。"
+    }
   },
   "monitors": {
     "title": "监控",
@@ -789,7 +884,16 @@
       "started": "开始时间"
     },
     "recent": "所选范围内的事务",
-    "allNames": "所有操作"
+    "allNames": "所有操作",
+    "insights": {
+      "title": "SQL 性能",
+      "heuristic": "这些提示仅根据经验规则生成，不代表已确认的问题。同一跨度可能出现在多条提示中。",
+      "repeated": "可能存在 N+1 问题 · ×{{times}}",
+      "slow": "慢 SQL",
+      "total": "共 {{duration}}",
+      "normalized": "规范化 SQL",
+      "inspect": "选择跨度，在瀑布图中查看其耗时和上下文。"
+    }
   },
   "traces": {
     "sql": "SQL 查询",
@@ -814,7 +918,12 @@
     "spans_one": "{{count}} 个跨度",
     "spans_few": "{{count}} 个跨度",
     "spans_many": "{{count}} 个跨度",
-    "spans_other": "{{count}} 个跨度"
+    "spans_other": "{{count}} 个跨度",
+    "scope": "追踪范围",
+    "onlyProject": "仅 {{project}}",
+    "service": "项目 / 服务",
+    "projects": "追踪中的项目",
+    "projectLogs": "{{project}} 中的追踪日志"
   },
   "replays": {
     "title": "会话回放",
@@ -918,7 +1027,8 @@
       "new_issue": "新问题",
       "regression": "回归",
       "event_frequency": "事件频率",
-      "metric": "指标"
+      "metric": "指标",
+      "uptime": "可用性"
     },
     "channel": {
       "type": "渠道",
@@ -955,7 +1065,47 @@
       "transactions": "事务数"
     },
     "rules": "规则",
-    "searchRules": "查找规则"
+    "searchRules": "查找规则",
+    "allMonitors": "故障与恢复 · 项目中的所有可用性监控",
+    "examples": {
+      "uptime": "适用于项目中的所有可用性监控。例如，结账页面发生故障后恢复时，两次状态变化都会触发通知。不应用筛选条件或通知间隔。",
+      "new_issue": "检查创建问题的事件。例如，选择 error 和 production 可监控生产环境的新错误。同一问题中之后匹配的事件不算新问题。",
+      "regression": "检查让已解决问题重新打开的事件。例如，选择 production 可监控修复后在生产环境中再次出现的错误。",
+      "event_frequency": "统计最近几分钟内匹配的事件。例如，阈值为 10、时间窗口为 5 分钟时，会按单个问题或整个项目检查 5 分钟内是否至少发生了 10 条事件。",
+      "metric": "检查项目的事务，可限定到指定环境。例如，p95 的阈值为 800、时间窗口为 5 分钟时，会检查 5 分钟内的事务耗时第 95 百分位数是否达到 800 毫秒。"
+    },
+    "changeKind": "我确认用此类型显示的条件替换原有筛选条件",
+    "pauseHint": "通知间隔限制同一规则对同一问题的重复通知。",
+    "periodicHint": "系统会定期检查。如果仍达到阈值，可能在通知间隔结束后再次通知（至少间隔 60 秒）。",
+    "anyEnvironment": "任意环境",
+    "matchAll": "事件必须完全匹配所有已指定的级别、环境和标签条件。标签示例：service = checkout。",
+    "scope": "事件统计范围",
+    "perIssue": "按问题统计",
+    "perProject": "整个项目",
+    "tagKey": "标签键",
+    "tagValue": "标签值",
+    "addTag": "添加标签",
+    "removeTag": "移除标签",
+    "duplicateTag": "此标签键已使用",
+    "atLeast": "{{minutes}} 分钟内 ≥ {{threshold}}{{unit}}",
+    "percentThreshold": "阈值（%）",
+    "msThreshold": "阈值（毫秒）",
+    "optional": "（选填）",
+    "invalidUrl": "请输入完整的 HTTP 或 HTTPS URL",
+    "testHint": "即使规则已停用，测试也会向已保存的渠道实际发送消息。测试不会写入发送记录。",
+    "testError": "测试在首次出错时停止。先前的渠道可能已收到消息，请检查接收地址和凭据。",
+    "saveError": "未能保存规则，请检查条件和渠道设置。",
+    "removeHistory": "该规则的发送记录也会一并删除。",
+    "historyHint": "显示最近 100 条发送记录，每个渠道分别记录。「已发送」不代表已读。如果错误持续出现，请检查规则的渠道设置并运行测试。",
+    "errorsOnly": "仅显示错误",
+    "deliveryStatus": {
+      "sent": "已发送",
+      "delivered": "已送达",
+      "failed": "失败",
+      "pending": "排队中"
+    },
+    "down": "不可用",
+    "recovered": "已恢复"
   },
   "debugFiles": {
     "title": "调试文件",
@@ -1070,5 +1220,33 @@
     "title": "欢迎使用 Erivo Lite",
     "description": "创建管理员账户。设置完成后，其他用户只能通过邀请注册。",
     "create": "创建管理员"
+  },
+  "shell": {
+    "skip": "跳转到主要内容",
+    "globalPlaceholder": "搜索组织、页面或操作…",
+    "move": "移动",
+    "select": "选择"
+  },
+  "onboarding": {
+    "invitedLogin": "请使用收到邀请的邮箱地址登录。",
+    "codeHint": "输入身份验证应用中的 6 位验证码。",
+    "verify": "验证并登录",
+    "credentials": "请检查邮箱地址和密码，然后重试。",
+    "rateLimit": "登录尝试次数过多，请等待几分钟后重试。",
+    "registerIntro": "创建 Erivo 账号，设置组织并接入第一个应用。",
+    "accountConflict": "已有账号？请登录。否则，请尝试其他邮箱地址。",
+    "invalidInvite": "请确认邮箱地址与邀请中填写的一致。若链接已过期，请申请新的邀请。",
+    "signInAgain": "账号已创建，请登录后继续。",
+    "orgIntro": "组织汇集团队和项目。创建组织后，打开「项目」接入应用。要加入已有团队，请打开邀请链接。",
+    "firstProject": "为应用创建项目，即可获取发送首条事件所需的 DSN 和示例代码。",
+    "createProject": "输入应用或服务名称，选择平台以获取对应的 SDK 示例。",
+    "slugHint": "用于 URL。可使用 1 至 63 个小写英文字母（a–z）、数字或连字符，须以字母或数字开头。",
+    "slugConflict": "此 URL 标识已被占用，请尝试其他名称，例如 checkout-api。",
+    "chooseLater": "稍后选择",
+    "projectDenied": "请联系组织所有者或管理员创建项目。",
+    "sdkIntro": "已在使用 Sentry SDK？请替换其 DSN。要验证发送是否成功，请运行下方包含唯一消息的示例。",
+    "dsn": "项目 DSN",
+    "run": "在应用中运行此示例",
+    "paused": "未找到测试消息，已暂停自动检查。"
   }
 }

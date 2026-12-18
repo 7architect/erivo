@@ -4,7 +4,7 @@ import { issueEventQuery, type IssueEvent } from "@/entities/issue";
 import { ErrorAlert } from "@/components/error-alert";
 import { OptionPicker } from "@/components/option-picker";
 import { useFormatters } from "@/shared/hooks/use-formatters";
-import { useUrlFilters } from "@/shared/hooks/use-url-filters";
+import { useIssueFilters } from "./use-issue-filters";
 import { asRecord } from "@/shared/lib/records";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
@@ -36,7 +36,7 @@ function Differences({ selected, other }: { selected: EventData; other: EventDat
 
 	if (!fields.length) return <p className="py-2 text-sm text-muted-foreground">{t("guide.noChanges")}</p>;
 	return (
-		<Table className="table-fixed">
+		<Table className="table-fixed [&_th]:whitespace-normal">
 			<TableHeader>
 				<TableRow>
 					<TableHead>{t("guide.field")}</TableHead>
@@ -65,7 +65,7 @@ export function EventDiff({ org, issueId, selected, events }: {
 }) {
 	const { t } = useTranslation();
 	const format = useFormatters();
-	const { params, apply } = useUrlFilters();
+	const { params, apply } = useIssueFilters();
 	const otherEvents = events.filter((event) => event.id !== selected.id);
 	const compare = otherEvents.find((event) => event.id === params.get("compare"));
 	const other = useQuery({ ...issueEventQuery(org, issueId, compare?.id ?? ""), enabled: Boolean(compare) });
@@ -73,14 +73,14 @@ export function EventDiff({ org, issueId, selected, events }: {
 
 	return (
 		<div className="space-y-2 rounded-xl border bg-card p-3">
-			<div className="flex flex-wrap items-center justify-between gap-2">
+			<div className="flex flex-wrap items-center justify-between gap-2 [&>button]:max-w-full">
 				<h3 className="text-sm font-medium">{t("guide.compare")}</h3>
 				<OptionPicker label={t("guide.compareWith")} placeholder={t("guide.compareWith")}
 					items={otherEvents.map((event) => ({ value: event.id, label: format.dateTime(event.dateCreated) + " · " + event.id.slice(0, 8) }))}
 					values={compare ? [compare.id] : []} onChange={([compare]) => apply({ compare, event: String(selected.id) })} />
 			</div>
 			{compare && other.isPending && <Skeleton className="h-20" />}
-			<ErrorAlert error={other.error} />
+			<ErrorAlert error={other.error} title={t("issues.detail.eventFailed")} />
 			{compare && other.data && <Differences selected={selected} other={other.data} />}
 		</div>
 	);

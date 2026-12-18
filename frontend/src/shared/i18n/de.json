@@ -215,7 +215,23 @@
     "noRecentIssues": "Keine offenen Probleme in diesem Zeitraum",
     "showIssues": "Probleme anzeigen",
     "showLogs": "Logs anzeigen",
-    "showStats": "Statistiken zur Datenannahme"
+    "showStats": "Statistiken zur Datenannahme",
+    "queue": {
+      "freq": "Am häufigsten",
+      "fatal": "Schwerwiegend",
+      "user": "Meiste betroffene Nutzer",
+      "date": "Neueste"
+    },
+    "queueScope": "Probleme mit Aktivität in diesem Zeitraum. Ereignisse und betroffene Nutzer werden über die gesamte Zeit gezählt.",
+    "projectQueueScope": "Probleme mit Aktivität in diesem Zeitraum, sortiert nach der Zahl ihrer Ereignisse über die gesamte Zeit. Auch betroffene Nutzer werden über die gesamte Zeit gezählt.",
+    "noFatal": "Keine offenen schwerwiegenden Probleme in diesem Zeitraum.",
+    "fatalOnly": "Nur schwerwiegende Probleme",
+    "savedEvents": "Gespeicherte Ereignisse",
+    "startTitle": "Erstellen Sie Ihr erstes Projekt",
+    "startHint": "Öffnen Sie „Projekte“ und erstellen Sie ein Projekt für Ihre Anwendung. Binden Sie dann das SDK ein und senden Sie einen Testfehler.",
+    "quietTitle": "Keine Aktivität in diesem Zeitraum",
+    "quietHint": "Wählen Sie einen längeren Zeitraum oder prüfen Sie die SDK-Anbindung und senden Sie einen Testfehler.",
+    "openProject": "Projekt öffnen"
   },
   "outcomes": {
     "byHour": "Stündliche Datenannahme",
@@ -348,7 +364,15 @@
       "deleteDescription": "Das Projekt und alle zugehörigen Ereignisse werden endgültig gelöscht.",
       "delete": "Projekt löschen",
       "deleteTitle": "Projekt „{{name}}“ löschen?",
-      "retentionHint": "Leer lassen, um die Aufbewahrungsdauer der Instanz zu verwenden."
+      "retentionHint": "Leer lassen, um die Aufbewahrungsdauer der Instanz zu verwenden.",
+      "grouping": {
+        "title": "Problemgruppierung",
+        "sdk": "Ein benutzerdefinierter Fingerabdruck aus dem SDK hat in beiden Modi Vorrang.",
+        "default": "Fehlertyp und Stacktrace (Standard)",
+        "stack_message": "Fehlertyp, Stacktrace und normalisierte Meldung",
+        "example": "Bei gleichem Stacktrace bilden „ValueError: ungültige E-Mail-Adresse“ und „ValueError: Name fehlt“ standardmäßig ein Problem. Wird die Meldung berücksichtigt, entstehen zwei Probleme.",
+        "notice": "Änderungen gelten nur für künftige Ereignisse. Vorhandene Ereignisse bleiben in ihren Gruppen."
+      }
     },
     "search": "Projekt suchen",
     "setup": "SDK einrichten",
@@ -442,7 +466,21 @@
       "newerEvent": "Neueres Ereignis",
       "olderEvent": "Älteres Ereignis",
       "selectedEvent": "Ereignis",
-      "noStoredEvents": "Die Ereignisdaten sind möglicherweise aufgrund von Sampling oder der Aufbewahrungsfrist nicht mehr verfügbar."
+      "noStoredEvents": "Die Ereignisdaten sind möglicherweise aufgrund von Sampling oder der Aufbewahrungsfrist nicht mehr verfügbar.",
+      "eventId": "Ereignis-ID",
+      "systemFrame": "System",
+      "stackCopy": "Stacktrace kopieren",
+      "eventFailed": "Das Ereignis konnte nicht geladen werden",
+      "eventsFailed": "Gespeicherte Ereignisse konnten nicht geladen werden",
+      "eventPosition": "Gespeichertes Ereignis {{index}} von {{count}}",
+      "showOtherFrames": "Weitere Frames anzeigen",
+      "hideOtherFrames": "Weitere Frames ausblenden",
+      "grouping": {
+        "sdk": "Nach benutzerdefiniertem Fingerabdruck aus dem SDK gruppiert",
+        "stack": "Nach Fehlertyp und Stacktrace gruppiert",
+        "stack_message": "Nach Fehlertyp, Stacktrace und normalisierter Meldung gruppiert",
+        "message": "Nach normalisierter Meldung gruppiert"
+      }
     },
     "tags": {
       "empty": "Dieses Problem hat keine Tags",
@@ -487,6 +525,41 @@
       "release": "Release",
       "platform": "Plattform",
       "has": "Hat Tag"
+    },
+    "inbox": {
+      "resolve": "Als gelöst markieren",
+      "ignore": "Ignorieren",
+      "reopen": "Erneut öffnen",
+      "assign": "Zuweisen an …",
+      "assignMe": "Mir zuweisen",
+      "unassign": "Zuweisung aufheben",
+      "actions": "Aktionen für {{id}}",
+      "deselect": "Auswahl aufheben",
+      "mergeInto": "Die übrigen ausgewählten Probleme werden mit {{id}} zusammengeführt. Das lässt sich nicht rückgängig machen.",
+      "sameProject": "Wähle zum Zusammenführen Probleme aus demselben Projekt aus.",
+      "noMatches": "Wähle einen längeren Zeitraum oder entferne einen Filter.",
+      "quiet": "Keine offenen Probleme in den letzten 24 Stunden",
+      "showAll": "Alle Probleme ohne Zeitfilter anzeigen",
+      "firstPage": "Zurück zur ersten Seite",
+      "draft": "Änderungen an der Suche noch nicht angewendet",
+      "discard": "Änderungen verwerfen",
+      "status": {
+        "unresolved": "Offen",
+        "resolved": "Gelöst",
+        "ignored": "Ignoriert"
+      }
+    },
+    "triage": {
+      "resolveNow": "Jetzt als gelöst markieren",
+      "resolveOptions": "Weitere Optionen zum Lösen",
+      "nextRelease": "Im nächsten Release",
+      "releaseHint": "Nur ein Ereignis aus einem Release, das in dieser Organisation erst nach dem Lösen des Problems erfasst wurde, öffnet das Problem erneut. Name und Datum des Releases spielen keine Rolle. Ereignisse ohne Release öffnen es nicht erneut.",
+      "indefinitely": "Unbefristet",
+      "hour": "Für 1 Stunde",
+      "day": "Für 1 Tag",
+      "week": "Für 1 Woche",
+      "until": "Bis {{date}}",
+      "ignoreHint": "Der Fristablauf allein ändert den Status nicht. Erst das nächste Ereignis öffnet das Problem erneut, ohne es als Regression zu markieren."
     }
   },
   "live": {
@@ -695,7 +768,11 @@
     "live": "Live",
     "message": "Nachricht",
     "noAttributes": "Keine Attribute",
-    "identifiers": "Kennungen"
+    "identifiers": "Kennungen",
+    "openSpan": "Span im Trace anzeigen",
+    "filterLevel": "Nur Logs der Stufe {{level}} anzeigen",
+    "traceEmpty": "Keine Logs für diesen Trace",
+    "traceEmptyHint": "Prüfe Projekt und Zeitraum. Möglicherweise hat das SDK keine Logs mit dieser Trace-ID gesendet."
   },
   "releases": {
     "title": "Releases",
@@ -727,7 +804,25 @@
     "filterStatus": "Release-Status",
     "relatedIssues": "Probleme im Release",
     "duplicateStatus": "Release veröffentlicht",
-    "projects": "Projekte des Releases"
+    "projects": "Projekte des Releases",
+    "health": {
+      "title": "Release-Stabilität",
+      "project": "Projekt zur Bewertung der Release-Stabilität",
+      "choose": "Projekt auswählen",
+      "scope": "Gespeicherte Sitzungen für dieses Projekt und Release in allen Umgebungen.",
+      "noProject": "Kein verknüpftes Projekt ausgewählt. Die Release-Stabilität kann nicht angezeigt werden.",
+      "empty": "Keine Sitzungsdaten für dieses Projekt und Release.",
+      "sessions": "Sitzungen ohne Absturz",
+      "sessionCount": "Sitzungen insgesamt: {{total}}",
+      "users": "Nutzer ohne Absturz",
+      "userCount": "Eindeutige SDK-Nutzer-IDs (did): {{total}}",
+      "noUsers": "Das SDK hat keine Nutzer-IDs (did) gemeldet",
+      "errors": "Sitzungsfehler",
+      "errorSource": "Summe der SDK-Fehlerzähler, nicht die Anzahl der Problemereignisse",
+      "individual": "Einzelne Sitzungen",
+      "aggregates": "SDK-Aggregate",
+      "aggregateCounts": "Sitzungen insgesamt: {{total}} · Davon mit Absturz: {{crashed}}"
+    }
   },
   "monitors": {
     "title": "Monitore",
@@ -789,7 +884,16 @@
       "started": "Gestartet"
     },
     "recent": "Transaktionen im ausgewählten Zeitraum",
-    "allNames": "Alle Vorgänge"
+    "allNames": "Alle Vorgänge",
+    "insights": {
+      "title": "SQL-Performance",
+      "heuristic": "Die Hinweise beruhen auf Heuristiken und zeigen mögliche, nicht bestätigte Probleme. Ein Span kann in mehreren Hinweisen vorkommen.",
+      "repeated": "Mögliches N+1-Problem · ×{{times}}",
+      "slow": "Langsame SQL-Abfrage",
+      "total": "{{duration}} insgesamt",
+      "normalized": "Normalisierte SQL-Abfrage",
+      "inspect": "Wähle einen Span aus, um Dauer und Kontext im Wasserfalldiagramm zu prüfen."
+    }
   },
   "traces": {
     "sql": "SQL-Abfrage",
@@ -814,7 +918,12 @@
     "spans_one": "{{count}} Span",
     "spans_few": "{{count}} Spans",
     "spans_many": "{{count}} Spans",
-    "spans_other": "{{count}} Spans"
+    "spans_other": "{{count}} Spans",
+    "scope": "Umfang der Trace-Ansicht",
+    "onlyProject": "Nur {{project}}",
+    "service": "Projekt / Dienst",
+    "projects": "Projekte im Trace",
+    "projectLogs": "Trace-Protokolle in {{project}}"
   },
   "replays": {
     "title": "Aufzeichnungen",
@@ -918,7 +1027,8 @@
       "new_issue": "Neues Problem",
       "regression": "Regression",
       "event_frequency": "Ereignishäufigkeit",
-      "metric": "Metrik"
+      "metric": "Metrik",
+      "uptime": "Verfügbarkeit"
     },
     "channel": {
       "type": "Kanal",
@@ -955,7 +1065,47 @@
       "transactions": "Anzahl der Transaktionen"
     },
     "rules": "Regeln",
-    "searchRules": "Regel suchen"
+    "searchRules": "Regel suchen",
+    "allMonitors": "Ausfall und Wiederherstellung · alle Monitore des Projekts",
+    "examples": {
+      "uptime": "Gilt für alle Verfügbarkeitsmonitore des Projekts. Fällt etwa die Bezahlseite aus und ist danach wieder erreichbar, lösen beide Änderungen eine Benachrichtigung aus. Filter und Sperrzeit gelten hier nicht.",
+      "new_issue": "Prüft das Ereignis, das ein neues Problem erzeugt. Wähle zum Beispiel „error“ und „production“, um neue Fehler in der Produktionsumgebung zu erkennen. Ein späteres passendes Ereignis desselben Problems zählt nicht als neu.",
+      "regression": "Prüft das Ereignis, das ein gelöstes Problem erneut öffnet. Wähle zum Beispiel „production“, um nach einer Fehlerbehebung erneut auftretende Produktionsfehler zu erkennen.",
+      "event_frequency": "Zählt passende Ereignisse der letzten Minuten. Bei Schwellenwert 10 und Zeitfenster 5 wird auf mindestens 10 Ereignisse in 5 Minuten geprüft, pro Problem oder im gesamten Projekt.",
+      "metric": "Prüft die Transaktionen des Projekts, auf Wunsch nur in einer Umgebung. Bei p95, Schwellenwert 800 und Zeitfenster 5 wird geprüft, ob das 95. Perzentil der Dauer in 5 Minuten mindestens 800 ms beträgt."
+    },
+    "changeKind": "Ich bestätige, dass die bisherigen Filter durch die für diesen Typ angezeigten Bedingungen ersetzt werden sollen",
+    "pauseHint": "Die Sperrzeit begrenzt wiederholte Benachrichtigungen dieser Regel für dasselbe Problem.",
+    "periodicHint": "Die Prüfung erfolgt regelmäßig. Wird der Schwellenwert weiterhin erreicht, können nach der Sperrzeit von mindestens 60 Sekunden weitere Benachrichtigungen folgen.",
+    "anyEnvironment": "Beliebige Umgebung",
+    "matchAll": "Das Ereignis muss alle angegebenen Bedingungen exakt erfüllen: Stufe, Umgebung und Tags. Beispiel für einen Tag: service = checkout.",
+    "scope": "Ereignisse zählen",
+    "perIssue": "Pro Problem",
+    "perProject": "Im gesamten Projekt",
+    "tagKey": "Tag-Schlüssel",
+    "tagValue": "Tag-Wert",
+    "addTag": "Tag hinzufügen",
+    "removeTag": "Tag entfernen",
+    "duplicateTag": "Dieser Tag-Schlüssel ist bereits vergeben",
+    "atLeast": "≥ {{threshold}}{{unit}} in {{minutes}} Min.",
+    "percentThreshold": "Schwellenwert in %",
+    "msThreshold": "Schwellenwert in ms",
+    "optional": "(optional)",
+    "invalidUrl": "Gib eine vollständige HTTP- oder HTTPS-URL ein",
+    "testHint": "Der Test sendet eine echte Nachricht an die gespeicherten Kanäle, auch bei inaktiven Regeln. Tests erscheinen nicht im Zustellungsverlauf.",
+    "testError": "Der Test wurde beim ersten Fehler abgebrochen. Zuvor getestete Kanäle haben die Nachricht möglicherweise erhalten. Prüfe Zieladresse und Zugangsdaten.",
+    "saveError": "Die Regel wurde nicht gespeichert. Prüfe die Bedingungen und Kanaleinstellungen.",
+    "removeHistory": "Dabei wird auch der Zustellungsverlauf der Regel gelöscht.",
+    "historyHint": "Die letzten 100 Zustellungen, getrennt nach Kanal. „Gesendet“ bedeutet nicht „gelesen“. Prüfe bei wiederholten Fehlern die Kanäle der Regel und starte einen Test.",
+    "errorsOnly": "Nur mit Fehlern",
+    "deliveryStatus": {
+      "sent": "Gesendet",
+      "delivered": "Zugestellt",
+      "failed": "Fehlgeschlagen",
+      "pending": "Ausstehend"
+    },
+    "recovered": "Wieder erreichbar",
+    "down": "Nicht erreichbar"
   },
   "debugFiles": {
     "title": "Debug-Dateien",
@@ -1070,5 +1220,33 @@
     "title": "Willkommen bei Erivo Lite",
     "description": "Erstellen Sie Ihr Administratorkonto. Anschließend ist die Registrierung nur auf Einladung möglich.",
     "create": "Administratorkonto erstellen"
+  },
+  "shell": {
+    "skip": "Zum Inhalt springen",
+    "globalPlaceholder": "Organisation, Seite oder Aktion suchen …",
+    "move": "Navigieren",
+    "select": "Auswählen"
+  },
+  "onboarding": {
+    "invitedLogin": "Melde dich mit der E-Mail-Adresse an, an die die Einladung gesendet wurde.",
+    "codeHint": "Gib den sechsstelligen Code aus deiner Authentifikator-App ein.",
+    "verify": "Bestätigen und anmelden",
+    "credentials": "Überprüfe deine E-Mail-Adresse und dein Passwort und versuche es erneut.",
+    "rateLimit": "Zu viele Anmeldeversuche. Warte ein paar Minuten und versuche es erneut.",
+    "registerIntro": "Erstelle ein Erivo-Konto, um deine Organisation einzurichten und deine erste Anwendung zu verbinden.",
+    "accountConflict": "Wenn du bereits ein Konto hast, melde dich an. Versuche es sonst mit einer anderen E-Mail-Adresse.",
+    "invalidInvite": "Prüfe, ob deine E-Mail-Adresse mit der Adresse in der Einladung übereinstimmt. Fordere einen neuen Link an, falls er abgelaufen ist.",
+    "signInAgain": "Dein Konto wurde erstellt. Melde dich an, um fortzufahren.",
+    "orgIntro": "Eine Organisation bündelt dein Team und deine Projekte. Erstelle eine Organisation und öffne dann „Projekte“, um eine Anwendung zu verbinden. Wenn du eine Einladung erhalten hast, nutze den Einladungslink.",
+    "firstProject": "Erstelle ein Projekt für deine Anwendung. Du erhältst eine DSN und ein Codebeispiel, um dein erstes Ereignis zu senden.",
+    "createProject": "Gib den Namen deiner Anwendung oder deines Dienstes ein. Wähle eine Plattform für ein passendes SDK-Beispiel.",
+    "slugHint": "Teil der URL. Verwende 1–63 Kleinbuchstaben (a–z), Ziffern oder Bindestriche. Beginne mit einem Buchstaben oder einer Ziffer.",
+    "slugConflict": "Dieser Kurzname wird bereits verwendet. Versuche es mit einem anderen, etwa checkout-api.",
+    "chooseLater": "Später auswählen",
+    "projectDenied": "Bitte einen Inhaber oder Manager der Organisation, das Projekt zu erstellen.",
+    "sdkIntro": "Du nutzt bereits das Sentry SDK? Ersetze die DSN in der SDK-Konfiguration. Führe das Beispiel unten mit seiner eindeutigen Meldung aus, um die Übermittlung zu testen.",
+    "dsn": "Projekt-DSN",
+    "run": "Dieses Beispiel in deiner Anwendung ausführen",
+    "paused": "Keine Testmeldung gefunden. Automatische Prüfung pausiert."
   }
 }

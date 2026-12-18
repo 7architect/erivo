@@ -2,20 +2,19 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useLocalStorage } from "@siberiacancode/reactuse";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import { RefreshIcon } from "@solar-icons/react/linear/refresh";
 import { TextFieldIcon } from "@solar-icons/react/linear/text-field";
 import { Columns3Icon as ColumnsIcon } from "@solar-icons/react/linear/columns-3";
-import { CloseCircleIcon } from "@solar-icons/react/linear/close-circle";
+import { MapPointWaveIcon } from "@solar-icons/react/linear/map-point-wave";
 import { DocumentTextIcon } from "@solar-icons/react/linear/document-text";
 import { statsPeriods, type StatsPeriod } from "@/entities/dashboard";
 import { logsInfiniteQuery, logLevels } from "@/entities/log";
 import { projectsQuery } from "@/entities/project";
 import { ProjectSelect } from "@/blocks/project-select";
-import { flattenAttributes } from "@/components/attribute-table";
 import { EmptyState } from "@/components/empty-state";
 import { ErrorAlert } from "@/components/error-alert";
-import { LogTable, severityBg, severityOf, type LogTableRow } from "@/components/log-table";
+import { LogTable, severityBg, severityOf, severityText, type LogTableRow } from "@/components/log-table";
 import { PeriodSelect } from "@/components/period-select";
 import { SearchField } from "@/components/search-field";
 import { useIsMobile } from "@/shared/hooks/use-mobile";
@@ -35,6 +34,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/shared/ui/sheet";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
+import { logAttributes } from "./log-attributes";
 import { LogDetail } from "./log-detail";
 
 const MAX_FIELDS = 4;
@@ -51,7 +51,7 @@ export function LogsPage() {
 	const requested = params.get("period") as StatsPeriod | null;
 	const period = requested && statsPeriods.includes(requested) ? requested : "24h";
 	const live = params.get("refresh") === "1";
-	const fields = (params.get("fields") ?? "").split(",").filter(Boolean).slice(0, MAX_FIELDS);
+	const fields = [...new Set((params.get("fields") ?? "").split(",").filter(Boolean))].slice(0, MAX_FIELDS);
 	const wrapSetting = useLocalStorage<boolean>("erivo.logs.wrap", false);
 	const wrap = Boolean(wrapSetting.value);
 	const [selected, setSelected] = useState<string>();
@@ -65,14 +65,18 @@ export function LogsPage() {
 	const records = useMemo(() => logs.data?.pages.flatMap((page) => page.items) ?? [], [logs.data]);
 	const active = records.find((row) => row.id === selected);
 	const filtered = Boolean(level || query || traceId);
+	const traceOnly = traceId && !level && !query;
+	const levels = level && level !== "all" && !logLevels.some((item) => item === level) ? [...logLevels, level] : logLevels;
+	const resetFilters = () => apply({ level: null, query: null, trace: null });
 
 	const attributeKeys = useMemo(() => {
+		if (isMobile) return [];
 		const counts = new Map<string, number>();
 		for (const record of records.slice(0, 400)) {
-			for (const row of flattenAttributes(record.attributes)) counts.set(row.key, (counts.get(row.key) ?? 0) + 1);
+			for (const row of logAttributes(record.attributes)) counts.set(row.key, (counts.get(row.key) ?? 0) + 1);
 		}
 		return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([key]) => key);
-	}, [records]);
+	}, [records, isMobile]);
 
 	const rows: LogTableRow[] = useMemo(() => records.map((log) => ({
 		id: log.id,
@@ -80,8 +84,8 @@ export function LogsPage() {
 		level: log.level,
 		message: log.body,
 		source: projectsById.get(log.project_id)?.name,
-		fields: fields.length ? Object.fromEntries(flattenAttributes(log.attributes).map((row) => [row.key, row.value])) : undefined,
-	})), [records, projectsById, fields.length]);
+		fields: fields.length && !isMobile ? Object.fromEntries(logAttributes(log.attributes).map((row) => [row.key, row.value])) : undefined,
+	})), [records, projectsById, fields.length, isMobile]);
 
 	const loadMore = useCallback(() => {
 		if (logs.hasNextPage && !logs.isFetchingNextPage) void logs.fetchNextPage();
@@ -94,10 +98,12 @@ export function LogsPage() {
 
 	const detail = active && (
 		<LogDetail
+			key={active.id}
 			record={active}
 			org={org}
 			project={projectsById.get(active.project_id)}
 			onClose={() => setSelected(undefined)}
+			onLevel={(level) => { setSelected(undefined); apply({ level }); }}
 			onTrace={(trace) => { setSelected(undefined); apply({ trace, level: null, query: null }); }}
 		/>
 	);
@@ -105,7 +111,16 @@ export function LogsPage() {
 	const table = (
 		<LogTable
 			rows={rows}
-			columns={fields.map((key) => ({ key, label: key }))}
+			className={cn(
+				"[&_[data-row-id]]:cursor-pointer [&_[data-row-id]:focus-visible]:ring-2 [&_[data-row-id]:focus-visible]:ring-inset",
+				"[&_[data-row-id]>:nth-child(3)]:overflow-hidden",
+				isMobile && [
+					"[&_[role=columnheader]:last-child]:sr-only [&_[data-row-id]]:h-auto [&_[data-row-id]]:py-1",
+					"[&_[data-row-id]>:first-child]:row-span-2 [&_[data-row-id]>:last-child]:col-[2/-1]",
+					"[&_[data-row-id]>:last-child]:min-h-6 [&_[data-row-id]>:last-child]:pl-3",
+				],
+			)}
+			columns={isMobile ? [] : fields.map((key) => ({ key, label: key }))}
 			showSource={!project}
 			selectedId={selected}
 			onSelect={setSelected}
@@ -114,14 +129,17 @@ export function LogsPage() {
 			loadingMore={logs.isFetchingNextPage}
 			onEndReached={loadMore}
 			empty={logs.isPending ? <LogsSkeleton /> : logs.isError ? null : (
-				<div className="p-6">
+				<div className="p-3 sm:p-6" role="status">
 					<EmptyState
 						icon={<DocumentTextIcon />}
-						title={t(filtered ? "logs.emptyFiltered" : "logs.empty")}
-						description={t(filtered ? "logs.emptyFilteredHint" : "logs.emptyHint")}
-						action={filtered
-							? <Button variant="outline" size="sm" onClick={() => apply({ level: null, query: null, trace: null })}>{t("logs.resetFilters")}</Button>
-							: period !== "30d" && <Button variant="outline" size="sm" onClick={() => apply({ period: "30d" })}>{t("logs.widenPeriod")}</Button>}
+						title={t(traceOnly ? "logs.traceEmpty" : filtered ? "logs.emptyFiltered" : "logs.empty")}
+						description={t(traceOnly ? "logs.traceEmptyHint" : filtered ? "logs.emptyFilteredHint" : "logs.emptyHint")}
+						action={
+							<div className="flex flex-wrap justify-center gap-2">
+								{period !== "30d" && <Button variant="outline" size="sm" onClick={() => apply({ period: "30d" })}>{t("logs.widenPeriod")}</Button>}
+								{filtered && <Button variant="outline" size="sm" onClick={resetFilters}>{t("logs.resetFilters")}</Button>}
+							</div>
+						}
 					/>
 				</div>
 			)}
@@ -129,11 +147,12 @@ export function LogsPage() {
 	);
 
 	return (
-		<div className="flex min-h-0 flex-1 flex-col">
+		<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 			<h1 className="sr-only">{t("logs.title")}</h1>
-			<div className="flex shrink-0 flex-col gap-2 border-b px-(--gutter) py-2.5">
+			<div className="flex max-h-[50dvh] shrink-0 flex-col gap-2 overflow-y-auto border-b px-(--gutter) py-2.5">
 				<div className="flex flex-wrap items-center gap-2">
-					<LogSearch key={query} query={query} onApply={(next) => apply({ query: next || null })} />
+					<LogSearch key={`${traceId ?? ""}:${query}`} query={query} trace={traceId ?? ""}
+						onApply={(query, trace) => apply({ query: query || null, trace: trace || null })} />
 					<ProjectSelect org={org} value={project} onValueChange={(next) => apply({ project: next ?? null })} allowAll />
 					<PeriodSelect value={period} options={statsPeriods} onValueChange={(next) => apply({ period: next })} />
 				</div>
@@ -149,23 +168,23 @@ export function LogsPage() {
 						className="max-w-full overflow-x-auto"
 					>
 						<ToggleGroupItem value="all" className="px-2.5 text-xs">{t("logs.allLevels")}</ToggleGroupItem>
-						{logLevels.map((value) => (
-							<ToggleGroupItem key={value} value={value} className="gap-1.5 px-2.5 font-mono text-[11px] uppercase">
+						{levels.map((value) => (
+							<ToggleGroupItem key={value} value={value} className={cn("max-w-40 gap-1.5 px-2.5 font-mono text-[11px] uppercase", severityText[severityOf(value)])}>
 								<span aria-hidden="true" className={cn("size-1.5 rounded-full", severityBg[severityOf(value)])} />
-								{value}
+								<span className="truncate">{value}</span>
 							</ToggleGroupItem>
 						))}
 					</ToggleGroup>
-					{traceId && (
-						<Button variant="secondary" size="sm" className="h-7 gap-1.5 font-mono text-xs" onClick={() => apply({ trace: null })} aria-label={t("logs.clearTrace")}>
-							trace:{traceId.slice(0, 12)}…<CloseCircleIcon />
+					{project && traceId && (
+						<Button variant="outline" size="sm" asChild>
+							<Link to={`/o/${org}/p/${encodeURIComponent(project)}/traces/${encodeURIComponent(traceId)}`}><MapPointWaveIcon />{t("transactions.viewTrace")}</Link>
 						</Button>
 					)}
 					<div className="ml-auto flex items-center gap-1">
 						<span className="mr-1 text-xs text-muted-foreground tabular-nums" aria-live="polite">
 							{logs.isPending ? "" : t(logs.hasNextPage ? "logs.loadedMore" : "logs.loaded", { count: records.length })}
 						</span>
-						<FieldsMenu keys={attributeKeys} selected={fields} onToggle={toggleField} />
+						{!isMobile && <FieldsMenu keys={[...new Set([...fields, ...attributeKeys])]} selected={fields} onToggle={toggleField} />}
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Button variant={wrap ? "secondary" : "ghost"} size="icon-sm" aria-pressed={wrap} aria-label={t("logs.wrap")} onClick={() => wrapSetting.set(!wrap)}><TextFieldIcon /></Button>
@@ -213,12 +232,19 @@ export function LogsPage() {
 	);
 }
 
-function LogSearch({ query, onApply }: { query: string; onApply: (query: string) => void }) {
+function LogSearch({ query, trace, onApply }: { query: string; trace: string; onApply: (query: string, trace: string) => void }) {
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState(query);
+	const [traceDraft, setTraceDraft] = useState(trace);
 	return (
-		<form className="min-w-0 flex-1 basis-64" data-page-search onSubmit={(event) => { event.preventDefault(); onApply(draft.trim()); }}>
-			<SearchField className="h-8" label={t("logs.searchMessage")} value={draft} onChange={setDraft} onClear={() => { setDraft(""); onApply(""); }} maxLength={200} enterKeyHint="search" />
+		<form className="flex min-w-0 flex-1 basis-full flex-wrap gap-2 lg:basis-96" data-page-search
+			onSubmit={(event) => { event.preventDefault(); onApply(draft.trim(), traceDraft); }}>
+			<SearchField className="h-8 flex-1 basis-52" label={t("logs.searchMessage")} value={draft} onChange={setDraft}
+				onClear={() => { setDraft(""); if (query) onApply("", trace); }} maxLength={200} enterKeyHint="search" />
+			<SearchField className="h-8 flex-1 basis-40" label={t("logs.traceId")} value={traceDraft} onChange={(value) => setTraceDraft(value.trim())}
+				onClear={() => { setTraceDraft(""); if (trace) onApply(query, ""); }} title={t("logs.traceIdHint")}
+				pattern="[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}" enterKeyHint="search" />
+			<Button type="submit" size="sm" className="h-8">{t("common.search")}</Button>
 		</form>
 	);
 }

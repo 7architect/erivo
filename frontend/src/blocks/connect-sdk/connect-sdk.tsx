@@ -33,20 +33,35 @@ export function ConnectSdk({ org, project, initialPlatform, onClose }: Props) {
 		<Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
 			<DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-2xl sm:p-6">
 				<DialogHeader className="pr-8">
-					<DialogTitle className="break-all">{t("guide.connect")} · {project}</DialogTitle>
-					<DialogDescription>{t("guide.intro")}</DialogDescription>
+					<DialogTitle className="wrap-anywhere text-lg">{t("guide.connect")} · {project}</DialogTitle>
+					<DialogDescription>{t("onboarding.sdkIntro")}</DialogDescription>
 				</DialogHeader>
-				{keys.isPending ? <Skeleton className="h-52" /> : keys.error ? <ErrorAlert error={keys.error} /> : !dsn ? (
+				{keys.isPending ? <Skeleton className="h-52" /> : keys.error ? (
+					<div className="space-y-3">
+						<ErrorAlert error={keys.error} />
+						<Button variant="outline" onClick={() => void keys.refetch()}>{t("common.retry")}</Button>
+					</div>
+				) : !dsn ? (
 					<div className="space-y-3">
 						<p>{t("guide.noKey")}</p>
 						<Button asChild><Link to={`/o/${org}/p/${project}/keys`}>{t("projects.tabs.keys")}</Link></Button>
 					</div>
 				) : (
 					<>
-						<div className="flex flex-wrap items-center justify-between gap-2">
+						<div className="space-y-2">
+							<h3 className="font-medium">{t("onboarding.dsn")}</h3>
+							<div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/40 px-3 py-2">
+								<code className="break-all text-xs leading-5 select-all">{dsn}</code>
+								<CopyButton value={dsn} />
+							</div>
+							{/^https?:\/\/[^@]+@(localhost|127\.0\.0\.1|\[::1\])[:/]/i.test(dsn) && (
+								<p className="text-sm leading-5 text-muted-foreground">{t("guide.local")}</p>
+							)}
+						</div>
+						<div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
 							<span className="font-medium">{t("guide.sdk")}</span>
 							<Select value={platform} onValueChange={(value) => setPlatform(value as Platform)}>
-								<SelectTrigger className="w-44" aria-label={t("guide.sdk")}><SelectValue /></SelectTrigger>
+								<SelectTrigger className="w-full sm:w-44" aria-label={t("guide.sdk")}><SelectValue /></SelectTrigger>
 								<SelectContent>
 									{Object.entries(platforms).map(([code, label]) => <SelectItem key={code} value={code}>{label}</SelectItem>)}
 								</SelectContent>
@@ -86,19 +101,18 @@ function Instructions({ org, project, dsn, platform }: { org: string; project: s
 	return (
 		<>
 			<div className="space-y-2">
-				<h3 className="font-medium">1. {t("guide.install")}</h3>
-				<div className="flex items-center justify-between gap-2 rounded-lg border bg-background px-3 py-1.5">
-					<code className="break-all text-xs">{sample.install}</code>
+				<div className="flex items-center justify-between gap-2">
+					<h3 className="font-medium">1. {t("guide.install")}</h3>
 					<CopyButton value={sample.install} size="sm" />
 				</div>
+				<code className="block rounded-lg border bg-background px-3 py-2 text-xs leading-5 wrap-anywhere select-all">{sample.install}</code>
 			</div>
-			<div className="space-y-2">
-				<h3 className="font-medium">2. {t("guide.send")}</h3>
+			<div className="space-y-2 [&_pre]:whitespace-pre-wrap [&_pre]:wrap-anywhere [&_pre>code]:min-w-0">
+				<h3 className="font-medium">2. {t("onboarding.run")}</h3>
 				<HighlightedCode code={sample.code} language={sample.language} />
-				{/\b(localhost|127\.0\.0\.1|\[::1\])/.test(dsn) && <p className="text-xs text-muted-foreground">{t("guide.local")}</p>}
 			</div>
 			<ErrorAlert error={result.error} />
-			<div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/40 p-3">
+			<div role="status" className="sticky -bottom-4 -mx-4 -mb-4 flex flex-wrap items-center justify-between gap-2 rounded-b-xl border-t bg-popover p-4 sm:-bottom-6 sm:-mx-6 sm:-mb-6 sm:px-6">
 				{issue ? (
 					<>
 						<span className="flex items-center gap-2 font-medium"><CheckCircleIcon className="size-5 text-chart-2" />{t("guide.received")}</span>
@@ -111,7 +125,8 @@ function Instructions({ org, project, dsn, platform }: { org: string; project: s
 							setExpired(false);
 							void result.refetch();
 						}}>{t("guide.check")}</Button>}
-						<p className="text-xs text-muted-foreground">{t("guide.help")}</p>
+						{expired && !result.error && <p className="text-sm font-medium">{t("onboarding.paused")}</p>}
+						{(expired || result.error) && <p className="text-sm text-muted-foreground">{t("guide.help")}</p>}
 					</>
 				)}
 			</div>
