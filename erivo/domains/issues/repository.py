@@ -16,7 +16,7 @@ from erivo.domains.issues.models import (
     IssueTagValue,
     IssueView,
 )
-from erivo.domains.issues.search import Term, compile_terms
+from erivo.domains.issues.search import IssueFilters, Term, compile_terms, parse
 from erivo.domains.projects.models import Project
 
 
@@ -68,66 +68,50 @@ class IssueRepository:
         row = (await self._session.execute(statement)).first()
         if row is None:
             return None
-        issue = row[0]
-        slug = row[1]
-        name = row[2]
-        organization_id = row[3]
-        return IssueWithProject(issue, slug, name, organization_id)
+        return IssueWithProject(*row)
 
     async def search(
         self,
         user_id: int,
         organization_id: int,
-        *,
-        query: str,
-        projects: list[str] | None,
-        environments: list[str] | None,
-        period: str | None,
-        sort: str,
-        limit: int,
-        cursor: str | None,
+        filters: IssueFilters,
     ) -> IssueSearchResult:
-        terms = list(parse_query(query))
-        sort_columns = {
-            "date": Issue.last_seen,
-            "new": Issue.first_seen,
-            "freq": Issue.times_seen,
-            "user": Issue.user_count,
-        }
-        sort_column = sort_columns.get(sort, Issue.last_seen)
+        terms = parse(filters.query)
+        sort_column = filters.sort_column
         statement = (
             select(Issue, Project.slug, Project.name, Project.organization_id)
             .join(Project, Project.id == Issue.project_id)
             .where(
                 Project.organization_id == organization_id,
-                compile_terms(tuple(terms), user_id),
+                compile_terms(terms, user_id),
             )
         )
 
-        if projects and "-1" not in projects:
+        if filters.project and "-1" not in filters.project:
             statement = statement.where(
                 or_(
-                    cast(Project.id, String).in_(projects),
-                    Project.slug.in_(projects),
+                    cast(Project.id, String).in_(filters.project),
+                    Project.slug.in_(filters.project),
                 )
             )
-        if environments:
+        if filters.environment:
             statement = statement.where(
                 or_(
                     *(
                         compile_terms((Term("environment", value),), user_id)
-                        for value in environments
+                        for value in filters.environment
                     )
                 )
             )
-        if period:
+        if filters.stats_period:
             statement = statement.where(
-                Issue.last_seen >= datetime.now(UTC) - timedelta(seconds=parse_period(period))
+                Issue.last_seen
+                >= datetime.now(UTC) - timedelta(seconds=parse_period(filters.stats_period))
             )
 
         reverse = False
-        if cursor:
-            decoded = decode_cursor(cursor, sort_column.name)
+        if filters.cursor:
+            decoded = decode_cursor(filters.cursor, sort_column.name)
             reverse = decoded.previous
             pair = tuple_(sort_column, Issue.id)
             marker = tuple_(decoded.value, decoded.identifier)
@@ -136,12 +120,12 @@ class IssueRepository:
         statement = statement.order_by(
             sort_column.asc() if reverse else sort_column.desc(),
             Issue.id.asc() if reverse else Issue.id.desc(),
-        ).limit(limit + 1)
+        ).limit(filters.limit + 1)
 
         rows = (await self._session.execute(statement)).all()
-        items = [IssueWithProject(row[0], row[1], row[2], row[3]) for row in rows]
-        has_extra = len(items) > limit
-        items = items[:limit]
+        items = [IssueWithProject(*row) for row in rows]
+        has_extra = len(items) > filters.limit
+        items = items[: filters.limit]
         if reverse:
             items.reverse()
 
@@ -392,12 +376,6 @@ class IssueRepository:
             .order_by(IssueStatBucket.bucket)
         )
         return list((await self._session.scalars(statement)).all())
-
-
-def parse_query(query: str) -> tuple[Term, ...]:
-    from erivo.domains.issues.search import parse
-
-    return parse(query)
 
 
 def parse_period(value: str) -> int:

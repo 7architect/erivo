@@ -515,6 +515,20 @@ async def test_merge_issues(services, tmp_path):
             assert all(item["assignedTo"] for item in issues)
             target, source = sorted(issues, key=lambda item: int(item["count"]), reverse=True)
 
+            url = f"/api/0/organizations/{org_slug}/issues/"
+            first = await client.get(
+                url,
+                headers=headers,
+                params={"project": ["missing", "app"], "sort": "freq", "limit": 1},
+            )
+            assert first.json() == [target]
+            second = await client.get(first.links["next"]["url"], headers=headers)
+            assert second.json() == [source]
+            previous = await client.get(second.links["previous"]["url"], headers=headers)
+            assert previous.json() == [target]
+            invalid = await client.get(url, headers=headers, params={"statsPeriod": "bad"})
+            assert invalid.status_code == 400
+
             merged = await client.post(
                 f"/api/0/organizations/{org_slug}/issues/merge/",
                 json={"target": int(target["id"]), "sources": [int(source["id"])]},

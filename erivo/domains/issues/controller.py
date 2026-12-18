@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Annotated
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Query, Request, Response
@@ -16,6 +16,7 @@ from erivo.domains.issues.schemas import (
     ViewIn,
     ViewOut,
 )
+from erivo.domains.issues.search import IssueFilters
 from erivo.domains.issues.service import IssueService
 
 router = APIRouter(route_class=DishkaRoute, tags=["issues"])
@@ -28,26 +29,10 @@ async def list_issues(
     response: Response,
     user: FromDishka[AuthenticatedUser],
     service: FromDishka[IssueService],
-    query: Annotated[str, Query(max_length=4000)] = "is:unresolved",
-    project: Annotated[list[str] | None, Query()] = None,
-    environment: Annotated[list[str] | None, Query()] = None,
-    stats_period: Annotated[str | None, Query(alias="statsPeriod")] = None,
-    sort: Literal["date", "new", "freq", "user"] = "date",
-    limit: Annotated[int, Query(ge=1, le=100)] = 50,
-    cursor: str | None = None,
+    filters: Annotated[IssueFilters, Query()],
 ) -> list[IssueOut]:
     user.require_scope("event:read", "event:write", "event:admin")
-    page = await service.list_issues(
-        user,
-        org,
-        query=query,
-        projects=project,
-        environments=environment,
-        period=stats_period,
-        sort=sort,
-        limit=limit,
-        cursor=cursor,
-    )
+    page = await service.list_issues(user, org, filters)
     set_links(
         request,
         response,

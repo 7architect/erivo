@@ -1,10 +1,8 @@
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import UTC, datetime, timedelta
-from fnmatch import fnmatch
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from pydash import get as get_setting
 from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,37 +18,48 @@ from erivo.domains.issues.models import (
 )
 from erivo.domains.outcomes.models import Outcome
 from erivo.domains.pipeline.normalize import Normalized
-from erivo.domains.pipeline.sampling import allowed_count
-from erivo.domains.projects.models import OwnershipRule, Project
+from erivo.domains.projects.models import Project
 from erivo.domains.projects.repository import ProjectRepository
 from erivo.domains.releases.models import Release, ReleaseProject
 
-IssueKey = tuple[int, bytes]
-EventRecord = tuple[
-    UUID,
-    datetime,
-    int,
-    int,
-    datetime,
-    str,
-    str,
-    str | None,
-    str | None,
-    str | None,
-    str,
-    str | None,
-    bytes,
-]
+
+class EventRecord(NamedTuple):
+    event_id: UUID
+    received_at: datetime
+    project_id: int
+    issue_id: int
+    timestamp: datetime
+    level: str
+    platform: str
+    release: str | None
+    environment: str | None
+    transaction: str | None
+    title: str
+    user_key: str | None
+    payload: bytes
+
+    @classmethod
+    def from_event(cls, event: Normalized, issue_id: int) -> "EventRecord":
+        return cls(
+            event_id=event.event_id,
+            received_at=event.received,
+            project_id=event.entry.project_id,
+            issue_id=issue_id,
+            timestamp=event.timestamp,
+            level=event.level,
+            platform=event.platform,
+            release=event.release,
+            environment=event.environment,
+            transaction=event.transaction,
+            title=event.group.title,
+            user_key=event.user_key,
+            payload=event.payload,
+        )
 
 
 class PipelineRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
-
-    async def lock_projects(self, events: list[Normalized]) -> dict[int, Project]:
-        return await ProjectRepository(self._session).lock_many(
-            event.entry.project_id for event in events
-        )
 
     async def reserve_telemetry(self, entries: list[Entry]) -> set[tuple[int, str]]:
         if not entries:
@@ -101,16 +110,21 @@ class PipelineRepository:
                 .on_conflict_do_nothing()
                 .returning(EventReceipt.project_id, EventReceipt.event_id)
             )
-            accepted: Any = (await self._session.execute(statement)).all()
-            keys = {(row[0], row[1]) for row in accepted}
-            result: list[Normalized] = []
-            for event in events:
-                key = (event.entry.project_id, event.event_id)
-                if key in keys:
-                    result.append(event)
-                    keys.remove(key)
-            return result
+            inserted = await self._session.execute(statement)
+            keys = {(row["project_id"], row["event_id"]) for row in inserted.mappings()}
+        else:
+            keys = await self._copy_receipts(events)
 
+        # A batch may contain several deliveries of the same newly reserved event.
+        result: list[Normalized] = []
+        for event in events:
+            key = (event.entry.project_id, event.event_id)
+            if key in keys:
+                result.append(event)
+                keys.remove(key)
+        return result
+
+    async def _copy_receipts(self, events: list[Normalized]) -> set[tuple[int, UUID]]:
         raw = await (await self._session.connection()).get_raw_connection()
         driver = cast("Any", raw.driver_connection)
         await driver.execute(
@@ -128,55 +142,29 @@ class PipelineRepository:
             "FROM incoming_receipts ORDER BY project_id,event_id,received_at "
             "ON CONFLICT DO NOTHING RETURNING project_id,event_id"
         )
-        keys = {(row["project_id"], row["event_id"]) for row in accepted}
-        result: list[Normalized] = []
-        for event in events:
-            key = (event.entry.project_id, event.event_id)
-            if key in keys:
-                result.append(event)
-                keys.remove(key)
-        return result
+        return {(row["project_id"], row["event_id"]) for row in accepted}
 
-    async def resolve_issues(
-        self,
-        events: list[Normalized],
-        cache: Any,
-    ) -> tuple[dict[IssueKey, int], set[int]]:
-        grouped: defaultdict[IssueKey, list[Normalized]] = defaultdict(list)
-        for event in events:
-            grouped[(event.entry.project_id, event.group.hash)].append(event)
+    async def find_issue(
+        self, project_id: int, digest: bytes, cached_id: int | None
+    ) -> Issue | None:
+        if cached_id is not None:
+            issue = await self._session.get(Issue, cached_id)
+            if issue is not None:
+                return issue
+        statement = (
+            select(Issue)
+            .join(IssueFingerprint, IssueFingerprint.issue_id == Issue.id)
+            .where(IssueFingerprint.project_id == project_id, IssueFingerprint.hash == digest)
+        )
+        return await self._session.scalar(statement)
 
-        result: dict[IssueKey, int] = {}
-        new: set[int] = set()
-        for key in sorted(grouped):
-            project_id, digest = key
-            issue_id = cache.get(key)
-            issue = await self._session.get(Issue, issue_id) if issue_id is not None else None
-            if issue is None:
-                statement = (
-                    select(Issue)
-                    .join(IssueFingerprint, IssueFingerprint.issue_id == Issue.id)
-                    .where(
-                        IssueFingerprint.project_id == project_id,
-                        IssueFingerprint.hash == digest,
-                    )
-                )
-                issue = await self._session.scalar(statement)
-            if issue is None:
-                issue = await self._create_issue(grouped[key][0])
-                new.add(issue.id)
-            result[key] = issue.id
-        return result, new
-
-    async def _create_issue(
-        self,
-        event: Normalized,
-    ) -> Issue:
+    async def create_issue(self, event: Normalized, owner: int | None) -> Issue:
         counter = await ProjectRepository(self._session).next_issue_counter(event.entry.project_id)
         group = event.group
         issue = Issue(
             project_id=event.entry.project_id,
             short_id=counter,
+            assigned_to_user_id=owner,
             title=group.title,
             culprit=group.culprit,
             level=event.level,
@@ -190,9 +178,6 @@ class PipelineRepository:
         )
         self._session.add(issue)
         await self._session.flush()
-        owner = await self._match_owner(event)
-        if owner is not None:
-            issue.assigned_to_user_id = owner
         self._session.add(
             IssueFingerprint(
                 project_id=event.entry.project_id,
@@ -202,100 +187,19 @@ class PipelineRepository:
         )
         return issue
 
-    async def _match_owner(self, event: Normalized) -> int | None:
-        statement = (
-            select(OwnershipRule)
-            .where(
-                OwnershipRule.project_id == event.entry.project_id,
-                OwnershipRule.is_active.is_(True),
-            )
-            .order_by(OwnershipRule.id)
+    async def reopen_issue(self, issue_id: int) -> None:
+        await self._session.execute(
+            update(Issue)
+            .where(Issue.id == issue_id, Issue.status == "resolved")
+            .values(status="unresolved", resolved_in_release=None)
         )
-        rules = list((await self._session.scalars(statement)).all())
-        for rule in rules:
-            pattern = rule.pattern
-            if rule.matcher == "transaction":
-                value = event.transaction or ""
-            elif rule.matcher == "path":
-                value = str(event.group.metadata.get("filename") or event.group.culprit)
-            elif rule.matcher == "culprit":
-                value = event.group.culprit
-            elif rule.matcher == "title":
-                value = event.group.title
-            else:
-                key, _, expected = pattern.partition(":")
-                value = event.tags.get(key, "")
-                pattern = expected
-            if fnmatch(value, pattern):
-                return rule.assignee_user_id
-        return None
 
-    async def persist_aggregates(
-        self,
-        groups: dict[int, list[Normalized]],
-        new: set[int],
-        projects: dict[int, Project],
-        store_per_issue_hourly: int,
-        tag_values_per_key_cap: int,
-    ) -> tuple[list[EventRecord], list[dict[str, Any]]]:
-        records: list[EventRecord] = []
-        changes: list[dict[str, Any]] = []
+    def enqueue_notification(self, project_id: int, issue_id: int, kind: str) -> None:
+        self._session.add(NotificationOutbox(project_id=project_id, issue_id=issue_id, kind=kind))
 
-        for issue_id, events in sorted(groups.items()):
-            latest = max(events, key=lambda event: event.timestamp)
-            first = min(event.timestamp for event in events)
-            status = await self._update_issue(issue_id, events, first, latest)
-            kind = None
-            if issue_id in new:
-                kind = "new_issue"
-            elif status == "resolved":
-                await self._session.execute(
-                    update(Issue)
-                    .where(Issue.id == issue_id, Issue.status == "resolved")
-                    .values(status="unresolved", resolved_in_release=None)
-                )
-                kind = "regression"
-            if kind is not None:
-                self._session.add(
-                    NotificationOutbox(
-                        project_id=latest.entry.project_id,
-                        issue_id=issue_id,
-                        kind=kind,
-                    )
-                )
-
-            changes.append(
-                {
-                    "id": str(issue_id),
-                    "projectId": str(latest.entry.project_id),
-                    "type": "issue.created" if issue_id in new else "issue.updated",
-                    "count": len(events),
-                }
-            )
-            await self.persist_tags(
-                issue_id,
-                events,
-                tag_values_per_key_cap,
-            )
-            await self._persist_buckets(issue_id, events)
-            records.extend(
-                await self._sample_events(
-                    issue_id,
-                    events,
-                    projects[latest.entry.project_id],
-                    store_per_issue_hourly,
-                    issue_id in new and not any(record[3] == issue_id for record in records),
-                )
-            )
-        return records, changes
-
-    async def _update_issue(
-        self,
-        issue_id: int,
-        events: list[Normalized],
-        first: datetime,
-        latest: Normalized,
-    ) -> str:
+    async def update_issue(self, issue_id: int, events: list[Normalized]) -> str:
+        latest = max(events, key=lambda event: event.timestamp)
+        first = min(event.timestamp for event in events)
         release_value = (
             func.coalesce(latest.release, Issue.last_release)
             if latest.release is not None
@@ -324,7 +228,7 @@ class PipelineRepository:
             raise LookupError("issue not found")
         return status
 
-    async def _persist_buckets(
+    async def persist_buckets(
         self,
         issue_id: int,
         events: list[Normalized],
@@ -344,80 +248,25 @@ class PipelineRepository:
         )
         await self._session.execute(statement)
 
-    async def _sample_events(
-        self,
-        issue_id: int,
-        events: list[Normalized],
-        project: Project,
-        store_per_issue_hourly: int,
-        is_new: bool,
-    ) -> list[EventRecord]:
-        by_hour: defaultdict[datetime, list[Normalized]] = defaultdict(list)
-        for event in events:
-            by_hour[event.receive_hour].append(event)
-
-        limit = store_per_issue_hourly
-        configured = get_setting(project.settings, "store_per_issue_hourly", None)
-        if configured is not None:
-            limit = int(configured)
-
-        records: list[EventRecord] = []
-        for hour, items in sorted(by_hour.items()):
-            previous = await self._session.scalar(
-                select(func.count())
-                .select_from(Event)
-                .where(
-                    Event.issue_id == issue_id,
-                    Event.received_at >= hour,
-                    Event.received_at < _next_hour(hour),
-                )
+    async def stored_count(self, issue_id: int, hour: datetime) -> int:
+        statement = (
+            select(func.count())
+            .select_from(Event)
+            .where(
+                Event.issue_id == issue_id,
+                Event.received_at >= hour,
+                Event.received_at < hour + timedelta(hours=1),
             )
-            count = allowed_count(previous or 0, len(items), limit, is_new)
-            records.extend(_event_record(event, issue_id) for event in items[:count])
-        return records
+        )
+        return await self._session.scalar(statement) or 0
 
-    async def persist_tags(
-        self,
-        issue_id: int,
-        events: list[Normalized],
-        cap: int,
-    ) -> None:
-        values: defaultdict[tuple[str, str], list[datetime]] = defaultdict(list)
-        for event in events:
-            for key, value in event.tags.items():
-                values[(key, value)].append(event.timestamp)
-        if not values:
-            return
+    async def known_tags(self, issue_id: int) -> set[tuple[str, str]]:
+        statement = select(IssueTagValue.key, IssueTagValue.value).where(
+            IssueTagValue.issue_id == issue_id
+        )
+        return {(key, value) for key, value in await self._session.execute(statement)}
 
-        existing = (
-            await self._session.execute(
-                select(IssueTagValue.key, IssueTagValue.value).where(
-                    IssueTagValue.issue_id == issue_id
-                )
-            )
-        ).all()
-        known = {(row[0], row[1]) for row in existing}
-        counts = Counter(key for key, _value in known)
-
-        rows: list[dict[str, Any]] = []
-        for (key, value), times in sorted(values.items()):
-            if (key, value) not in known:
-                if counts[key] >= cap:
-                    continue
-                counts[key] += 1
-            rows.append(
-                {
-                    "issue_id": issue_id,
-                    "key": key,
-                    "value": value,
-                    "count": len(times),
-                    "first_seen": min(times),
-                    "last_seen": max(times),
-                }
-            )
-        if not rows:
-            return
-
+    async def upsert_tags(self, rows: list[dict[str, Any]]) -> None:
         statement = insert_for(self._session, IssueTagValue).values(rows)
         statement = statement.on_conflict_do_update(
             index_elements=[
@@ -443,22 +292,7 @@ class PipelineRepository:
         if not records:
             return
         if is_sqlite(self._session):
-            columns = (
-                "event_id",
-                "received_at",
-                "project_id",
-                "issue_id",
-                "timestamp",
-                "level",
-                "platform",
-                "release",
-                "environment",
-                "transaction",
-                "title",
-                "user_key",
-                "payload",
-            )
-            rows = [dict(zip(columns, record, strict=True)) for record in records]
+            rows = [record._asdict() for record in records]
             await self._session.execute(
                 insert_for(self._session, Event).values(rows).on_conflict_do_nothing()
             )
@@ -468,21 +302,7 @@ class PipelineRepository:
         await driver.copy_records_to_table(
             "events",
             records=records,
-            columns=[
-                "event_id",
-                "received_at",
-                "project_id",
-                "issue_id",
-                "timestamp",
-                "level",
-                "platform",
-                "release",
-                "environment",
-                "transaction",
-                "title",
-                "user_key",
-                "payload",
-            ],
+            columns=EventRecord._fields,
         )
 
     async def insert_attachments(
@@ -569,25 +389,3 @@ class PipelineRepository:
                 set_={"count": Outcome.count + statement.excluded.count},
             )
             await self._session.execute(statement)
-
-
-def _event_record(event: Normalized, issue_id: int) -> EventRecord:
-    return (
-        event.event_id,
-        event.received,
-        event.entry.project_id,
-        issue_id,
-        event.timestamp,
-        event.level,
-        event.platform,
-        event.release,
-        event.environment,
-        event.transaction,
-        event.group.title,
-        event.user_key,
-        event.payload,
-    )
-
-
-def _next_hour(value: datetime) -> datetime:
-    return value + timedelta(hours=1)

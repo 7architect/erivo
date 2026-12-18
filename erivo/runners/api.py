@@ -22,7 +22,7 @@ from starlette.staticfiles import StaticFiles
 
 from erivo.api.errors import DomainError, install_errors
 from erivo.api.live import router as live_router
-from erivo.core.container import create_container, running
+from erivo.core.container import create_container
 from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.domains.alerts.controller import router as alerts
@@ -37,6 +37,7 @@ from erivo.domains.outcomes.controller import router as outcomes
 from erivo.domains.projects.controller import router as projects
 from erivo.domains.releases.controller import router as releases
 from erivo.domains.telemetry.controller import router as telemetry
+from erivo.runners.lifecycle import running
 
 
 def operation_id(route: Any) -> str:

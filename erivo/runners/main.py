@@ -6,11 +6,12 @@ import logging
 import signal
 import sys
 
-from erivo.core.container import create_container, running
+from erivo.core.container import create_container
 from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.domains.identity.repository import IdentityRepository
 from erivo.domains.identity.service import IdentityService
+from erivo.runners.lifecycle import running
 
 
 class JsonFormatter(logging.Formatter):

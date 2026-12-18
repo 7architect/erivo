@@ -2,7 +2,10 @@ import asyncio
 import hashlib
 import logging
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import datetime
+from fnmatch import fnmatch
 from typing import Any
 
 import orjson
@@ -14,10 +17,11 @@ from erivo.core.settings import Settings
 from erivo.domains.events.storage import FileStorage
 from erivo.domains.ingest.buffer import Entry, EventBuffer
 from erivo.domains.pipeline.normalize import Normalized, normalize
-from erivo.domains.pipeline.repository import IssueKey, PipelineRepository
+from erivo.domains.pipeline.repository import EventRecord, PipelineRepository
+from erivo.domains.pipeline.sampling import allowed_count
 from erivo.domains.pipeline.scrub import Scrubber
 from erivo.domains.pipeline.symbolication import Symbolicator
-from erivo.domains.projects.models import Project
+from erivo.domains.projects.models import OwnershipRule, Project
 from erivo.domains.projects.repository import ProjectRepository
 from erivo.domains.telemetry.ingest import (
     TelemetryRecord,
@@ -28,6 +32,45 @@ from erivo.domains.telemetry.models import MetricPoint
 from erivo.domains.telemetry.repository import TelemetryRepository
 
 logger = logging.getLogger(__name__)
+
+
+IssueKey = tuple[int, bytes]
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedTelemetry:
+    entry: Entry
+    records: list[TelemetryRecord]
+    metrics: list[MetricPoint]
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedBatch:
+    attachments: list[tuple[Entry, str]]
+    events: list[Normalized]
+    telemetry: list[PreparedTelemetry]
+
+
+def match_owner(event: Normalized, rules: list[OwnershipRule]) -> int | None:
+    for rule in rules:
+        if not rule.is_active:
+            continue
+        pattern = rule.pattern
+        if rule.matcher == "transaction":
+            value = event.transaction or ""
+        elif rule.matcher == "path":
+            value = str(event.group.metadata.get("filename") or event.group.culprit)
+        elif rule.matcher == "culprit":
+            value = event.group.culprit
+        elif rule.matcher == "title":
+            value = event.group.title
+        else:
+            key, _, expected = pattern.partition(":")
+            value = event.tags.get(key, "")
+            pattern = expected
+        if fnmatch(value, pattern):
+            return rule.assignee_user_id
+    return None
 
 
 class IngestPipelineService:
@@ -49,57 +92,149 @@ class IngestPipelineService:
         self._cache: LRUCache[IssueKey, int] = LRUCache(maxsize=settings.FINGERPRINT_CACHE_SIZE)
 
     async def persist_batch(self, batch: list[Entry]) -> None:
-        attachments, events, telemetry = await self._prepare(batch)
-
+        prepared = await self._prepare(batch)
         async with self._database.transaction() as session:
             repository = PipelineRepository(session)
-            projects = await repository.lock_projects(events)
+            project_repo = ProjectRepository(session)
+            projects = await project_repo.lock_many(
+                event.entry.project_id for event in prepared.events
+            )
+            # Reserve before counting: even unsampled events must not count twice on replay.
             events = await repository.reserve_events(
-                [event for event in events if event.entry.project_id in projects]
+                [event for event in prepared.events if event.entry.project_id in projects]
             )
-            mapping, new = await repository.resolve_issues(
-                events,
-                self._cache,
-            )
+            mapping, new_issues = await self._resolve_issues(repository, project_repo, events)
             groups: defaultdict[int, list[Normalized]] = defaultdict(list)
             for event in events:
-                groups[mapping[(event.entry.project_id, event.group.hash)]].append(event)
-            records, changes = await repository.persist_aggregates(
-                groups,
-                new,
-                projects,
-                self._settings.STORE_PER_ISSUE_HOURLY,
-                self._settings.TAG_VALUES_PER_KEY_CAP,
-            )
+                key = (event.entry.project_id, event.group.hash)
+                groups[mapping[key]].append(event)
+
+            records: list[EventRecord] = []
+            for issue_id, group in sorted(groups.items()):
+                project = projects[group[0].entry.project_id]
+                is_new = issue_id in new_issues
+                status = await repository.update_issue(issue_id, group)
+                if is_new:
+                    repository.enqueue_notification(project.id, issue_id, "new_issue")
+                elif status == "resolved":
+                    await repository.reopen_issue(issue_id)
+                    repository.enqueue_notification(project.id, issue_id, "regression")
+
+                await self._persist_tags(repository, issue_id, group)
+                await repository.persist_buckets(issue_id, group)
+                records.extend(
+                    await self._sample_events(repository, project, issue_id, group, is_new)
+                )
+
             await repository.copy_events(records)
             await repository.persist_releases_outcomes(events, projects)
-            await repository.insert_attachments(attachments)
-            accepted = await repository.reserve_telemetry([entry for entry, _, _ in telemetry])
-            rows: list[TelemetryRecord] = []
-            points: list[MetricPoint] = []
-            for entry, telemetry_rows, metrics in telemetry:
-                key = (entry.project_id, entry.delivery_id)
-                if key in accepted:
-                    accepted.remove(key)
-                    rows.extend(telemetry_rows)
-                    points.extend(metrics)
-            await TelemetryRepository(session).save(rows)
-            await TelemetryRepository(session).save_metrics(points)
+            await repository.insert_attachments(prepared.attachments)
+            await self._persist_telemetry(
+                repository, TelemetryRepository(session), prepared.telemetry
+            )
 
         self._cache.update(mapping)
         try:
-            await self.after_commit(groups, changes, projects)
+            await self.after_commit(groups, new_issues, projects)
         except Exception:
             logger.exception("post_commit_side_effect_failed")
 
-    async def _prepare(
+    async def _resolve_issues(
+        self, repository: PipelineRepository, projects: ProjectRepository, events: list[Normalized]
+    ) -> tuple[dict[IssueKey, int], set[int]]:
+        first_events: dict[IssueKey, Normalized] = {}
+        for event in events:
+            first_events.setdefault((event.entry.project_id, event.group.hash), event)
+
+        mapping: dict[IssueKey, int] = {}
+        new_issues: set[int] = set()
+        for key, event in sorted(first_events.items()):
+            project_id, digest = key
+            issue = await repository.find_issue(project_id, digest, self._cache.get(key))
+            if issue is None:
+                rules = await projects.list_ownership(project_id)
+                issue = await repository.create_issue(event, match_owner(event, rules))
+                new_issues.add(issue.id)
+            mapping[key] = issue.id
+        return mapping, new_issues
+
+    async def _persist_tags(
+        self, repository: PipelineRepository, issue_id: int, events: list[Normalized]
+    ) -> None:
+        values: defaultdict[tuple[str, str], list[datetime]] = defaultdict(list)
+        for event in events:
+            for key, value in event.tags.items():
+                values[(key, value)].append(event.timestamp)
+        if not values:
+            return
+
+        known = await repository.known_tags(issue_id)
+        cap = self._settings.TAG_VALUES_PER_KEY_CAP
+        counts = Counter(key for key, _value in known)
+        # The cap applies to new values only; existing values still accumulate counts.
+
+        rows: list[dict[str, Any]] = []
+        for (key, value), times in sorted(values.items()):
+            if (key, value) not in known:
+                if counts[key] >= cap:
+                    continue
+                counts[key] += 1
+            rows.append(
+                {
+                    "issue_id": issue_id,
+                    "key": key,
+                    "value": value,
+                    "count": len(times),
+                    "first_seen": min(times),
+                    "last_seen": max(times),
+                }
+            )
+        if rows:
+            await repository.upsert_tags(rows)
+
+    async def _sample_events(
         self,
-        batch: list[Entry],
-    ) -> tuple[
-        list[tuple[Entry, str]],
-        list[Normalized],
-        list[tuple[Entry, list[TelemetryRecord], list[MetricPoint]]],
-    ]:
+        repository: PipelineRepository,
+        project: Project,
+        issue_id: int,
+        events: list[Normalized],
+        is_new: bool,
+    ) -> list[EventRecord]:
+        limit = self._settings.STORE_PER_ISSUE_HOURLY
+        configured = project.settings.get("store_per_issue_hourly")
+        if configured is not None:
+            limit = int(configured)
+
+        by_hour: defaultdict[datetime, list[Normalized]] = defaultdict(list)
+        for event in events:
+            by_hour[event.receive_hour].append(event)
+
+        records: list[EventRecord] = []
+        for hour, items in sorted(by_hour.items()):
+            previous = await repository.stored_count(issue_id, hour)
+            count = allowed_count(previous, len(items), limit, is_new)
+            records.extend(EventRecord.from_event(event, issue_id) for event in items[:count])
+        return records
+
+    @staticmethod
+    async def _persist_telemetry(
+        repository: PipelineRepository,
+        telemetry: TelemetryRepository,
+        items: list[PreparedTelemetry],
+    ) -> None:
+        accepted = await repository.reserve_telemetry([item.entry for item in items])
+        rows: list[TelemetryRecord] = []
+        points: list[MetricPoint] = []
+        for item in items:
+            key = (item.entry.project_id, item.entry.delivery_id)
+            if key in accepted:
+                accepted.remove(key)
+                rows.extend(item.records)
+                points.extend(item.metrics)
+        await telemetry.save(rows)
+        await telemetry.save_metrics(points)
+
+    async def _prepare(self, batch: list[Entry]) -> PreparedBatch:
         project_ids = {entry.project_id for entry in batch}
         async with self._database.session() as session:
             settings = await ProjectRepository(session).settings_for(project_ids)
@@ -124,21 +259,21 @@ class IngestPipelineService:
                 if entry.type not in ("event", "attachment")
             )
         )
-        return list(attachments), list(events), list(telemetry)
+        return PreparedBatch(
+            attachments=list(attachments), events=list(events), telemetry=list(telemetry)
+        )
 
     @staticmethod
-    def _decode_telemetry(
-        entry: Entry, scrubber: Scrubber
-    ) -> tuple[Entry, list[TelemetryRecord], list[MetricPoint]]:
+    def _decode_telemetry(entry: Entry, scrubber: Scrubber) -> PreparedTelemetry:
         if entry.type == "trace_metric":
             points = parse_metrics(entry, scrubber)
             if not points:
                 raise ValueError("No valid metric samples")
-            return entry, [], points
+            return PreparedTelemetry(entry, [], points)
         record = parse_telemetry(entry, scrubber)
         if record is None:
             raise ValueError("Invalid or unsupported telemetry payload")
-        return entry, [record], []
+        return PreparedTelemetry(entry, [record], [])
 
     async def _store_attachment(self, entry: Entry) -> tuple[Entry, str]:
         digest = hashlib.sha256(entry.payload).hexdigest()
@@ -153,13 +288,13 @@ class IngestPipelineService:
     async def after_commit(
         self,
         groups: dict[int, list[Normalized]],
-        changes: list[dict[str, Any]],
+        new_issues: set[int],
         projects: dict[int, Project],
     ) -> None:
         minute = int(time.time() // 60)
         by_org: defaultdict[int, list[dict[str, Any]]] = defaultdict(list)
         async with self._redis.pipeline(transaction=False) as pipe:
-            for issue_id, events in groups.items():
+            for issue_id, events in sorted(groups.items()):
                 users = {event.user_key for event in events if event.user_key}
                 if users:
                     pipe.pfadd(f"users:{issue_id}", *users)
@@ -174,9 +309,15 @@ class IngestPipelineService:
                     pipe.expire(key, 7200)
                 pipe.sadd(f"freq:active:{project_id}", issue_id)
                 pipe.expire(f"freq:active:{project_id}", 7200)
-            for change in changes:
-                organization_id = projects[int(change["projectId"])].organization_id
-                by_org[organization_id].append(change)
+                organization_id = projects[project_id].organization_id
+                by_org[organization_id].append(
+                    {
+                        "id": str(issue_id),
+                        "projectId": str(project_id),
+                        "type": "issue.created" if issue_id in new_issues else "issue.updated",
+                        "count": len(events),
+                    }
+                )
             for organization_id, items in by_org.items():
                 pipe.publish(
                     f"live:{organization_id}",

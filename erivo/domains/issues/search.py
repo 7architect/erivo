@@ -1,12 +1,33 @@
 import shlex
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import Any, Literal
 
+from pydantic import BaseModel, Field
 from sqlalchemy import ColumnElement, and_, exists, func, not_, or_, select
 from sqlalchemy.orm import InstrumentedAttribute
 
 from erivo.api.errors import DomainError
 from erivo.domains.issues.models import Issue, IssueTagValue
+
+
+class IssueFilters(BaseModel):
+    query: str = Field(default="is:unresolved", max_length=4000)
+    project: list[str] | None = None
+    environment: list[str] | None = None
+    stats_period: str | None = Field(default=None, alias="statsPeriod")
+    sort: Literal["date", "new", "freq", "user"] = "date"
+    limit: int = Field(default=50, ge=1, le=100)
+    cursor: str | None = None
+
+    @property
+    def sort_column(self) -> InstrumentedAttribute[datetime] | InstrumentedAttribute[int]:
+        return {
+            "date": Issue.last_seen,
+            "new": Issue.first_seen,
+            "freq": Issue.times_seen,
+            "user": Issue.user_count,
+        }[self.sort]
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,16 +10,17 @@ from erivo.core.crypto import SecretBox
 from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.core.valkey import create_valkey
-from erivo.domains.alerts.models import AlertDelivery, AlertRule
+from erivo.domains.alerts.models import AlertDelivery, AlertRule, NotificationOutbox
 from erivo.domains.alerts.service import AlertService
 from erivo.domains.events.garbage import collect
-from erivo.domains.events.models import Attachment
+from erivo.domains.events.models import Attachment, Event
 from erivo.domains.events.partitions import PartitionManager
 from erivo.domains.events.service import EventService
 from erivo.domains.events.storage import LocalStorage
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.ingest.buffer import BufferFullError, Entry, ValkeyStreamBuffer
 from erivo.domains.ingest.recovery import dead_letters, replay
+from erivo.domains.issues.models import Issue
 from erivo.domains.organizations.models import Organization
 from erivo.domains.pipeline.service import IngestPipelineService
 from erivo.domains.pipeline.symbolication import Symbolicator
@@ -294,3 +295,44 @@ async def test_dead_letter_replay_after_commit_is_idempotent(resources, tmp_path
         for table in (MetricPoint, LogRecord):
             assert await session.scalar(select(func.count()).select_from(table)) == 1
     assert await buffer.stats() == {"length": 0, "pending": 0, "dead": 0, "lag_ms": 0}
+
+
+async def test_replayed_events_do_not_reopen_or_count_twice(resources, tmp_path):
+    database, redis, settings = resources
+    await PartitionManager(database, settings).maintain()
+    storage = LocalStorage(str(tmp_path))
+    buffer = ValkeyStreamBuffer(redis, "test", 20)
+    pipeline = IngestPipelineService(
+        database, buffer, storage, Symbolicator(database, storage, settings), redis, settings
+    )
+    async with database.transaction() as session:
+        project = await session.get(Project, 1)
+        project.settings = {"store_per_issue_hourly": 0}
+
+    now = int(datetime.now(UTC).timestamp() * 1000)
+    payload = b'{"message":"failure","environment":"prod"}'
+    first = Entry(1, "event", uuid4().hex, now, "", payload)
+    second = Entry(1, "event", uuid4().hex, now, "", payload)
+    await pipeline.persist_batch([first, first])
+    async with database.transaction() as session:
+        issue = await session.scalar(select(Issue))
+        assert issue.times_seen == 1
+        issue.status = "resolved"
+
+    await pipeline.persist_batch([first])
+    async with database.session() as session:
+        assert await session.scalar(select(Issue.status)) == "resolved"
+
+    await pipeline.persist_batch([second])
+    await pipeline.persist_batch([second])
+    async with database.session() as session:
+        issue = await session.scalar(select(Issue))
+        assert issue.status == "unresolved"
+        assert issue.times_seen == 2
+        stored = (await session.scalars(select(Event))).one()
+        assert stored.event_id.hex == first.event_id
+        assert stored.environment == "prod"
+        kinds = await session.scalars(
+            select(NotificationOutbox.kind).order_by(NotificationOutbox.id)
+        )
+        assert list(kinds) == ["new_issue", "regression"]

@@ -18,6 +18,7 @@ from erivo.domains.issues.schemas import (
     ViewIn,
     ViewOut,
 )
+from erivo.domains.issues.search import IssueFilters
 from erivo.domains.organizations.access import OrganizationAccess
 from erivo.domains.projects.models import Project
 
@@ -40,38 +41,18 @@ class IssueService:
         self,
         user: AuthenticatedUser,
         organization_ref: str,
-        *,
-        query: str,
-        projects: list[str] | None,
-        environments: list[str] | None,
-        period: str | None,
-        sort: str,
-        limit: int,
-        cursor: str | None,
+        filters: IssueFilters,
     ) -> IssuePage:
         async with self._database.session() as session:
             organization = await OrganizationAccess(session).require(user, organization_ref)
             result = await IssueRepository(session).search(
-                user.id,
-                organization.organization.id,
-                query=query,
-                projects=projects,
-                environments=environments,
-                period=period,
-                sort=sort,
-                limit=limit,
-                cursor=cursor,
+                user.id, organization.organization.id, filters
             )
 
         items = [
             IssueOut.from_issue(item, result.stats.get(item.issue.id)) for item in result.items
         ]
-        sort_name = {
-            "date": "last_seen",
-            "new": "first_seen",
-            "freq": "times_seen",
-            "user": "user_count",
-        }.get(sort, "last_seen")
+        sort_name = filters.sort_column.key
         previous = None
         next_cursor = None
         if result.items:
@@ -83,8 +64,8 @@ class IssueService:
             items=items,
             previous=previous,
             next=next_cursor,
-            has_previous=result.has_extra if result.reverse else bool(cursor),
-            has_next=bool(cursor) if result.reverse else result.has_extra,
+            has_previous=result.has_extra if result.reverse else bool(filters.cursor),
+            has_next=bool(filters.cursor) if result.reverse else result.has_extra,
         )
 
     async def filter_values(
