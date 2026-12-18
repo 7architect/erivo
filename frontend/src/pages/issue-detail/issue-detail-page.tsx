@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
@@ -20,10 +20,12 @@ import {
 	issueKeys,
 	type Comment,
 	type IssueEvent,
+	type Issue,
+	type IssueUpdate,
 	type TagSummary,
 	type UserReport,
 } from "@/entities/issue";
-import { IssueAssigneeSelect, IssueStatusButtons, useInvalidateIssues } from "@/blocks/issue-actions";
+import { useInvalidateIssues } from "@/blocks/issue-actions";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTable } from "@/components/data-table";
 import { UserAvatar } from "@/components/user-avatar";
@@ -35,7 +37,17 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { EventInspector, tagQuery } from "./event-inspector";
 import { OptionPicker } from "@/components/option-picker";
 import { useIssueFilters } from "./use-issue-filters";
-import type { IssueStatus } from "@/entities/issue";
+import { membersQuery } from "@/entities/organization";
+import { releasesQuery } from "@/entities/release";
+import { apiClient } from "@/shared/api/client";
+import { ApiError, unwrap } from "@/shared/api/unwrap";
+import { AltArrowDownIcon } from "@solar-icons/react/linear/alt-arrow-down";
+import { ButtonGroup } from "@/shared/ui/button-group";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/shared/ui/dropdown-menu";
+import { Input } from "@/shared/ui/input";
+import { IssueAnalysis } from "./issue-analysis";
+import { IssueFingerprints } from "./issue-fingerprints";
 import { PageHeader } from "@/components/page-header";
 import { RelativeTime } from "@/components/relative-time";
 import { TimeSeriesChart } from "@/components/time-series-chart";
@@ -125,7 +137,7 @@ export function IssueDetailPage() {
 						meta={(grouping === "sdk" || grouping === "stack" || grouping === "stack_message" || grouping === "message")
 							? t(`issues.detail.grouping.${grouping}`) : undefined}
 						actions={<>
-							<IssueAssigneeSelect org={org} issueId={issueId} assignedTo={data.assignedTo?.id} />
+							<IssueOwnership key={issueId} org={org} issue={data} />
 							<ConfirmDialog
 								trigger={<Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive">{t("issues.delete")}</Button>}
 								title={t("issues.deleteOneTitle")}
@@ -137,7 +149,7 @@ export function IssueDetailPage() {
 					/>
 					<ErrorAlert error={remove.error} />
 					<div className="flex flex-wrap items-center justify-between gap-3">
-						<IssueStatusButtons org={org} issueId={issueId} status={data.status as IssueStatus} metadata={data.metadata} />
+						<IssueStatusActions key={issueId} org={org} issue={data} />
 						<dl className="grid grid-cols-2 gap-x-5 gap-y-1 text-xs tabular-nums sm:flex sm:flex-wrap [&_dd]:font-medium [&_dt]:text-muted-foreground">
 							<div><dt>{t("issues.columns.events")}</dt><dd>{format.number(Number(data.count))}</dd></div>
 							<div><dt>{t("issues.columns.users")}</dt><dd>{format.number(data.userCount)}</dd></div>
@@ -148,9 +160,11 @@ export function IssueDetailPage() {
 				</>
 			)}
 			{data && (
-				<Tabs value={tab && ["events", "tags", "comments", "reports"].includes(tab) ? tab : "details"} onValueChange={(tab) => apply({ tab: tab === "details" ? null : tab })}>
+				<Tabs value={tab && ["events", "tags", "comments", "reports", "analysis", "grouping"].includes(tab) ? tab : "details"} onValueChange={(tab) => apply({ tab: tab === "details" ? null : tab })}>
 					<TabsList variant="line" className="w-full flex-wrap justify-start border-b group-data-horizontal/tabs:h-auto [&_button]:h-8 [&_button]:flex-none max-sm:[&_button]:text-[0.8rem]">
 						<TabsTrigger value="details">{t("issues.tabs.details")}</TabsTrigger>
+						<TabsTrigger value="analysis">{t("triage.analysis")}</TabsTrigger>
+						<TabsTrigger value="grouping">{t("triage.grouping")}</TabsTrigger>
 						<TabsTrigger value="events">{t("issues.tabs.events")}</TabsTrigger>
 						<TabsTrigger value="tags">{t("issues.tabs.tags")}</TabsTrigger>
 						<TabsTrigger value="comments">{t("issues.tabs.comments")}</TabsTrigger>
@@ -192,6 +206,12 @@ export function IssueDetailPage() {
 						{(events.error || latest.error) && <Button variant="outline" onClick={() => events.error ? events.refetch() : latest.refetch()}>{t("common.retry")}</Button>}
 						{latest.data && latestId && <EventInspector key={latestId} event={latest.data} project={data.project.slug} org={org} issueId={issueId} events={events.data ?? []} />}
 						{!latestId && !events.isPending && !events.error && <EmptyState title={t("issues.detail.noEvents")} description={t("issues.detail.noStoredEvents")} />}
+					</TabsContent>
+					<TabsContent value="analysis" className="min-w-0">
+						{tab === "analysis" && <IssueAnalysis key={issueId} issueId={Number(data.id)} />}
+					</TabsContent>
+					<TabsContent value="grouping" className="min-w-0">
+						{tab === "grouping" && <IssueFingerprints key={issueId} issueId={Number(data.id)} />}
 					</TabsContent>
 					<TabsContent value="events">
 						<EventsTable events={events.data ?? []} loading={events.isPending} error={events.error} onRetry={events.refetch} onSelect={selectEvent} />
@@ -348,5 +368,188 @@ function UserReportsSection({ org, issueId }: { org: string; issueId: string }) 
 			onRetry={() => void reports.refetch()}
 			emptyMessage={t("issues.reports.empty")}
 		/>
+	);
+}
+
+function IssueOwnership({ org, issue }: { org: string; issue: Issue }) {
+	const { t } = useTranslation();
+	const project = issue.project.slug;
+	const members = useQuery(membersQuery(org));
+	const teams = useQuery({
+		queryKey: ["teams", org, "project", Number(issue.project.id), project],
+		queryFn: () => unwrap(apiClient.GET("/api/0/projects/{org}/{project}/teams/", { params: { path: { org, project } } })),
+	});
+	const invalidate = useInvalidateIssues(org);
+	const update = useMutation({
+		mutationFn: (body: IssueUpdate) => issueApi.update(org, issue.id, body),
+		onSuccess: invalidate,
+	});
+	const assignee = issue.assignedTo;
+	const value = assignee ? `${assignee.type}:${assignee.id}` : "none";
+	return (
+		<div className="flex min-w-0 max-w-full flex-wrap gap-2">
+			<DropdownMenu>
+				<DropdownMenuTrigger asChild>
+					<Button variant="outline" disabled={update.isPending}>
+						<span className="text-muted-foreground">{t("issues.fields.priority")}</span>
+						<span className={issue.priority === "high" ? "text-destructive" : undefined}>{t(`triage.${issue.priority}`)}</span>
+						<AltArrowDownIcon />
+					</Button>
+				</DropdownMenuTrigger>
+				<DropdownMenuContent>
+					{(["high", "medium", "low"] as const).map(priority => (
+						<DropdownMenuItem key={priority} disabled={issue.priority === priority} onSelect={() => update.mutate({ priority })}>{t(`triage.${priority}`)}</DropdownMenuItem>
+					))}
+				</DropdownMenuContent>
+			</DropdownMenu>
+			<div className="min-w-0 max-w-full [&>button]:max-w-full [&>button]:w-52">
+				<OptionPicker label={t("issues.columns.assignee")} placeholder={t("issues.unassigned")} disabled={update.isPending}
+					values={[value]} allowClear={false}
+					items={[
+						{ value: "none", label: t("issues.unassigned") },
+						...(teams.data?.teams ?? []).map(team => ({ value: `team:${team.id}`, label: t("triage.team", { name: team.slug }) })),
+						...(members.data ?? []).map(member => ({ value: `user:${member.id}`, label: member.email })),
+					]}
+					onChange={([next]) => { if (next !== value) update.mutate({ assignedTo: next === "none" ? null : next }); }} />
+			</div>
+			{(teams.isPending || members.isPending) && <span role="status" className="text-xs text-muted-foreground">{t("common.loading")}</span>}
+			{(teams.error || members.error) && <Button variant="ghost" onClick={() => teams.error ? teams.refetch() : members.refetch()}>{t("common.retry")}</Button>}
+			<ErrorAlert error={teams.error ?? members.error ?? update.error} />
+		</div>
+	);
+}
+
+function IssueStatusActions({ org, issue }: { org: string; issue: Issue }) {
+	const { t } = useTranslation();
+	const format = useFormatters();
+	const invalidate = useInvalidateIssues(org);
+	const [mode, setMode] = useState<"snooze" | "release" | "commit" | null>(null);
+	const [validation, setValidation] = useState("");
+	const releases = useQuery({ ...releasesQuery(org), enabled: mode === "release" || mode === "commit" });
+	const choices = new Set((releases.data ?? [])
+		.filter(release => release.projects.some(project => project.slug === issue.project.slug))
+		.flatMap(release => mode === "commit" ? release.ref ? [release.ref] : [] : [release.version]));
+	const update = useMutation({
+		mutationFn: (body: IssueUpdate) => issueApi.update(org, issue.id, body),
+		onSuccess: async () => {
+			await invalidate();
+			setMode(null);
+		},
+	});
+	const { status, statusDetails: details } = issue;
+	const deadline = details.ignoreUntil ? new Date(details.ignoreUntil) : null;
+	const localDeadline = deadline && deadline.getTime() > Date.now()
+		? new Date(deadline.getTime() - deadline.getTimezoneOffset() * 60000).toISOString().slice(0, 19)
+		: undefined;
+	const conditional = Object.keys(details).length > 0;
+	const snooze = mode === "snooze";
+	const summary = [
+		details.resolveInNextRelease && t("issues.triage.nextRelease"),
+		details.resolveInRelease && `${t("triage.version")}: ${details.resolveInRelease}`,
+		details.resolveInCommit && `${t("triage.ref")}: ${details.resolveInCommit}`,
+		details.ignoreUntil && t("issues.triage.until", { date: format.dateTime(details.ignoreUntil) }),
+		details.ignoreCount && `${t("triage.events")}: ${format.number(details.ignoreCount)}`,
+		details.ignoreUserCount && `${t("triage.users")}: ${format.number(details.ignoreUserCount)}`,
+	].filter(Boolean).join(" · ");
+	function close() {
+		if (update.isPending) return;
+		setMode(null);
+		setValidation("");
+		update.reset();
+	}
+	function submit(form: FormData) {
+		if (update.isPending) return;
+		if (!snooze) {
+			const target = String(form.get("target"));
+			return update.mutate(mode === "commit" ? { status: "resolved", resolveInCommit: target } : { status: "resolved", resolveInRelease: target });
+		}
+		const date = form.get("until");
+		const until = date ? new Date(String(date)) : undefined;
+		const events = Number(form.get("events"));
+		const users = Number(form.get("users"));
+		if (!events && !users && !until) return setValidation("triage.required");
+		if (until && !(until.getTime() > Date.now())) return setValidation("triage.future");
+		update.mutate({ status: "ignored", ignoreUntil: until?.toISOString(), ignoreCount: events || undefined, ignoreUserCount: users || undefined });
+	}
+	return (
+		<div className="min-w-0 space-y-1.5">
+			<div className="flex flex-wrap items-center gap-2" role="group" aria-label={t("triage.conditions")}>
+				<span role="status"><StatusBadge tone={status === "resolved" ? "success" : "neutral"}>{t(`issues.inbox.status.${status}`)}</StatusBadge></span>
+				{status !== "unresolved" && <Button size="sm" variant="outline" disabled={update.isPending} onClick={() => update.mutate({ status: "unresolved" })}>{t("issues.inbox.reopen")}</Button>}
+				<ButtonGroup aria-label={t("issues.inbox.resolve")}>
+					<Button size="sm" variant="outline" disabled={update.isPending || (status === "resolved" && !conditional)} onClick={() => update.mutate({ status: "resolved" })}>{t("issues.triage.resolveNow")}</Button>
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild>
+							<Button size="icon-sm" variant="outline" disabled={update.isPending} aria-label={t("issues.triage.resolveOptions")}><AltArrowDownIcon /></Button>
+						</DropdownMenuTrigger>
+						<DropdownMenuContent className="w-72 max-w-[calc(100vw-1rem)]">
+							<DropdownMenuItem disabled={details.resolveInNextRelease} className="flex-col items-start" onSelect={() => update.mutate({ status: "resolved", resolveInNextRelease: true })}>
+								{t("issues.triage.nextRelease")}
+								<span className="text-xs text-muted-foreground">{t("issues.triage.releaseHint")}</span>
+							</DropdownMenuItem>
+							<DropdownMenuSeparator />
+							<DropdownMenuItem onSelect={() => { update.reset(); setMode("release"); }}>{t("triage.release")}</DropdownMenuItem>
+							<DropdownMenuItem onSelect={() => { update.reset(); setMode("commit"); }}>{t("triage.commit")}</DropdownMenuItem>
+						</DropdownMenuContent>
+					</DropdownMenu>
+				</ButtonGroup>
+				<DropdownMenu>
+					<DropdownMenuTrigger asChild>
+						<Button size="sm" variant="outline" disabled={update.isPending}>{t("issues.inbox.ignore")} <AltArrowDownIcon /></Button>
+					</DropdownMenuTrigger>
+					<DropdownMenuContent className="w-64 max-w-[calc(100vw-1rem)]">
+						<DropdownMenuItem disabled={status === "ignored" && !conditional} onSelect={() => update.mutate({ status: "ignored" })}>{t("issues.triage.indefinitely")}</DropdownMenuItem>
+						<DropdownMenuSeparator />
+						{[{ hours: 1, label: "hour" }, { hours: 24, label: "day" }, { hours: 168, label: "week" }].map(({ hours, label }) => (
+							<DropdownMenuItem key={hours} onSelect={() => update.mutate({ status: "ignored", ignoreUntil: new Date(Date.now() + hours * 3_600_000).toISOString() })}>{t(`issues.triage.${label}`)}</DropdownMenuItem>
+						))}
+						<DropdownMenuItem onSelect={() => { update.reset(); setMode("snooze"); }}>{t("triage.snooze")}</DropdownMenuItem>
+						<p className="p-1.5 text-xs text-muted-foreground">{t("issues.triage.ignoreHint")}</p>
+					</DropdownMenuContent>
+				</DropdownMenu>
+			</div>
+			{summary && <p role="status" className="max-w-prose text-xs wrap-anywhere text-muted-foreground">{summary}</p>}
+			{!mode && <ErrorAlert error={update.error} />}
+			<Dialog open={Boolean(mode)} onOpenChange={open => { if (!open) close(); }}>
+				<DialogContent className="max-h-[90dvh] overflow-y-auto" showCloseButton={!update.isPending}>
+					<DialogHeader>
+						<DialogTitle>{t(snooze ? "triage.snooze" : "triage.target")}</DialogTitle>
+						<DialogDescription>{t(snooze ? "triage.snoozeHint" : "triage.releaseHint")}</DialogDescription>
+					</DialogHeader>
+					<form className="min-w-0 space-y-4" onChange={() => setValidation("")} onSubmit={event => {
+						event.preventDefault();
+						submit(new FormData(event.currentTarget));
+					}}>
+						{snooze ? <fieldset disabled={update.isPending} className="grid min-w-0 gap-3 sm:grid-cols-2">
+							<Field className="sm:col-span-2">
+								<FieldLabel htmlFor="until">{t("triage.until")}</FieldLabel>
+								<Input id="until" type="datetime-local" name="until" step={1} defaultValue={localDeadline} />
+							</Field>
+							<Field>
+								<FieldLabel htmlFor="events-limit">{t("triage.events")}</FieldLabel>
+								<Input id="events-limit" type="number" min={1} max={10000} name="events" defaultValue={details.ignoreCount} />
+							</Field>
+							<Field>
+								<FieldLabel htmlFor="users-limit">{t("triage.users")}</FieldLabel>
+								<Input id="users-limit" type="number" min={1} max={10000} name="users" defaultValue={details.ignoreUserCount} />
+							</Field>
+						</fieldset> : <Field>
+							<FieldLabel htmlFor="target">{t(mode === "commit" ? "triage.ref" : "triage.version")}</FieldLabel>
+							<Input id="target" name="target" list="release-choices" required maxLength={1024} disabled={update.isPending} />
+							<datalist id="release-choices">{Array.from(choices).map(value => <option key={value} value={value} />)}</datalist>
+							{releases.isPending && <span role="status">{t("common.loading")}</span>}
+							{releases.isSuccess && !choices.size && <span className="text-xs text-muted-foreground">{t("triage.noRelease")}</span>}
+							{releases.error && <><ErrorAlert error={releases.error} /><Button type="button" variant="outline" onClick={() => releases.refetch()}>{t("common.retry")}</Button></>}
+						</Field>}
+						{validation && <p role="alert" className="text-sm text-destructive">{t(validation)}</p>}
+						<ErrorAlert error={update.error instanceof ApiError && update.error.code === "invalid_resolution" ? t("triage.invalid") : update.error} />
+						<DialogFooter>
+							<Button type="button" variant="outline" onClick={close} disabled={update.isPending}>{t("common.cancel")}</Button>
+							<Button type="submit" disabled={update.isPending}>{t(update.isPending ? "common.loading" : "triage.apply")}</Button>
+						</DialogFooter>
+					</form>
+				</DialogContent>
+			</Dialog>
+		</div>
 	);
 }

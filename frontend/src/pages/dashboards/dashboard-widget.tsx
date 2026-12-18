@@ -36,6 +36,17 @@ export function WidgetValue(props: WidgetProps & { includeIngestion?: boolean })
 	}
 }
 
+function NumberWidget({ label, value, hint, href }: { label: string; value: string; hint: string; href?: string }) {
+	const { t } = useTranslation();
+	const card = <StatCard label={label} value={value} hint={hint} />;
+	if (!href) return card;
+	return <Link to={href} aria-label={t("dashboards.widget.details", { title: `${label} · ${value} · ${hint}` })}
+		className="group relative block h-full rounded-lg outline-offset-2 [&>[data-slot=stat-card]]:h-full [&_[data-slot=stat-card-title]]:pr-5 hover:[&>[data-slot=stat-card]]:border-ring">
+		{card}
+		<ArrowRightIcon className="absolute top-4 right-3 size-4 text-muted-foreground group-hover:text-foreground" />
+	</Link>;
+}
+
 function SummaryWidget({ org, widget, period, includeIngestion, preview }: WidgetProps & { includeIngestion?: boolean }) {
 	const { t } = useTranslation();
 	const format = useFormatters();
@@ -48,23 +59,39 @@ function SummaryWidget({ org, widget, period, includeIngestion, preview }: Widge
 	const total = data?.outcomes.reduce((sum, item) => sum + item.count, 0) ?? 0;
 	const hint = t(widget.type === "issues" || widget.type === "issue_status" ? "overview.issueStatusScope" : `periods.${period}`);
 
-	if (display === "number") {
-		if (query.error) return <ErrorAlert title={label} error={query.error} />;
-		if (query.isPending) return <Skeleton className="h-23" />;
-		const value = data ? summaryValue(widget.type, data, total, format) : "—";
-		return <StatCard label={label} value={value} hint={[project, hint].filter(Boolean).join(" · ")} />;
-	}
-
 	const filters = new URLSearchParams({ period });
 	if (project) filters.set("project", project);
 	const base = `/o/${org}`;
+	const transactionHref = project ? `${base}/p/${encodeURIComponent(project)}/transactions?${filters}` : undefined;
+	const context = [project || t("projects.all"), hint].join(" · ");
+	if (display === "number") {
+		if (query.error) return <ErrorAlert title={label} error={query.error} />;
+		if (query.isPending) return <Skeleton className="h-28" />;
+		const value = data ? summaryValue(widget.type, data, total, format) : "—";
+		let href: string | undefined;
+		switch (widget.type) {
+			case "issues":
+				filters.set("period", "all");
+				filters.set("query", "is:unresolved");
+				href = `${base}/issues?${filters}`;
+				break;
+			case "logs": href = `${base}/logs?${filters}`; break;
+			case "outcomes": href = `${base}/stats?${filters}`; break;
+			case "transactions": case "error_rate": case "p50": case "p95": case "p99":
+				href = transactionHref;
+		}
+		return <NumberWidget label={label} value={value} hint={context} href={preview ? undefined : href} />;
+	}
+
 	const series = data?.ingestion;
 	const chart = series?.points.map((point) => ({ at: parseApiDate(point.bucket), value: point.count })) ?? [];
-	let href = `${base}/stats?${filters}`;
+	let href: string | undefined = `${base}/stats?${filters}`;
 	let items: DistributionItem[] = [];
 	if (widget.type === "issue_status") {
 		filters.set("period", "all");
-		href = `${base}/issues?${filters}`;
+		const issuesHref = `${base}/issues?${filters}`;
+		href = `${issuesHref}&query=`;
+		const issueTotal = data ? data.issues.unresolved + data.issues.resolved + data.issues.ignored : 0;
 		const statuses = [
 			{ key: "unresolved", color: "var(--warning)" },
 			{ key: "resolved", color: "var(--success)" },
@@ -75,11 +102,12 @@ function SummaryWidget({ org, widget, period, includeIngestion, preview }: Widge
 			return {
 				key, color, value, formatted: format.number(value),
 				label: t(`issues.status.${key}`),
-				to: preview ? undefined : `${href}&${new URLSearchParams({ query: `is:${key}` })}`,
+				detail: format.percent(issueTotal ? value / issueTotal : 0),
+				to: preview ? undefined : `${issuesHref}&${new URLSearchParams({ query: `is:${key}` })}`,
 			};
 		});
 	} else if (widget.type === "latency") {
-		href = project ? `${base}/p/${project}/transactions?${filters}` : `${base}/projects`;
+		href = transactionHref;
 		const transaction = data?.transactions;
 		items = (["p50", "p95", "p99"] as const).flatMap((key) => {
 			const value = transaction?.[`${key}_ms`];
@@ -98,7 +126,7 @@ function SummaryWidget({ org, widget, period, includeIngestion, preview }: Widge
 	}
 	const hasData = widget.type === "latency" ? items.length > 0 : items.some(({ value }) => value > 0);
 	return (
-		<ChartWidget title={label} context={[project, hint].filter(Boolean).join(" · ")} href={preview ? undefined : href}>
+		<ChartWidget title={label} context={context} href={preview ? undefined : href}>
 			{query.isPending ? <Skeleton className="h-52" /> : query.error ? <ErrorAlert error={query.error} />
 				: !hasData ? <WidgetMessage message={t("dashboards.widget.noData")} />
 				: display === "donut" ? <WidgetDonut items={items} label={label} />
@@ -109,7 +137,7 @@ function SummaryWidget({ org, widget, period, includeIngestion, preview }: Widge
 							{t(series?.interval_seconds === 3600 ? "overview.hourBuckets" : "overview.dayBuckets")}
 							<span className="ml-2 font-semibold text-foreground tabular-nums">{format.number(total)}</span>
 						</p>
-						<TimeSeriesChart data={chart} label={label} variant={display === "line" ? "area" : "bars"} timeZone="UTC" className="h-52" />
+						<TimeSeriesChart explore={!preview} data={chart} label={label} variant={display === "line" ? "area" : "bars"} timeZone="UTC" className="h-52" />
 					</>
 				) : <WidgetMessage message={t("overview.historyUnavailable")} />}
 		</ChartWidget>
@@ -144,24 +172,24 @@ function MetricWidget({ org, widget, period, preview }: WidgetProps) {
 	const identity = metric ? { name: metric.name, type: metric.type, unit: metric.unit } : undefined;
 	const series = useQuery({ ...metricPointsQuery(org, project, period, identity), enabled: Boolean(identity && display !== "number") });
 	const context = [project, metric?.unit, t(`periods.${period}`)].filter(Boolean).join(" · ");
+	const href = !preview && metric ? `/o/${org}/p/${encodeURIComponent(project)}/metrics?${new URLSearchParams({ period, metric: metricId(metric) })}` : undefined;
 	const missing = t(!configured ? "dashboards.widget.metricProjectRequired"
 		: matches.length > 1 ? "dashboards.widget.metricAmbiguous" : "dashboards.widget.noData");
 	if (display === "number") {
 		if (summary.error) return <ErrorAlert title={label} error={summary.error} />;
-		if (configured && summary.isPending) return <Skeleton className="h-23" />;
-		return <StatCard label={label} value={metric ? [format.number(metric.avg), metric.unit].filter(Boolean).join(" ") : "—"} hint={metric ? t("dashboards.widget.average", { context }) : missing} />;
+		if (configured && summary.isPending) return <Skeleton className="h-28" />;
+		return <NumberWidget href={href} label={label} value={metric ? [format.number(metric.avg), metric.unit].filter(Boolean).join(" ") : "—"} hint={metric ? t("dashboards.widget.average", { context }) : missing} />;
 	}
 
-	const href = metric ? `/o/${org}/p/${project}/metrics?${new URLSearchParams({ period, metric: metricId(metric) })}` : undefined;
 	const points = (series.data ?? []).map((point) => ({ at: parseApiDate(point.timestamp), value: point.value }))
 		.filter(({ at }) => Number.isFinite(at)).sort((left, right) => left.at - right.at);
 	const pending = configured && (summary.isPending || Boolean(metric && series.isPending));
 	return (
-		<ChartWidget title={label} context={context} href={preview ? undefined : href}>
+		<ChartWidget title={label} context={context} href={href}>
 			{pending ? <Skeleton className="h-52" /> : summary.error || series.error ? <ErrorAlert error={summary.error ?? series.error} />
 				: points.length ? (
 					<>
-						<TimeSeriesChart data={points} label={metric?.unit || widget.metric_name || label} variant={display === "bars" ? "bars" : "area"} className="h-52" />
+						<TimeSeriesChart explore={!preview} data={points} label={metric?.unit || widget.metric_name || label} variant={display === "bars" ? "bars" : "area"} className="h-52" />
 						<p className="text-xs text-muted-foreground">{t("metrics.pointsLimit")}</p>
 					</>
 				) : <WidgetMessage message={metric ? t("metrics.noPoints") : missing} />}
@@ -169,7 +197,7 @@ function MetricWidget({ org, widget, period, preview }: WidgetProps) {
 	);
 }
 
-function FormulaWidget({ org, widget, period, includeIngestion }: WidgetProps & { includeIngestion?: boolean }) {
+function FormulaWidget({ org, widget, period, includeIngestion, preview }: WidgetProps & { includeIngestion?: boolean }) {
 	const { t } = useTranslation();
 	const format = useFormatters();
 	const formula = compileFormula(widget.formula ?? "");
@@ -205,16 +233,20 @@ function FormulaWidget({ org, widget, period, includeIngestion }: WidgetProps & 
 	const valueText = widget.number_format === "percent" ? format.percent : widget.number_format === "duration" ? format.duration : format.number;
 	const issueVariables = ["unresolved", "resolved", "ignored"] as const;
 	const onlyIssueCounts = formula && formula.variables.size > 0 && [...formula.variables].every((name) => issueVariables.some((key) => key === name));
-	const context = [project, t(onlyIssueCounts ? "overview.issueStatusScope" : `periods.${period}`)].filter(Boolean).join(" · ");
+	const context = [project || t("projects.all"), t(onlyIssueCounts ? "overview.issueStatusScope" : `periods.${period}`)].filter(Boolean).join(" · ");
+	const filters = new URLSearchParams({ period });
+	if (project) filters.set("project", project);
+	const href = !preview && formula?.canPlot ? `/o/${org}/stats?${filters}` : undefined;
+	const source = t("dashboards.ui.source", { name: widget.formula });
 	if (display === "number") {
-		if (pending) return <Skeleton className="h-23" />;
+		if (pending) return <Skeleton className="h-28" />;
 		if (error) return <ErrorAlert title={label} error={error} />;
 		const value = formula?.evaluate(values);
 		const unavailable = !formula ? "dashboards.formula.invalid"
 			: metricRequired && !metricConfigured ? "dashboards.widget.metricProjectRequired"
 			: metricRequired && matches.length > 1 ? "dashboards.widget.metricAmbiguous"
 			: "dashboards.formula.noResult";
-		return <StatCard label={label} value={value == null ? "—" : valueText(value)} hint={value == null ? t(unavailable) : context} />;
+		return <NumberWidget href={href} label={label} value={value == null ? "—" : valueText(value)} hint={value == null ? t(unavailable) : `${context} · ${source}`} />;
 	}
 
 	const series = data?.ingestion;
@@ -223,12 +255,12 @@ function FormulaWidget({ org, widget, period, includeIngestion }: WidgetProps & 
 		value: formula?.evaluate({ ingested: point.count, accepted: point.accepted, not_accepted: point.count - point.accepted }) ?? null,
 	})) ?? [];
 	return (
-		<ChartWidget title={label} context={context}>
+		<ChartWidget title={label} context={`${context} · ${source}`} href={href}>
 			{pending ? <Skeleton className="h-52" /> : error ? <ErrorAlert error={error} />
 				: points.some(({ value }) => value !== null) ? (
 					<>
 						<p className="text-xs text-muted-foreground">{t(series?.interval_seconds === 3600 ? "overview.hourBuckets" : "overview.dayBuckets")}</p>
-						<TimeSeriesChart data={points} label={label} variant={display === "bars" ? "bars" : "area"} formatValue={valueText} timeZone="UTC" className="h-52" />
+						<TimeSeriesChart explore={!preview} data={points} label={label} variant={display === "bars" ? "bars" : "area"} formatValue={valueText} timeZone="UTC" className="h-52" />
 					</>
 				) : <WidgetMessage message={t("dashboards.formula.noResult")} />}
 		</ChartWidget>
@@ -236,16 +268,21 @@ function FormulaWidget({ org, widget, period, includeIngestion }: WidgetProps & 
 }
 
 function WidgetDonut({ items, label }: { items: DistributionItem[]; label: string }) {
+	const format = useFormatters();
+	const total = items.reduce((sum, item) => sum + item.value, 0);
 	const data = items.filter(({ value }) => value > 0).map((item) => ({ ...item, fill: item.color }));
 	return (
 		<div className="grid items-center gap-2 @container">
-			<div className="grid items-center gap-2 @lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
-				<ChartContainer config={{}} className="aspect-auto h-40 w-full" aria-label={label}>
-					<PieChart accessibilityLayer>
-						<Pie data={data} dataKey="value" nameKey="label" innerRadius="57%" outerRadius="88%" paddingAngle={2} stroke="none" isAnimationActive={false} />
-					</PieChart>
-				</ChartContainer>
-				<DistributionBars items={items} maximum={items.reduce((sum, item) => sum + item.value, 0)} />
+			<div className="grid items-center gap-2 @xl:grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)]">
+				<div className="relative min-w-0">
+					<ChartContainer config={{}} className="aspect-auto h-40 w-full" aria-label={label}>
+						<PieChart accessibilityLayer>
+							<Pie data={data} dataKey="value" nameKey="label" innerRadius="66%" outerRadius="88%" paddingAngle={2} stroke="none" isAnimationActive={false} />
+						</PieChart>
+					</ChartContainer>
+					{format.number(total).length < 10 && <span className="pointer-events-none absolute inset-0 grid place-items-center text-sm font-semibold tabular-nums">{format.number(total)}</span>}
+				</div>
+				<DistributionBars items={items} maximum={total} />
 			</div>
 		</div>
 	);
@@ -257,8 +294,8 @@ function ChartWidget({ title, context, href, children }: { title: string; contex
 		<Card className="h-full min-w-0">
 			<CardHeader>
 				<CardTitle className="wrap-anywhere">{title}</CardTitle>
-				<CardDescription className="text-xs">{context}</CardDescription>
-				{href && <CardAction><Button asChild size="icon-xs" variant="ghost"><Link to={href} aria-label={t("dashboards.widget.details", { title })}><ArrowRightIcon /></Link></Button></CardAction>}
+				<CardDescription className="text-xs wrap-anywhere">{context}</CardDescription>
+				{href && <CardAction><Button asChild size="icon-sm" variant="ghost"><Link to={href} aria-label={t("dashboards.widget.details", { title })}><ArrowRightIcon /></Link></Button></CardAction>}
 			</CardHeader>
 			<CardContent>{children}</CardContent>
 		</Card>

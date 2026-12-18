@@ -3,6 +3,8 @@ import { matchPath } from "react-router";
 import { useTranslation } from "react-i18next";
 import { BugIcon } from "@solar-icons/react/linear/bug";
 import { ChartIcon } from "@solar-icons/react/linear/chart";
+import { ClipboardListIcon } from "@solar-icons/react/linear/clipboard-list";
+import { CompassIcon } from "@solar-icons/react/linear/compass";
 import { DocumentTextIcon } from "@solar-icons/react/linear/document-text";
 import { FolderIcon } from "@solar-icons/react/linear/folder";
 import { Home2Icon } from "@solar-icons/react/linear/home-2";
@@ -11,6 +13,7 @@ import { RocketIcon } from "@solar-icons/react/linear/rocket";
 import { SettingsIcon } from "@solar-icons/react/linear/settings";
 import { UserCircleIcon } from "@solar-icons/react/linear/user-circle";
 import { UsersGroupRoundedIcon } from "@solar-icons/react/linear/users-group-rounded";
+import { UsersGroupTwoRoundedIcon } from "@solar-icons/react/linear/users-group-two-rounded";
 import { BellIcon } from "@solar-icons/react/linear/bell";
 import { VideoLibraryIcon } from "@solar-icons/react/linear/video-library";
 import { WidgetIcon } from "@solar-icons/react/linear/widget";
@@ -78,6 +81,7 @@ export function useNavGroups(org?: string, project?: { slug: string; name: strin
 			label: t("nav.groups.projectExplore"),
 			project: project.name,
 			items: [
+				{ title: t("projects.tabs.discover"), path: `${root}/discover`, icon: <CompassIcon /> },
 				{
 					title: t("nav.performance"), path: `${root}/transactions`, icon: <StopwatchIcon />, jump: "p",
 					related: [`${root}/traces/:traceId`],
@@ -100,7 +104,9 @@ export function useNavGroups(org?: string, project?: { slug: string; name: strin
 			{ title: t("nav.projects"), path: `${base}/projects`, icon: <FolderIcon />, related: [`${base}/p/:project`] },
 			{ title: t("nav.stats"), path: `${base}/stats`, icon: <ChartIcon /> },
 			{ title: t("nav.members"), path: `${base}/members`, icon: <UsersGroupRoundedIcon /> },
-			{ title: t("nav.settings"), path: `${base}/settings`, icon: <SettingsIcon />, jump: "s" },
+			{ title: t("nav.teams"), path: `${base}/teams`, icon: <UsersGroupTwoRoundedIcon /> },
+			{ title: t("nav.audit"), path: `${base}/audit`, icon: <ClipboardListIcon /> },
+			{ title: t("nav.settings"), path: `${base}/settings`, icon: <SettingsIcon />, jump: "s", related: [`${base}/sso`] },
 		],
 	});
 	return groups;

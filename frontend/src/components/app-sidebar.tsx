@@ -1,14 +1,16 @@
 import { useEffect, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import { AltArrowDownIcon } from "@solar-icons/react/linear/alt-arrow-down";
 import { CloseCircleIcon } from "@solar-icons/react/linear/close-circle";
 import { OrgSwitcher } from "@/blocks/org-switcher";
 import { LanguageSwitch } from "@/components/language-switch";
 import { ThemeSwitch } from "@/components/theme-switch";
 import { Logo } from "@/components/logo";
 import { NavGroup } from "@/components/nav-group";
-import type { SidebarNavGroup } from "@/components/app-shared";
+import { isNavItemActive, type SidebarNavGroup } from "@/components/app-shared";
 import { Button } from "@/shared/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/shared/ui/collapsible";
 import { Sidebar, SidebarContent, SidebarHeader, useSidebar } from "@/shared/ui/sidebar";
 
 export function AppSidebar({ org, pathname, navGroups, projectSwitcher }: {
@@ -35,9 +37,27 @@ export function AppSidebar({ org, pathname, navGroups, projectSwitcher }: {
 			</SidebarHeader>
 			<SidebarContent className="overscroll-contain pb-3 [scrollbar-width:thin]">
 				<nav aria-label={t("nav.navigation")}>
-					{navGroups.map((group) => (
-						<NavGroup key={group.label} {...group} pathname={pathname} switcher={group.project ? projectSwitcher : null} />
-					))}
+					{navGroups.map((group) => {
+						const switcher = group.project ? projectSwitcher : null;
+						if (!isMobile || !group.label || navGroups.length === 1) {
+							return <NavGroup key={group.label} {...group} pathname={pathname} switcher={switcher} />;
+						}
+						const active = group.items.some((item) => isNavItemActive(item, pathname));
+						return (
+							<Collapsible key={group.label} defaultOpen={active} className="border-t border-sidebar-border py-1">
+								<CollapsibleTrigger asChild>
+									<Button variant="ghost" className="group/section h-11 w-full justify-start gap-2 px-4 text-sidebar-foreground">
+										{group.label}
+										{group.project && <span className="truncate text-xs text-muted-foreground">{group.project}</span>}
+										<AltArrowDownIcon className="ml-auto text-muted-foreground transition-transform group-aria-expanded/section:rotate-180" />
+									</Button>
+								</CollapsibleTrigger>
+								<CollapsibleContent>
+									<NavGroup {...group} label="" pathname={pathname} switcher={switcher} />
+								</CollapsibleContent>
+							</Collapsible>
+						);
+					})}
 				</nav>
 				{isMobile && <div className="mt-auto flex items-center gap-1 border-t px-4 pt-2 text-xs text-muted-foreground">
 					<span className="mr-auto">{t("nav.preferences")}</span>

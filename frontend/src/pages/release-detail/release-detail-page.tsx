@@ -23,6 +23,10 @@ type Row = ReleaseFile & { id: number };
 
 export function ReleaseDetailPage() {
 	const { org = "", version = "" } = useParams();
+	return <ReleaseDetail key={JSON.stringify([org, version])} org={org} version={version} />;
+}
+
+function ReleaseDetail({ org, version }: { org: string; version: string }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [file, setFile] = useState<File | null>(null);
@@ -40,7 +44,7 @@ export function ReleaseDetailPage() {
 		},
 	});
 	const upload = useMutation({
-		mutationFn: () => releaseApi.uploadFile(org, version, file as File, dist || undefined),
+		mutationFn: (selected: File) => releaseApi.uploadFile(org, version, selected, dist || undefined),
 		onSuccess: async () => {
 			toast.success(t("files.uploaded"));
 			setFile(null);
@@ -50,7 +54,7 @@ export function ReleaseDetailPage() {
 	});
 
 	const columns: ColumnDef<Row, unknown>[] = [
-		{ accessorKey: "name", header: t("releases.files.name"), cell: ({ row }) => <span className="font-mono text-xs">{row.original.name}</span> },
+		{ accessorKey: "name", header: t("releases.files.name"), cell: ({ row }) => <span className="font-mono text-xs wrap-anywhere whitespace-normal">{row.original.name}</span> },
 		{ accessorKey: "dist", header: t("releases.files.dist"), cell: ({ row }) => row.original.dist || "—" },
 		{ accessorKey: "sha1", header: "SHA-1", cell: ({ row }) => <span className="font-mono text-xs">{row.original.sha1.slice(0, 12)}</span> },
 	];
@@ -60,70 +64,58 @@ export function ReleaseDetailPage() {
 	return (
 		<div className="space-y-6">
 			{release.isPending && <Skeleton className="h-16 w-full" />}
-			<ErrorAlert error={release.error ?? files.error} />
+			<ErrorAlert error={release.error} />
+			{release.error && <Button variant="outline" onClick={() => void release.refetch()}>{t("common.retry")}</Button>}
 			{data && (
 				<>
 					<PageHeader
+						className="wrap-anywhere max-sm:flex-col"
+						eyebrow={<Link className="hover:underline" to={`/o/${org}/releases`}>{t("releases.title")}</Link>}
 						title={data.version}
+						meta={
+							<>
+								{data.dateReleased ? <StatusBadge tone="success">{t("releases.released")}</StatusBadge> : <StatusBadge tone="warning">{t("releases.unreleased")}</StatusBadge>}
+								<span>{t("releases.columns.created")}: <RelativeTime value={data.dateCreated} /></span>
+								{data.dateReleased && <span>{t("releases.publishedAt")}: <RelativeTime value={data.dateReleased} /></span>}
+							</>
+						}
 						description={data.ref ?? t("releases.noRef")}
 						actions={
 							<>
-							<Button asChild variant="outline"><Link to={`/o/${org}/issues?${new URLSearchParams({ query: `release:${JSON.stringify(version)}` })}`}>{t("releases.relatedIssues")}</Link></Button>
-							{!data.dateReleased && (
-								<Button onClick={() => markReleased.mutate()} disabled={markReleased.isPending}>
-									{t("releases.markReleased")}
-								</Button>
-							)}
+								<Button asChild variant="outline"><Link to={`/o/${org}/issues?${new URLSearchParams({ query: `release:${JSON.stringify(version)}` })}`}>{t("releases.relatedIssues")}</Link></Button>
+								{!data.dateReleased && (
+									<Button onClick={() => markReleased.mutate()} disabled={markReleased.isPending}>
+										{t("releases.markReleased")}
+									</Button>
+								)}
 							</>
 						}
 					/>
-					<div className="grid gap-4 md:grid-cols-3">
-						<Card size="sm">
-							<CardHeader>
-								<CardTitle className="text-sm font-medium text-muted-foreground">{t("releases.columns.status")}</CardTitle>
-							</CardHeader>
-							<CardContent>
-								{data.dateReleased ? <StatusBadge tone="success">{t("releases.released")}</StatusBadge> : <StatusBadge tone="warning">{t("releases.unreleased")}</StatusBadge>}
-							</CardContent>
-						</Card>
-						<Card size="sm">
-							<CardHeader>
-								<CardTitle className="text-sm font-medium text-muted-foreground">{t("releases.columns.created")}</CardTitle>
-							</CardHeader>
-							<CardContent>
-								<RelativeTime value={data.dateCreated} />
-							</CardContent>
-						</Card>
-						<Card size="sm">
-							<CardHeader>
-								<CardTitle className="text-sm font-medium text-muted-foreground">{t("releases.columns.projects")}</CardTitle>
-							</CardHeader>
-							<CardContent>{data.projects.map((project) => project.name).join(", ") || "—"}</CardContent>
-						</Card>
-					</div>
+					<ErrorAlert error={markReleased.error} />
 					<ReleaseHealth org={org} release={data} />
+					<Card>
+						<CardHeader>
+							<CardTitle>{t("releases.files.title")}</CardTitle>
+						</CardHeader>
+						<CardContent className="space-y-4">
+							<FileUpload id="release-file" label={t("releases.files.file")} file={file} onFile={setFile} onUpload={() => file && upload.mutate(file)} pending={upload.isPending} error={upload.error}>
+								<Field className="min-w-32">
+									<FieldLabel htmlFor="release-dist">{t("releases.files.dist")}</FieldLabel>
+									<Input id="release-dist" value={dist} onChange={(event) => setDist(event.target.value)} />
+								</Field>
+							</FileUpload>
+							<DataTable
+								columns={columns}
+								data={(files.data ?? []).map((item) => ({ ...item, id: item.id }))}
+								error={files.error}
+								onRetry={() => void files.refetch()}
+								isLoading={files.isPending}
+								emptyMessage={t("releases.files.empty")}
+							/>
+						</CardContent>
+					</Card>
 				</>
 			)}
-			<ErrorAlert error={markReleased.error} />
-			<Card>
-				<CardHeader>
-					<CardTitle>{t("releases.files.title")}</CardTitle>
-				</CardHeader>
-				<CardContent className="space-y-4">
-					<FileUpload id="release-file" label={t("releases.files.file")} file={file} onFile={setFile} onUpload={() => upload.mutate()} pending={upload.isPending} error={upload.error}>
-						<Field className="min-w-32">
-							<FieldLabel htmlFor="release-dist">{t("releases.files.dist")}</FieldLabel>
-							<Input id="release-dist" value={dist} onChange={(event) => setDist(event.target.value)} />
-						</Field>
-					</FileUpload>
-					<DataTable
-						columns={columns}
-						data={(files.data ?? []).map((item) => ({ ...item, id: item.id }))}
-						isLoading={files.isPending}
-						emptyMessage={t("releases.files.empty")}
-					/>
-				</CardContent>
-			</Card>
 		</div>
 	);
 }

@@ -4,7 +4,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import { useParams } from "react-router";
+import { Link, useParams } from "react-router";
 import { z } from "zod";
 import {
 	canChangeMemberRole,
@@ -186,7 +186,10 @@ export function MembersPage() {
 					)
 				}
 			/>
-			<SearchField className="max-w-sm" label={t("members.search")} value={search} onChange={setSearch} />
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<SearchField className="max-w-sm" label={t("members.search")} value={search} onChange={setSearch} />
+				<Button asChild variant="outline"><Link to={`/o/${org}/teams`}>{t("teams.title")}</Link></Button>
+			</div>
 			<ErrorAlert error={changeRole.error} />
 			<DataTable columns={columns} data={rows} isLoading={isPending} error={error} emptyMessage={t("members.empty")} />
 		</div>

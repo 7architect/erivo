@@ -85,6 +85,5 @@ export function projectsWithIngestion(widgets: DashboardWidget[]) {
 }
 
 export function dashboardPeriod(params: URLSearchParams): StatsPeriod {
-	const period = params.get("period") as StatsPeriod | null;
-	return period && statsPeriods.includes(period) ? period : "24h";
+	return statsPeriods.find((period) => period === params.get("period")) ?? "24h";
 }

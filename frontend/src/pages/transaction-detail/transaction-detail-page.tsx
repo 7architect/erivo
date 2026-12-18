@@ -27,6 +27,9 @@ export function TransactionDetailPage() {
 	const selectSpan = (span: string | null) => apply({ span }, true);
 	const { data, isPending, error } = useQuery(transactionQuery(org, project, transactionId));
 
+	const timeline = new URLSearchParams({ view: "timeline", transaction: transactionId });
+	if (selected) timeline.set("span", selected);
+
 	return (
 		<div className="space-y-6">
 			{isPending && <Skeleton className="h-20 w-full" />}
@@ -50,12 +53,20 @@ export function TransactionDetailPage() {
 							<CardContent><RelativeTime value={data.startedAt} /></CardContent>
 						</Card>
 						<Card size="sm">
-							<CardHeader><CardTitle className="text-sm text-muted-foreground">Trace</CardTitle></CardHeader>
-							<CardContent className="font-mono text-xs break-all">{data.trace_id ?? "—"}</CardContent>
+							<CardHeader><CardTitle className="text-sm text-muted-foreground">{t("traces.title")}</CardTitle></CardHeader>
+							<CardContent className="space-y-2">
+								<div className="font-mono text-xs break-all">{data.trace_id ?? "—"}</div>
+								{data.trace_id && (
+									<Link className="text-sm font-medium underline underline-offset-4"
+										to={`/o/${org}/p/${project}/traces/${data.trace_id}?${timeline}`}>
+										{t("traceTimeline.related")}
+									</Link>
+								)}
+							</CardContent>
 						</Card>
 						<Card size="sm">
 							<CardHeader><CardTitle className="text-sm text-muted-foreground">{t("transactions.release")}</CardTitle></CardHeader>
-							<CardContent>{data.release ? <Link className="hover:underline" to={`/o/${org}/releases/${encodeURIComponent(data.release)}?${new URLSearchParams({ project })}`}>{data.release}</Link> : "—"}</CardContent>
+							<CardContent className="wrap-anywhere">{data.release ? <Link className="hover:underline" to={`/o/${org}/releases/${encodeURIComponent(data.release)}?${new URLSearchParams({ project })}`}>{data.release}</Link> : "—"}</CardContent>
 						</Card>
 					</div>
 					<Tabs defaultValue="spans">

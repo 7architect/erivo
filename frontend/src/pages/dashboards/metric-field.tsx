@@ -3,6 +3,8 @@ import { Controller, type Control } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import type { DashboardInput, DashboardWidget, StatsPeriod } from "@/entities/dashboard";
 import { metricId, metricSummaryQuery } from "@/entities/metric";
+import { ErrorAlert } from "@/components/error-alert";
+import { Button } from "@/shared/ui/button";
 import { OptionPicker } from "@/components/option-picker";
 import { Field, FieldError, FieldLabel } from "@/shared/ui/field";
 import { matchingMetrics } from "./widget-config";
@@ -39,6 +41,13 @@ export function MetricField({ org, widget, period, index, control, onIdentity }:
 				disabled={!project || query.isPending}
 			/>
 			<FieldError errors={[fieldState.error]} />
+			{!project ? <p className="text-xs text-muted-foreground">{t("dashboards.ui.selectProject")}</p>
+				: query.error ? <>
+					<ErrorAlert error={query.error} />
+					<Button type="button" variant="outline" onClick={() => void query.refetch()}>{t("common.retry")}</Button>
+				</> : query.isPending || !items.length ? <p role="status" className="text-xs text-muted-foreground">
+					{t(query.isPending ? "common.loading" : "dashboards.ui.noMetrics")}
+				</p> : null}
 		</>} />
 	</Field>;
 }

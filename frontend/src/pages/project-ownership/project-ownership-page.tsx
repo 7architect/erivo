@@ -14,6 +14,9 @@ import { DataTable } from "@/components/data-table";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
+import { apiClient } from "@/shared/api/client";
+import { unwrap } from "@/shared/api/unwrap";
+import { CodeownersImport } from "./codeowners-import";
 import { Button } from "@/shared/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/shared/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/shared/ui/field";
@@ -23,10 +26,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 const schema = z.object({
 	matcher: z.enum(ownershipMatchers),
 	pattern: z.string().trim().min(1),
-	assignee_user_id: z.string().optional(),
+	assignee: z.string(),
 });
 type FormValues = z.infer<typeof schema>;
-type Row = Ownership & { id: number };
 
 export function ProjectOwnershipPage() {
 	const { org = "", project = "" } = useParams();
@@ -35,9 +37,32 @@ export function ProjectOwnershipPage() {
 	const [open, setOpen] = useState(false);
 	const rules = useQuery(ownershipQuery(org, project));
 	const members = useQuery(membersQuery(org));
+	const teams = useQuery({
+		queryKey: [...projectKeys.detail(org, project), "teams"],
+		queryFn: () => unwrap(apiClient.GET("/api/0/projects/{org}/{project}/teams/", {
+			params: { path: { org, project } },
+		})),
+	});
+	const choices = [
+		...(teams.data?.teams ?? []).map((team) => ({
+			value: `team:${team.id}`,
+			label: t("projects.ownership.team", { name: `${team.name} (#${team.slug})` }),
+		})),
+		...(members.data ?? []).map((member) => ({ value: String(member.id), label: member.email })),
+	];
+	const labels = new Map(choices.map(({ value, label }) => [value, label]));
+	function ownerLabel(rule: Pick<Ownership, "assignee_team_id" | "assignee_user_id">) {
+		const team = rule.assignee_team_id;
+		if (team != null) return labels.get(`team:${team}`) ?? t("projects.ownership.team", { name: `#${team}` });
+		return labels.get(String(rule.assignee_user_id)) ?? `#${rule.assignee_user_id}`;
+	}
+	const choicesError = members.error ?? teams.error;
+	const choicesHint = members.isPending || teams.isPending ? t("common.loading")
+		: !choices.length ? t("projects.ownership.noOwners")
+		: teams.data?.teams.length === 0 ? t("projects.ownership.noTeams") : null;
 	const form = useForm<FormValues>({
 		resolver: zodResolver(schema),
-		defaultValues: { matcher: "path", pattern: "", assignee_user_id: "" },
+		defaultValues: { matcher: "path", pattern: "", assignee: "" },
 	});
 	const invalidate = () => queryClient.invalidateQueries({ queryKey: projectKeys.ownership(org, project) });
 
@@ -46,7 +71,9 @@ export function ProjectOwnershipPage() {
 			projectApi.createOwnership(org, project, {
 				matcher: values.matcher,
 				pattern: values.pattern,
-				assignee_user_id: Number(values.assignee_user_id),
+				...(values.assignee.startsWith("team:")
+					? { assignee_team_id: Number(values.assignee.slice(5)) }
+					: { assignee_user_id: Number(values.assignee) }),
 				is_active: true,
 			}),
 		onSuccess: async () => {
@@ -60,24 +87,42 @@ export function ProjectOwnershipPage() {
 		onSuccess: invalidate,
 	});
 
-	const memberEmail = (id: number) => members.data?.find((member) => member.id === id)?.email ?? `#${id}`;
-
-	const columns: ColumnDef<Row, unknown>[] = [
-		{ accessorKey: "matcher", header: t("projects.ownership.matcher"), cell: ({ row }) => t(`projects.ownership.matchers.${row.original.matcher}`, { defaultValue: row.original.matcher }) },
-		{ accessorKey: "pattern", header: t("projects.ownership.pattern"), cell: ({ row }) => <span className="font-mono text-xs">{row.original.pattern}</span> },
-		{ accessorKey: "assignee_user_id", header: t("projects.ownership.assignee"), cell: ({ row }) => memberEmail(row.original.assignee_user_id) },
+	const matcherLabel = (rule: Ownership) => t(`projects.ownership.matchers.${rule.matcher}`, { defaultValue: rule.matcher });
+	const status = (rule: Ownership) => rule.is_active
+		? <StatusBadge tone="success">{t("projects.active")}</StatusBadge>
+		: <StatusBadge>{t("projects.inactive")}</StatusBadge>;
+	const columns: ColumnDef<Ownership, unknown>[] = [
+		{ accessorKey: "matcher", header: t("projects.ownership.matcher"), cell: ({ row }) => matcherLabel(row.original) },
+		{
+			accessorKey: "pattern",
+			header: t("projects.ownership.pattern"),
+			cell: ({ row: { original: rule } }) => (
+				<div className="space-y-1 whitespace-normal [overflow-wrap:anywhere]">
+					<div className="text-muted-foreground sm:hidden">{matcherLabel(rule)}</div>
+					<div className="font-mono text-xs">{rule.pattern}</div>
+					{rule.source && <div className="text-xs text-muted-foreground">{rule.source}</div>}
+					<div className="sm:hidden">{ownerLabel(rule)}</div>
+					<div className="sm:hidden">{status(rule)}</div>
+				</div>
+			),
+		},
+		{ id: "assignee", header: t("projects.ownership.assignee"), cell: ({ row }) => (
+			<span className="whitespace-normal [overflow-wrap:anywhere]">{ownerLabel(row.original)}</span>
+		) },
 		{
 			accessorKey: "is_active",
 			header: t("projects.ownership.status"),
-			cell: ({ row }) => (row.original.is_active ? <StatusBadge tone="success">{t("projects.active")}</StatusBadge> : <StatusBadge>{t("projects.inactive")}</StatusBadge>),
+			cell: ({ row }) => status(row.original),
 		},
 		{
 			id: "actions",
+			meta: { className: "max-sm:w-28" },
 			header: "",
 			cell: ({ row }) => (
 				<ConfirmDialog
 					trigger={<Button variant="destructive" size="sm">{t("common.delete")}</Button>}
 					title={t("projects.ownership.removeTitle")}
+					description={`${row.original.pattern} · ${ownerLabel(row.original)}`}
 					pending={remove.isPending}
 					onConfirm={() => remove.mutateAsync(row.original.id)}
 				/>
@@ -91,18 +136,22 @@ export function ProjectOwnershipPage() {
 				title={t("projects.ownership.title")}
 				description={t("projects.ownership.description")}
 				actions={
-					<Dialog open={open} onOpenChange={setOpen}>
+					<Dialog open={open} onOpenChange={(next) => {
+						if (create.isPending) return;
+						create.reset();
+						setOpen(next);
+					}}>
 						<DialogTrigger asChild>
 							<Button>{t("projects.ownership.create")}</Button>
 						</DialogTrigger>
-						<DialogContent>
+						<DialogContent className="max-h-[90dvh] overflow-y-auto">
 							<DialogHeader>
 								<DialogTitle>{t("projects.ownership.create")}</DialogTitle>
 								<DialogDescription>{t("projects.ownership.createDescription")}</DialogDescription>
 							</DialogHeader>
 							<form id="create-ownership" className="space-y-4" onSubmit={form.handleSubmit((values) => {
-									if (!values.assignee_user_id) {
-										form.setError("assignee_user_id", { message: t("projects.ownership.pickMember") });
+									if (!labels.has(values.assignee)) {
+										form.setError("assignee", { message: t("projects.ownership.pickOwner") });
 										return;
 									}
 									create.mutate(values);
@@ -131,7 +180,7 @@ export function ProjectOwnershipPage() {
 									</Field>
 									<Field>
 										<FieldLabel htmlFor="ownership-pattern">{t("projects.ownership.pattern")}</FieldLabel>
-										<Input id="ownership-pattern" placeholder="src/checkout/*" {...form.register("pattern")} />
+										<Input id="ownership-pattern" maxLength={500} placeholder="src/checkout/*" {...form.register("pattern")} />
 										<FieldDescription>{t("projects.ownership.matcherHint")}</FieldDescription>
 										{form.formState.errors.pattern && <FieldError>{t("common.invalidValue")}</FieldError>}
 									</Field>
@@ -139,18 +188,28 @@ export function ProjectOwnershipPage() {
 										<FieldLabel>{t("projects.ownership.assignee")}</FieldLabel>
 										<Controller
 											control={form.control}
-											name="assignee_user_id"
+											name="assignee"
 											render={({ field }) => (
-												<OptionPicker label={t("projects.ownership.pickMember")} placeholder={t("projects.ownership.pickMember")} items={(members.data ?? []).map((member) => ({ value: String(member.id), label: member.email }))} values={field.value ? [field.value] : []} onChange={([id]) => field.onChange(id ?? "")} allowClear={false} />
+												<OptionPicker
+													label={t("projects.ownership.assignee")}
+													placeholder={t("projects.ownership.pickOwner")}
+													items={choices}
+													values={field.value ? [field.value] : []}
+													onChange={([id]) => field.onChange(id)}
+													allowClear={false}
+													disabled={!choices.length || create.isPending}
+												/>
 											)}
 										/>
 									</Field>
 								</FieldGroup>
-								<FieldError errors={[form.formState.errors.assignee_user_id]} />
+								<FieldError errors={[form.formState.errors.assignee]} />
+								{choicesHint && <FieldDescription>{choicesHint}</FieldDescription>}
+								<ErrorAlert error={choicesError} />
 								<ErrorAlert error={create.error} />
 							</form>
 							<DialogFooter>
-								<Button type="submit" form="create-ownership" disabled={create.isPending}>
+								<Button type="submit" form="create-ownership" disabled={!choices.length || create.isPending}>
 									{t("common.create")}
 								</Button>
 							</DialogFooter>
@@ -158,10 +217,22 @@ export function ProjectOwnershipPage() {
 					</Dialog>
 				}
 			/>
-			<ErrorAlert error={rules.error ?? remove.error} />
+			{choicesError && (
+				<div className="space-y-2">
+					<ErrorAlert error={choicesError} />
+					<Button variant="outline" onClick={() => {
+						if (teams.error) void teams.refetch();
+						if (members.error) void members.refetch();
+					}}>{t("common.retry")}</Button>
+				</div>
+			)}
+			<CodeownersImport org={org} project={project} choices={choices} ownerLabel={ownerLabel} onApplied={invalidate} />
 			<DataTable
 				columns={columns}
-				data={(rules.data ?? []).map((rule) => ({ ...rule, id: rule.id }))}
+				data={rules.data ?? []}
+				mobileHiddenColumns={["matcher", "assignee", "is_active"]}
+				error={rules.error}
+				onRetry={() => void rules.refetch()}
 				isLoading={rules.isPending}
 				emptyMessage={t("projects.ownership.empty")}
 			/>
