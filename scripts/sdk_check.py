@@ -10,7 +10,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
-from uuid import UUID
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -20,6 +21,10 @@ RELEASE = "checkout@1"
 PROJECT = "/api/0/projects/test/app"
 
 
+def local_env() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")}
+
+
 @contextmanager
 def local_server(directory: Path) -> Iterator[httpx.Client]:
     with socket.socket() as sock:
@@ -27,9 +32,11 @@ def local_server(directory: Path) -> Iterator[httpx.Client]:
         port = sock.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
     env = dict(
-        os.environ,
+        local_env(),
         DATABASE_URL=f"sqlite+aiosqlite:///{directory}/db.sqlite",
+        FILE_STORAGE="local",
         FILE_STORAGE_PATH=str(directory),
+        ANALYTICS_ENGINE="postgres",
         SERVER_ROLE="all",
         ENABLE_USER_REGISTRATION="true",
         HOST="127.0.0.1",
@@ -104,7 +111,7 @@ def upload(client: httpx.Client, directory: Path) -> None:
         .json()["token"]
     )
     env = dict(
-        os.environ,
+        local_env(),
         SENTRY_URL=str(client.base_url),
         SENTRY_AUTH_TOKEN=token,
         SENTRY_ORG="test",
@@ -226,23 +233,145 @@ def check_in(client: httpx.Client, slug: str, check_in_id: str) -> None:
         client,
         f"/api/0/organizations/test/monitors/{slug}/checks/",
         params={"project": "app", "kind": "cron"},
-        ready=lambda rows: any(UUID(row["id"]) == key for row in rows),
+        ready=lambda rows: any(UUID(row["id"]) == key and row["status"] == "ok" for row in rows),
     )
     row = next(row for row in rows if UUID(row["id"]) == key)
     assert row["monitorSlug"] == slug and row["status"] == "ok", row
     assert row["durationMs"] == 1250, row
 
 
+def replay(client: httpx.Client, replay_id: str) -> None:
+    key = UUID(replay_id)
+    payload = wait_for_json(
+        client,
+        f"{PROJECT}/replays/{key}/",
+        ready=lambda row: (
+            {segment["kind"] for segment in row["segments"]} == {"event", "recording"}
+        ),
+    )
+    assert UUID(payload["replay_id"]) == key
+    events = [
+        item
+        for segment in payload["segments"]
+        if segment["kind"] == "recording"
+        for item in segment["payload"]["events"]
+    ]
+    assert len(events) > 1 and any(row["type"] == 2 and row["data"].get("node") for row in events)
+
+
+def profile(
+    client: httpx.Client, profile_id: str, function: str, transaction_id: str | None = None
+) -> None:
+    row = wait_for_json(client, f"{PROJECT}/profiles/{UUID(profile_id)}/")
+    assert row["platform"] == "python"
+    if transaction_id:
+        assert UUID(row["transaction_id"]) == UUID(transaction_id)
+    payload = row["payload"]["profile"]
+    sampled_frames = [
+        payload["frames"][frame_id]
+        for sample in payload["samples"]
+        for frame_id in payload["stacks"][sample["stack_id"]]
+    ]
+    assert any(frame.get("function") == function for frame in sampled_frames), function
+
+
+def python_extras(client: httpx.Client, event_id: str) -> None:
+    root = f"{PROJECT}/events/{event_id}/attachments"
+    [attachment] = wait_for_json(client, f"{root}/")
+    assert attachment["name"] == "checkout.txt"
+    content = client.get(f"{root}/{attachment['id']}/").raise_for_status().content
+    assert content == b"example checkout\x00\n"
+
+    expected = {
+        "checkout.orders": ("counter", 2, None),
+        "checkout.queue": ("gauge", 3, None),
+        "checkout.elapsed": ("distribution", 12.5, "millisecond"),
+    }
+    rows = wait_for_json(client, f"{PROJECT}/metrics/", ready=lambda rows: len(rows) >= 3)
+    assert {
+        row["name"]: (row["metric_type"], row["value"], row["unit"]) for row in rows
+    } == expected
+
+    release = "fastapi-checkout@1"
+    health = wait_for_json(
+        client,
+        f"/api/0/organizations/test/releases/{release}/",
+        params={"project": "app"},
+        ready=lambda row: bool(row["health"] and row["health"]["aggregateSessions"]),
+    )["health"]
+    assert health == {
+        "sessions": 1,
+        "users": 1,
+        "errors": 2,
+        "aggregateSessions": 1,
+        "aggregateCrashed": 0,
+        "crashFreeSessions": 0.0,
+        "crashFreeUsers": 0.0,
+    }
+    [row] = wait_for_json(client, f"{PROJECT}/profiles/", params={"query": release})
+    assert row["environment"] == "testing"
+    profile(client, row["id"], "profile_checkout")
+
+
+def wire_compatibility(
+    client: httpx.Client, dsn: str, event_id: str, issue_id: str, transaction_id: str
+) -> None:
+    from examples.sdk_wire import envelope, legacy_feedback, legacy_profile
+
+    url = urlsplit(dsn)
+    attachment_profile = legacy_profile(transaction_id)
+    profile_id = str(attachment_profile["event_id"])
+    for item_type, payload, identifier in (
+        ("profile", attachment_profile, profile_id),
+        ("user_report", legacy_feedback(event_id), event_id),
+    ):
+        client.post(
+            f"/api{url.path}/envelope/",
+            content=envelope(dsn, (item_type, payload), event_id=identifier),
+        ).raise_for_status()
+    profile(client, profile_id, "fixture_checkout", transaction_id)
+    [feedback] = wait_for_json(client, f"/api/0/issues/{issue_id}/user-reports/")
+    assert (
+        UUID(feedback["eventId"]) == UUID(event_id) and feedback["comments"] == "Checkout feedback"
+    )
+
+    params = {"sentry_key": url.username}
+    legacy_id = uuid4().hex
+    client.post(
+        f"/api{url.path}/store/",
+        params=params,
+        json={"event_id": legacy_id, "message": "Legacy store"},
+    ).raise_for_status()
+    assert wait_for_json(client, f"{PROJECT}/events/{legacy_id}/")["message"] == "Legacy store"
+    security_id = (
+        client.post(
+            f"/api{url.path}/security/",
+            params=params,
+            json={
+                "csp-report": {
+                    "effective-directive": "script-src",
+                    "document-uri": "https://example.invalid/private",
+                }
+            },
+        )
+        .raise_for_status()
+        .json()["id"]
+    )
+    security = wait_for_json(client, f"{PROJECT}/events/{security_id}/")
+    assert security["message"] == "Content Security Policy violation: script-src"
+    assert "example.invalid" not in json.dumps(security)
+
+
 def main() -> None:
     with TemporaryDirectory() as tmp, local_server(Path(tmp)) as client:
         dsn = register(client)
-        env = dict(os.environ, SENTRY_DSN=dsn)
+        env = dict(local_env(), SENTRY_DSN=dsn)
         sources = Path(tmp) / "react"
         app = browser_bundle(sources, "react/app.tsx")
         upload(client, sources)
         error = event(
             client,
-            run("node", "real-browser.mjs", app, env=env),
+            json.loads(run("node", "real-browser.mjs", app, env=env))["event_id"],
             "Order failed",
             "sentry.javascript.react",
         )
@@ -254,12 +383,14 @@ def main() -> None:
             for frame in frames
         ), [frame["filename"] for frame in frames]
         browser = browser_bundle(Path(tmp) / "browser", "javascript-browser/app.js")
+        browser_ids = json.loads(run("node", "real-browser.mjs", browser, env=env))
         event(
             client,
-            run("node", "real-browser.mjs", browser, env=env),
+            browser_ids["event_id"],
             "Browser example",
             "sentry.javascript.browser",
         )
+        replay(client, browser_ids["replay_id"])
         node = json.loads(run("node", "node-express/app.mjs", env=env))
         event(client, node["event_id"], "Express example", "sentry.javascript.node")
         transaction(client, node)
@@ -267,11 +398,16 @@ def main() -> None:
         check_in(client, "express-checkout", node["check_in_id"])
 
         python = json.loads(run(sys.executable, "python-fastapi/app.py", env=env))
-        event(client, python["event_id"], "FastAPI example", "sentry.python.fastapi")
+        error = event(client, python["event_id"], "FastAPI example", "sentry.python.fastapi")
         streamed_spans(client, python)
         logs(client, "FastAPI", python)
         check_in(client, "fastapi-checkout", python["check_in_id"])
+        python_extras(client, error["eventID"])
+        wire_compatibility(client, dsn, error["eventID"], error["groupID"], node["transaction_id"])
+        print("SDK matrix passed: native telemetry and legacy wire fixtures")
 
 
 if __name__ == "__main__":
+    if not __package__:
+        sys.path.insert(0, str(EXAMPLES.parent))
     main()

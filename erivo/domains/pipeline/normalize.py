@@ -11,6 +11,7 @@ import zstandard
 from erivo.domains.ingest.buffer import Entry
 from erivo.domains.pipeline.fingerprint import Group, fingerprint
 from erivo.domains.pipeline.scrub import Scrubber
+from erivo.domains.projects.schemas import GroupingRules
 
 
 class RawEvent(msgspec.Struct):
@@ -25,7 +26,7 @@ class RawEvent(msgspec.Struct):
     server_name: str | None = None
     message: str | None = None
     logentry: dict[str, Any] | None = None
-    exception: dict[str, Any] | None = None
+    exception: dict[str, Any] | list[Any] | None = None
     stacktrace: Any = None
     breadcrumbs: Any = None
     fingerprint: list[str] | None = None
@@ -85,10 +86,13 @@ def normalize(
     scrubber: Scrubber | None = None,
     *,
     grouping: str = "default",
+    rules: GroupingRules | None = None,
 ) -> Normalized:
     raw = payload if payload is not None else entry.payload
     event = msgspec.json.decode(raw, type=RawEvent)
     data = cast(dict[str, Any], msgspec.to_builtins(event))
+    if isinstance(event.exception, list):
+        data["exception"] = {"values": event.exception}
     if event.message:
         data["message"] = event.message[:8192]
 
@@ -131,7 +135,7 @@ def normalize(
         event_id=UUID(entry.event_id),
         received=received,
         timestamp=timestamp(event.timestamp, received),
-        group=fingerprint(data, grouping=grouping),
+        group=fingerprint(data, grouping=grouping, rules=rules),
         level=str(event.level or "error")[:32],
         platform=str(event.platform or "other")[:64],
         release=event.release,

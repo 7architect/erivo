@@ -11,7 +11,7 @@ import { Kbd } from "@/shared/ui/kbd";
 import { issueFilterValuesQuery, issueStatuses } from "@/entities/issue";
 import type { PickerItem } from "@/components/option-picker";
 
-const fields = ["is", "level", "assigned", "release", "platform", "has"] as const;
+const fields = ["is", "priority", "level", "assigned", "release", "platform", "has"] as const;
 const levels = ["fatal", "error", "warning", "info", "debug"];
 const tokenPattern = /(?:[^\s"'\\]|\\.|"(?:[^"\\]|\\.)*(?:"|$)|'[^']*(?:'|$))+/g;
 
@@ -67,6 +67,7 @@ function IssueSearchForm({ org, projects, query, isPreset, onApply, invalid, tag
 	const values = useQuery({ ...issueFilterValuesQuery(org, projects, tagKey), enabled: open && Boolean(tagKey) });
 	const options: Record<string, PickerItem[]> = {
 		is: issueStatuses.map((value) => ({ value, label: t(`issues.status.${value}`) })),
+		priority: ["high", "medium", "low"].map(value => ({ value, label: t(`triage.${value}`) })),
 		level: levels.map((value) => ({ value, label: value })),
 		assigned: [{ value: "me", label: t("issues.assignedToMe") }, { value: "none", label: t("issues.unassigned") }, ...assignees],
 		release: releases,

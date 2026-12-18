@@ -1,102 +1,166 @@
-import { zodResolver } from "@hookform/resolvers/zod";
+import { AltArrowRightIcon } from "@solar-icons/react/linear/alt-arrow-right";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useParams } from "react-router";
-import { z } from "zod";
-import { organizationApi, organizationKeys, organizationQuery } from "@/entities/organization";
+import { Link, useParams } from "react-router";
 import { toast } from "sonner";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/shared/ui/accordion";
-import { asRecord } from "@/shared/lib/records";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
+import { organizationApi, organizationKeys, organizationQuery, type Organization } from "@/entities/organization";
+import { asRecord } from "@/shared/lib/records";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/shared/ui/accordion";
 import { Button } from "@/shared/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/shared/ui/card";
-import { Field, FieldError, FieldGroup, FieldLabel } from "@/shared/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
+import { Item, ItemContent, ItemDescription, ItemTitle } from "@/shared/ui/item";
+import { Skeleton } from "@/shared/ui/skeleton";
+import { Spinner } from "@/shared/ui/spinner";
 import { Textarea } from "@/shared/ui/textarea";
-
-const schema = z.object({ name: z.string().trim().min(1) });
-type FormValues = z.infer<typeof schema>;
 
 export function OrganizationSettingsPage() {
 	const { org = "" } = useParams();
 	const { t } = useTranslation();
-	const queryClient = useQueryClient();
-	const { data: organization, error } = useQuery(organizationQuery(org));
-	const [settings, setSettings] = useState("{}");
-	const [jsonError, setJsonError] = useState<string | null>(null);
-	const [settingsDirty, setSettingsDirty] = useState(false);
-	const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: { name: "" } });
+	const { data, error, isPending, refetch } = useQuery(organizationQuery(org));
+	const canEdit = data?.role === "manager" || data?.role === "owner";
+	const links = [
+		{ path: "members", title: t("nav.members"), hint: t("organization.settings.memberHint") },
+		{ path: "teams", title: t("organization.settings.teamLink"), hint: t("organization.settings.teamHint") },
+	];
+	if (canEdit) links.push({ path: "audit", title: t("audit.title"), hint: t("organization.settings.auditHint") });
+	if (canEdit) links.push({ path: "sso", title: t("organization.settings.ssoLink"), hint: t("organization.settings.ssoHint") });
 
-	useEffect(() => {
-		if (organization && !form.formState.isDirty && !settingsDirty) {
-			form.reset({ name: organization.name });
-			setSettings(JSON.stringify(organization.settings, null, 2));
-		}
-	}, [organization, form, settingsDirty]);
+	return (
+		<div className="space-y-5">
+			<PageHeader title={t("organization.settings.title")} description={data?.slug ?? org} />
+			{isPending && <Skeleton className="h-64" aria-label={t("common.loading")} />}
+			<ErrorAlert error={error} />
+			{error && <Button variant="outline" onClick={() => refetch()}>{t("common.retry")}</Button>}
+			{data && !error && (
+				<div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(17rem,1fr)]">
+					<SettingsForm key={data.id} org={org} organization={data} canEdit={canEdit} />
+					<Card>
+						<CardHeader>
+							<CardTitle>{t("organization.settings.access")}</CardTitle>
+							{data.role && <CardDescription>{t("organization.settings.role", { role: t(`roles.${data.role}`) })}</CardDescription>}
+						</CardHeader>
+						<CardContent className="space-y-2">
+							{links.map(({ path, title, hint }) => (
+								<Item key={path} variant="outline" asChild>
+									<Link to={`/o/${org}/${path}`}>
+										<ItemContent>
+											<ItemTitle>{title}</ItemTitle>
+											<ItemDescription className="line-clamp-none">{hint}</ItemDescription>
+										</ItemContent>
+										<AltArrowRightIcon aria-hidden className="size-4 text-muted-foreground" />
+									</Link>
+								</Item>
+							))}
+						</CardContent>
+					</Card>
+				</div>
+			)}
+		</div>
+	);
+}
+
+function SettingsForm({ org, organization, canEdit }: { org: string; organization: Organization; canEdit: boolean }) {
+	const { t } = useTranslation();
+	const queryClient = useQueryClient();
+	const [name, setName] = useState<string>();
+	const [settings, setSettings] = useState<string>();
+	const [invalidJson, setInvalidJson] = useState(false);
+	const [section, setSection] = useState("");
+	const currentJson = JSON.stringify(organization.settings, null, 2);
+	const nameChanged = name !== undefined && name !== organization.name;
+	const invalidName = nameChanged && !name.trim();
+	const jsonChanged = settings !== undefined && settings !== currentJson;
+	const dirty = nameChanged || jsonChanged;
+
+	function reset() {
+		setName(undefined);
+		setSettings(undefined);
+		setInvalidJson(false);
+	}
 
 	const save = useMutation({
-		mutationFn: (values: FormValues) => {
-			let parsed: Record<string, unknown>;
-			try {
-				const record = asRecord(JSON.parse(settings));
-				if (!record) throw new Error();
-				parsed = record;
-				setJsonError(null);
-			} catch {
-				setJsonError(t("organization.settings.invalidJson"));
-				throw new Error(t("organization.settings.invalidJson"));
-			}
-			return organizationApi.update(org, { name: values.name, settings: parsed });
-		},
-		onSuccess: async (value) => {
-			queryClient.setQueryData(organizationKeys.detail(org), value);
-			form.reset({ name: value.name });
-			setSettings(JSON.stringify(value.settings, null, 2));
-			setSettingsDirty(false);
-			await queryClient.invalidateQueries({ queryKey: organizationKeys.all });
+		mutationFn: (body: Parameters<typeof organizationApi.update>[1]) => organizationApi.update(org, body),
+		onSuccess: (value) => {
+			// PUT returns the organization without the viewer's role.
+			queryClient.setQueryData(organizationKeys.detail(org), { ...value, role: organization.role });
+			reset();
+			void queryClient.invalidateQueries({ queryKey: organizationKeys.all });
 			toast.success(t("common.updated"));
 		},
 	});
 
+	function submit() {
+		if (!canEdit || !dirty || save.isPending || invalidName) return;
+		let parsed: Record<string, unknown> | undefined;
+		if (jsonChanged) {
+			try {
+				parsed = asRecord(JSON.parse(settings));
+			} catch {
+				parsed = undefined;
+			}
+			if (!parsed) {
+				setInvalidJson(true);
+				setSection("advanced");
+				return;
+			}
+		}
+		save.mutate({ name: nameChanged ? name.trim() : undefined, settings: parsed });
+	}
+
 	return (
-		<div className="space-y-6">
-			<PageHeader title={t("organization.settings.title")} description={t("organization.settings.description")} />
-			<ErrorAlert error={error} />
-			<Card className="max-w-2xl">
-				<CardHeader>
-					<CardTitle>{t("organization.settings.general")}</CardTitle>
-					<CardDescription>{organization?.slug}</CardDescription>
-				</CardHeader>
-				<CardContent>
-					<form id="org-settings" className="space-y-4" onSubmit={form.handleSubmit((values) => save.mutate(values))}>
-						<FieldGroup>
-							<Field>
-								<FieldLabel htmlFor="org-settings-name">{t("orgs.fields.name")}</FieldLabel>
-								<Input id="org-settings-name" {...form.register("name")} />
-								{form.formState.errors.name && <FieldError>{t("common.required")}</FieldError>}
-							</Field>
-							<Accordion type="single" collapsible className="rounded-lg border px-3"><AccordionItem value="advanced"><AccordionTrigger>{t("organization.settings.advanced")}</AccordionTrigger><AccordionContent><Field data-invalid={!!jsonError}>
-								<FieldLabel htmlFor="org-settings-json">{t("organization.settings.json")}</FieldLabel>
-								<Textarea
-									id="org-settings-json"
-									className="font-mono text-xs"
-									rows={10}
-									value={settings}
-									onChange={(event) => { setSettings(event.target.value); setSettingsDirty(true); setJsonError(null); }}
-								/>
-								{jsonError && <FieldError>{jsonError}</FieldError>}
-							</Field></AccordionContent></AccordionItem></Accordion>
-						</FieldGroup>
-						<ErrorAlert error={save.error} />
-						<Button type="submit" disabled={!organization || (!form.formState.isDirty && !settingsDirty) || save.isPending}>
-							{t("common.save")}
-						</Button>
-					</form>
-				</CardContent>
-			</Card>
-		</div>
+		<Card>
+			<CardHeader>
+				<CardTitle>{t("organization.settings.general")}</CardTitle>
+				<CardDescription>{t(canEdit ? "organization.settings.description" : "organization.settings.readOnly")}</CardDescription>
+			</CardHeader>
+			<CardContent>
+				<form className="space-y-4" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+					<Field data-invalid={invalidName}>
+						<FieldLabel htmlFor="org-settings-name">{t("orgs.fields.name")}</FieldLabel>
+						<Input
+							id="org-settings-name" value={name ?? organization.name} maxLength={100}
+							onChange={(event) => setName(event.target.value)} readOnly={!canEdit || save.isPending}
+							aria-invalid={invalidName}
+						/>
+						{invalidName && <FieldError>{t("common.required")}</FieldError>}
+					</Field>
+					<Accordion type="single" collapsible value={section} onValueChange={setSection} className="rounded-lg border px-3">
+						<AccordionItem value="advanced">
+							<AccordionTrigger>{t("organization.settings.advanced")}</AccordionTrigger>
+							<AccordionContent>
+								<Field data-invalid={invalidJson}>
+									<FieldLabel htmlFor="org-settings-json">{t("organization.settings.json")}</FieldLabel>
+									{canEdit && <FieldDescription>{t("organization.settings.jsonHint")}</FieldDescription>}
+									<Textarea
+										id="org-settings-json" className="min-h-36 font-mono text-xs" spellCheck={false}
+										value={settings ?? currentJson} readOnly={!canEdit || save.isPending} aria-invalid={invalidJson}
+										onChange={(event) => { setSettings(event.target.value); setInvalidJson(false); }}
+									/>
+									{invalidJson && <FieldError>{t("organization.settings.invalidJson")}</FieldError>}
+								</Field>
+							</AccordionContent>
+						</AccordionItem>
+					</Accordion>
+					<ErrorAlert error={save.error} />
+					{canEdit && (
+						<div className="flex flex-wrap gap-2">
+							<Button type="submit" disabled={!dirty || save.isPending || invalidName}>
+								{save.isPending && <Spinner />}{t("common.save")}
+							</Button>
+							{(dirty || save.error) && (
+								<Button type="button" variant="ghost" disabled={save.isPending} onClick={() => { reset(); save.reset(); }}>
+									{t("common.cancel")}
+								</Button>
+							)}
+						</div>
+					)}
+				</form>
+			</CardContent>
+		</Card>
 	);
 }

@@ -1,0 +1,27 @@
+tls:
+  certificates:
+    - certFile: /etc/traefik/tls/fullchain.pem
+      keyFile: /etc/traefik/tls/privkey.pem
+  options:
+    default:
+      minVersion: VersionTLS12
+      sniStrict: true
+http:
+  routers:
+    erivo:
+      entryPoints: [https]
+      rule: 'Host(`errors.example.org`) && !PathPrefix(`/metrics`)'
+      service: erivo
+      tls: {}
+  services:
+    erivo:
+      loadBalancer:
+        healthCheck:
+          path: /health/ready
+          status: 200
+          interval: 3s
+          timeout: 2s
+          followRedirects: false
+        servers:
+          - url: http://10.42.0.11:8000
+          - url: http://10.42.0.12:8000

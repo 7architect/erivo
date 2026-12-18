@@ -22,7 +22,8 @@ import { meQuery } from "@/entities/session";
 import { CursorPagination } from "@/components/cursor-pagination";
 import { OptionPicker } from "@/components/option-picker";
 import { useUrlFilters } from "@/shared/hooks/use-url-filters";
-import { ApiError } from "@/shared/api/unwrap";
+import { apiClient } from "@/shared/api/client";
+import { ApiError, unwrap } from "@/shared/api/unwrap";
 import { IssueSearch } from "./issue-search";
 import { IssueTable } from "./issue-table";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -40,6 +41,7 @@ import { Label } from "@/shared/ui/label";
 const defaultQuery = "is:unresolved";
 const presets = [
 	{ query: defaultQuery, label: "issues.status.unresolved" },
+	{ query: "is:unresolved priority:high", label: "triage.urgent" },
 	{ query: "assigned:me", label: "issues.assignedToMe" },
 	{ query: "assigned:none", label: "issues.unassigned" },
 	{ query: "", label: "issues.allStatuses" },
@@ -84,6 +86,11 @@ function IssueList({ org }: { org: string }) {
 	const { data: tags = [] } = useQuery(issueFilterValuesQuery(org, projects));
 	const { data: members = [] } = useQuery(membersQuery(org));
 	const { data: releases = [] } = useQuery(releasesQuery(org));
+	const teams = useQuery({
+		queryKey: ["teams", org],
+		queryFn: () => unwrap(apiClient.GET("/api/0/organizations/{org}/teams/", { params: { path: { org } } })),
+	});
+	const teamOptions = (teams.data ?? []).map(team => ({ value: `team:${team.id}`, label: t("triage.team", { name: team.slug }) }));
 	const { data: user } = useQuery(meQuery());
 
 	const activeView = views.find((view) => String(view.id) === viewId);
@@ -173,7 +180,7 @@ function IssueList({ org }: { org: string }) {
 					onApply={(next) => apply({ query: next, view: null })}
 					invalid={invalid}
 					tags={tags}
-					assignees={members.map((member) => ({ value: String(member.id), label: member.email }))}
+					assignees={[...teamOptions, ...members.map((member) => ({ value: String(member.id), label: member.email }))]}
 					releases={releases.map((release) => ({ value: release.version, label: release.version }))}
 					platforms={platforms}
 				/>
@@ -219,6 +226,7 @@ function IssueList({ org }: { org: string }) {
 					org={org}
 					rows={rows}
 					members={members}
+					teams={teamOptions}
 					userId={user?.id}
 					isLoading={isPending}
 					error={error}

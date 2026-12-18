@@ -467,7 +467,17 @@ async def test_merge_issues(services, tmp_path):
                 ),
                 (
                     "replay_recording",
-                    {"replay_id": replay_id, "segment_id": 0, "events": [{"type": 2}]},
+                    {
+                        "replay_id": replay_id,
+                        "segment_id": 0,
+                        "events": [
+                            {
+                                "type": 2,
+                                "timestamp": int(started_at * 1000),
+                                "data": {"node": {"type": 0, "id": 1, "childNodes": []}},
+                            }
+                        ],
+                    },
                 ),
                 (
                     "profile",

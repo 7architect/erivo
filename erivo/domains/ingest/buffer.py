@@ -114,8 +114,11 @@ class ValkeyStreamBuffer:
         first = entries[0]
         key = f"dedup:ingest:{first.project_id}:{first.event_id}"
         if not any(entry.type == "event" for entry in entries):
-            digest = hashlib.sha256(b"".join(entry.payload for entry in entries)).hexdigest()
-            key = f"{key}:{digest}"
+            digest = hashlib.sha256()
+            for entry in entries:
+                digest.update(f"{entry.type}:{len(entry.payload)}:".encode())
+                digest.update(entry.payload)
+            key = f"{key}:{digest.hexdigest()}"
 
         args: list[str | int | bytes] = [len(entries), self._watermark]
         for entry in entries:

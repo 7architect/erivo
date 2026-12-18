@@ -1,11 +1,10 @@
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.core.sql import insert_for
 from erivo.domains.outcomes.models import Outcome
-from erivo.domains.projects.models import Project
 
 
 class OutcomeRepository:
@@ -34,7 +33,7 @@ class OutcomeRepository:
 
     async def list_for_organization(
         self,
-        organization_id: int,
+        project_ids: Select[tuple[int]],
     ) -> list[tuple[datetime, str, str, str, int]]:
         statement = (
             select(
@@ -44,8 +43,7 @@ class OutcomeRepository:
                 Outcome.reason,
                 func.sum(Outcome.count).label("count"),
             )
-            .join(Project, Project.id == Outcome.project_id)
-            .where(Project.organization_id == organization_id)
+            .where(Outcome.project_id.in_(project_ids))
             .group_by(
                 Outcome.bucket,
                 Outcome.category,

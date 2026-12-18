@@ -37,6 +37,7 @@ ITEM_HANDLERS = {
     "trace_metric": "metric",
     "client_report": "internal",
     "user_report": "feedback",
+    "feedback": "feedback",
 }
 
 CORS = {
@@ -153,12 +154,17 @@ class IngestController:
     ) -> list[Entry]:
         entries: list[Entry] = []
         now = int(time.time() * 1000)
+        feedback_only = any(kind == "feedback" for kind, _, _ in items) and not any(
+            kind in ERROR_ITEM_TYPES for kind, _, _ in items
+        )
         for item_type, payload, filename in items:
             category = ITEM_HANDLERS.get(item_type, "unknown")
             is_error = item_type in ERROR_ITEM_TYPES
             if item_type == "security" and len(payload) > self._settings.INGEST_MAX_EVENT_BYTES:
                 raise TooLargeError("event too large")
-            if not is_error and item_type != "attachment" and item_type not in TELEMETRY_ITEM_TYPES:
+            if (item_type == "attachment" and feedback_only) or (
+                not is_error and item_type != "attachment" and item_type not in TELEMETRY_ITEM_TYPES
+            ):
                 self._service.record_outcome(
                     project_id,
                     category,

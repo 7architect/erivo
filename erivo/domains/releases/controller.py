@@ -2,22 +2,29 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, cast
 
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter, File, Form, Request, UploadFile
+from fastapi import APIRouter, File, Form, Path, Query, Request, UploadFile
 
 from erivo.api.errors import DomainError
 from erivo.core.settings import Settings
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.projects.models import Project
-from erivo.domains.releases.models import Release
+from erivo.domains.releases.models import Release, ReleaseDeploy
 from erivo.domains.releases.native import NativeSymbolicationService
+from erivo.domains.releases.repository import ReleaseMetadata
 from erivo.domains.releases.schemas import (
     AssembleInput,
     ChunkOptionsOut,
     DebugFileOut,
+    ProjectRef,
     ProjectRefOut,
     ReleaseCreate,
+    ReleaseDeployCreate,
+    ReleaseDeployOut,
     ReleaseDetailOut,
+    ReleaseDimension,
     ReleaseFileOut,
+    ReleaseHealthQuery,
+    ReleaseHealthReport,
     ReleaseOut,
     ReleaseUpdate,
 )
@@ -30,11 +37,11 @@ def release_timestamp(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
-def release_out(release: Release, projects: list[Project]) -> ReleaseOut:
+def release_out(release: Release | ReleaseMetadata, projects: list[Project]) -> ReleaseOut:
     return ReleaseOut(
         version=release.version,
         ref=release.ref,
-        dateCreated=release_timestamp(release.date_created),
+        dateCreated=release_timestamp(release.date_created) if release.date_created else None,
         dateReleased=release_timestamp(release.date_released) if release.date_released else None,
         projects=[
             ProjectRefOut(id=project.id, slug=project.slug, name=project.name)
@@ -115,7 +122,7 @@ async def list_releases(
 ) -> list[ReleaseOut]:
     require_release_scope(user)
     releases = await service.list_releases(user, org)
-    return [release_out(release, await service.release_projects(release)) for release in releases]
+    return [release_out(release, projects) for release, projects in releases]
 
 
 @router.post(
@@ -130,7 +137,7 @@ async def create_release(
     service: FromDishka[ReleaseService],
 ) -> ReleaseOut:
     require_release_scope(user, write=True)
-    release = await service.create(
+    release, projects = await service.create(
         user,
         org,
         version=body.version,
@@ -138,7 +145,7 @@ async def create_release(
         ref=body.ref,
         date_released=body.date_released,
     )
-    return release_out(release, await service.release_projects(release))
+    return release_out(release, projects)
 
 
 @router.get(
@@ -192,6 +199,81 @@ async def upload_release_file(
 
 
 @router.get(
+    "/organizations/{org}/releases/{version:path}/health/", response_model=ReleaseHealthReport
+)
+async def get_release_health(
+    org: str,
+    version: str,
+    query: Annotated[ReleaseHealthQuery, Query()],
+    user: FromDishka[AuthenticatedUser],
+    service: FromDishka[ReleaseService],
+) -> ReleaseHealthReport:
+    require_release_scope(user)
+    user.require_scope("event:read", "event:write", "event:admin")
+    return await service.health_report(user, org, version, query)
+
+
+@router.put(
+    "/organizations/{org}/releases/{version:path}/health/fixes/{issue_id}/", status_code=204
+)
+async def record_release_fix(
+    org: str,
+    version: str,
+    issue_id: Annotated[int, Path(ge=1, le=2**63 - 1)],
+    user: FromDishka[AuthenticatedUser],
+    service: FromDishka[ReleaseService],
+) -> None:
+    require_release_scope(user, write=True)
+    user.require_scope("event:write", "event:admin")
+    await service.record_fix(user, org, version, issue_id)
+
+
+def deploy_out(deploy: ReleaseDeploy) -> ReleaseDeployOut:
+    return ReleaseDeployOut(
+        id=str(deploy.id),
+        environment=deploy.environment,
+        name=deploy.name,
+        url=deploy.url,
+        dateStarted=release_timestamp(deploy.date_started) if deploy.date_started else None,
+        dateFinished=release_timestamp(deploy.date_finished),
+    )
+
+
+@router.get(
+    "/organizations/{org}/releases/{version:path}/deploys/", response_model=list[ReleaseDeployOut]
+)
+async def list_release_deploys(
+    org: str,
+    version: str,
+    user: FromDishka[AuthenticatedUser],
+    service: FromDishka[ReleaseService],
+    project: Annotated[ProjectRef | None, Query()] = None,
+    environment: Annotated[ReleaseDimension | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    offset: Annotated[int, Query(ge=0, le=2**31 - 1)] = 0,
+) -> list[ReleaseDeployOut]:
+    require_release_scope(user)
+    rows = await service.list_deploys(user, org, version, project, environment, limit, offset)
+    return [deploy_out(row) for row in rows]
+
+
+@router.post(
+    "/organizations/{org}/releases/{version:path}/deploys/",
+    status_code=201,
+    response_model=ReleaseDeployOut,
+)
+async def create_release_deploy(
+    org: str,
+    version: str,
+    body: ReleaseDeployCreate,
+    user: FromDishka[AuthenticatedUser],
+    service: FromDishka[ReleaseService],
+) -> ReleaseDeployOut:
+    require_release_scope(user, write=True)
+    return deploy_out(await service.create_deploy(user, org, version, body))
+
+
+@router.get(
     "/organizations/{org}/releases/{version:path}/",
     response_model=ReleaseDetailOut,
 )
@@ -221,14 +303,14 @@ async def update_release(
     service: FromDishka[ReleaseService],
 ) -> ReleaseOut:
     require_release_scope(user, write=True)
-    release = await service.update(
+    release, projects = await service.update(
         user,
         org,
         version,
         ref=body.ref,
         date_released=body.date_released,
     )
-    return release_out(release, await service.release_projects(release))
+    return release_out(release, projects)
 
 
 @router.get(

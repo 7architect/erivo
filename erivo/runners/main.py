@@ -131,6 +131,8 @@ def main() -> None:
         if not args.email:
             parser.error("--email is required")
         scopes = [scope.strip() for scope in args.scopes.split(",") if scope.strip()]
+        if "*" in scopes and len(scopes) != 1:
+            parser.error("--scopes: '*' must be the only scope")
         asyncio.run(create_token(settings, args.email, args.name, scopes))
         return
 

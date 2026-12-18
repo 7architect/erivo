@@ -6,6 +6,7 @@ from erivo.domains.ingest.buffer import Entry, EventBuffer
 from erivo.domains.ingest.envelope import TooLargeError
 from erivo.domains.ingest.limits import RateLimiter
 from erivo.domains.ingest.outcomes import OutcomeSink
+from erivo.domains.ingest.recording_limits import RECORDING_ITEM_LIMITS
 
 ERROR_ITEM_TYPES = ("event", "security")
 
@@ -18,6 +19,7 @@ TELEMETRY_ITEM_TYPES = frozenset(
         "check_in",
         "log",
         "user_report",
+        "feedback",
         "replay_event",
         "replay_recording",
         "profile",
@@ -95,6 +97,9 @@ class IngestService:
 
     async def enqueue(self, entries: list[Entry]) -> None:
         for entry in entries:
+            limit = RECORDING_ITEM_LIMITS.get(entry.type)
+            if limit is not None and len(entry.payload) > limit:
+                raise TooLargeError(f"{entry.type} item too large")
             # The Python SDK's streamed span batcher flushes around 5 MiB (estimated).
             if entry.type == "span" and len(entry.payload) > 6 * 1024**2:
                 raise TooLargeError("span item too large")

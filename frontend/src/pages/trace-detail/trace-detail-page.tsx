@@ -14,6 +14,9 @@ import { StatusBadge } from "@/components/status-badge";
 import { TraceViewer } from "@/components/trace-viewer";
 import { useFormatters } from "@/shared/hooks/use-formatters";
 import { useUrlFilters } from "@/shared/hooks/use-url-filters";
+import { ApiError } from "@/shared/api/unwrap";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
+import { TraceTimeline } from "./trace-timeline";
 import { Button } from "@/shared/ui/button";
 import { ButtonGroup } from "@/shared/ui/button-group";
 import { Skeleton } from "@/shared/ui/skeleton";
@@ -25,7 +28,12 @@ export function TraceDetailPage() {
 	const format = useFormatters();
 	const { params, apply } = useUrlFilters();
 	const scope = params.get("scope") === "project" ? "project" : "organization";
-	const { data, isPending, error } = useQuery(traceQuery(org, project, traceId, scope));
+	const timeline = params.get("view") === "timeline";
+	const { data, isPending, error } = useQuery({
+		...traceQuery(org, project, traceId, scope),
+		enabled: !timeline,
+	});
+	const noTransactions = error instanceof ApiError && error.status === 404;
 	const rows = useMemo(() => traceTree(data?.transactions ?? []), [data]);
 	const waterfall = useMemo(() => rows.map((row) => ({
 		...row,
@@ -95,7 +103,7 @@ export function TraceDetailPage() {
 
 	return (
 		<div className="space-y-6">
-			<PageHeader title={t("traces.title")} description={traceId} actions={
+			<PageHeader className="max-sm:flex-col" title={t("traces.title")} description={<span className="font-mono break-all">{traceId}</span>} actions={
 				<>
 					<CopyButton value={traceId} />
 					<Button asChild variant="outline">
@@ -107,25 +115,37 @@ export function TraceDetailPage() {
 				{(["organization", "project"] as const).map((value) => (
 					<Button key={value} size="sm" className="min-w-0 shrink" variant={scope === value ? "default" : "outline"}
 						aria-pressed={scope === value}
-						onClick={() => scope !== value && apply({ scope: value, span: null })}>
+						onClick={() => scope !== value && apply({ scope: value, span: null, item: null, transaction: null })}>
 						<span className="truncate">{value === "organization" ? t("projects.all") : t("traces.onlyProject", { project })}</span>
 					</Button>
 				))}
 			</ButtonGroup>
-			<ErrorAlert error={error} />
-			{isPending && <Skeleton className="h-24 w-full" />}
-			{data && (
-				<>
-					<div className="grid gap-4 sm:grid-cols-3">
-						<StatCard label={t("traces.projects")} value={format.number(new Set(rows.map((item) => item.project_slug)).size)} />
-						<StatCard label={t("traces.transactions")} value={format.number(data.transaction_count)} />
-						<StatCard label={t("traces.totalDuration")} value={format.duration(data.total_duration_ms)} />
-					</div>
-					<TraceViewer key={`${project}:${traceId}:${scope}`} transactions={waterfall} service={project}
-						selected={params.get("span")} onSelect={(span) => apply({ span }, true)} />
-				</>
-			)}
-			{!error && <DataTable columns={columns} data={rows} isLoading={isPending} emptyMessage={t("traces.empty")} />}
+			<Tabs value={timeline || noTransactions ? "timeline" : "waterfall"}
+				onValueChange={(value) => apply({ view: value === "timeline" ? value : null })}>
+				<TabsList className="max-w-full">
+					<TabsTrigger value="waterfall" disabled={noTransactions}>{t("traces.waterfall")}</TabsTrigger>
+					<TabsTrigger value="timeline">{t("traceTimeline.title")}</TabsTrigger>
+				</TabsList>
+				<TabsContent value="timeline" className="min-w-0 pt-2">
+					<TraceTimeline key={`${org}:${project}:${traceId}:${scope}`} org={org} project={project} traceId={traceId} scope={scope} />
+				</TabsContent>
+				<TabsContent value="waterfall" className="min-w-0 space-y-6 pt-2">
+					<ErrorAlert error={error} />
+					{isPending && <Skeleton className="h-24 w-full" />}
+					{data && (
+						<>
+							<div className="grid gap-4 sm:grid-cols-3">
+								<StatCard label={t("traces.projects")} value={format.number(new Set(rows.map((item) => item.project_slug)).size)} />
+								<StatCard label={t("traces.transactions")} value={format.number(data.transaction_count)} />
+								<StatCard label={t("traces.totalDuration")} value={format.duration(data.total_duration_ms)} />
+							</div>
+							<TraceViewer key={`${project}:${traceId}:${scope}`} transactions={waterfall} service={project}
+								selected={params.get("span")} onSelect={(span) => apply({ span, item: null, transaction: null }, true)} />
+						</>
+					)}
+					{!error && <DataTable columns={columns} data={rows} isLoading={isPending} emptyMessage={t("traces.empty")} />}
+				</TabsContent>
+			</Tabs>
 		</div>
 	);
 }

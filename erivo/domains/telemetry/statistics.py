@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Integer, case, cast, func, select
+from sqlalchemy import Integer, Select, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.selectable import Subquery
 
@@ -26,11 +26,12 @@ class StatisticsRepository:
         *,
         project_id: int | None,
         organization_id: int | None = None,
+        project_ids: Select[tuple[int]] | None = None,
         release: str | None = None,
         environment: str | None = None,
         group_names: bool = False,
     ) -> dict[str, Any]:
-        if organization_id is None and project_id is None:
+        if organization_id is None and project_id is None and project_ids is None:
             raise ValueError("An organization or project is required")
         partition = Transaction.name if group_names else None
         duration = Transaction.duration_ms
@@ -49,6 +50,8 @@ class StatisticsRepository:
             )
         if project_id is not None:
             source = source.where(Transaction.project_id == project_id)
+        if project_ids is not None:
+            source = source.where(Transaction.project_id.in_(project_ids))
         if release:
             source = source.where(Transaction.release == release)
         if environment:

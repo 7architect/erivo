@@ -102,6 +102,17 @@ class ReleaseFile(Base):
     )
 
 
+class ReleaseFileProject(Base):
+    __tablename__ = "release_file_projects"
+
+    release_file_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("release_files.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
 class DebugFile(Base):
     __tablename__ = "debug_files"
     __table_args__ = (
@@ -135,3 +146,43 @@ class ArtifactBundle(Base):
     )
     checksum: Mapped[str] = mapped_column(Text, primary_key=True)
     state: Mapped[str] = mapped_column(Text)
+
+
+class ReleaseDeploy(Base):
+    __tablename__ = "release_deploys"
+    __table_args__ = (
+        Index("release_deploys_release_finished", "release_id", "date_finished", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(bigint_pk_type(), primary_key=True)
+    release_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("releases.id", ondelete="CASCADE")
+    )
+    environment: Mapped[str] = mapped_column(Text)
+    name: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(Text)
+    date_started: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    date_finished: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ReleaseDeployProject(Base):
+    __tablename__ = "release_deploy_projects"
+
+    deploy_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("release_deploys.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class ReleaseIssueFix(Base):
+    __tablename__ = "release_issue_fixes"
+
+    release_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("releases.id", ondelete="CASCADE"), primary_key=True
+    )
+    issue_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("issues.id", ondelete="CASCADE"), primary_key=True
+    )
+    fixed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

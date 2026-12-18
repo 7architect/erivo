@@ -1,7 +1,7 @@
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, get_args
 
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
@@ -13,7 +13,13 @@ from erivo.core.db import Database
 from erivo.core.sql import is_sqlite
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.issues.access import IssueAccess
-from erivo.domains.issues.models import IssueComment, IssueStatBucket, IssueViewFilters
+from erivo.domains.issues.models import (
+    TRIAGE_STATE_KEY,
+    IssueComment,
+    IssuePriority,
+    IssueStatBucket,
+    IssueViewFilters,
+)
 from erivo.domains.issues.repository import IssueRepository, IssueWithProject
 from erivo.domains.issues.schemas import (
     IssueOut,
@@ -25,6 +31,10 @@ from erivo.domains.issues.schemas import (
 )
 from erivo.domains.issues.search import IssueFilters
 from erivo.domains.organizations.access import OrganizationAccess
+from erivo.domains.projects.access import ProjectAccess
+from erivo.domains.projects.models import Project
+from erivo.domains.projects.ownership import OwnershipRepository
+from erivo.domains.projects.visibility import project_scope
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +62,10 @@ class IssueService:
         async with self._database.session() as session:
             organization = await OrganizationAccess(session).require(user, organization_ref)
             result = await IssueRepository(session).search(
-                user.id, organization.organization.id, filters
+                user.id,
+                organization.organization.id,
+                filters,
+                project_ids=project_scope(user, organization.organization.id),
             )
 
         items = [
@@ -83,8 +96,10 @@ class IssueService:
     ) -> list[str]:
         async with self._database.session() as session:
             organization = await OrganizationAccess(session).require(user, organization_ref)
+            if key == "priority":
+                return list(get_args(IssuePriority))
             return await IssueRepository(session).filter_values(
-                organization.organization.id, projects, key
+                project_scope(user, organization.organization.id), projects, key
             )
 
     async def get(
@@ -145,7 +160,19 @@ class IssueService:
                 organization.organization.id,
                 user.id,
             )
-        return [ViewOut.model_validate(row) for row in rows]
+            slugs = set(
+                await session.scalars(
+                    project_scope(user, organization.organization.id).with_only_columns(
+                        Project.slug
+                    )
+                )
+            )
+        return [
+            ViewOut.model_validate(row)
+            for row in rows
+            if set(row.project_slugs).issubset(slugs)
+            and (not row.project_slug or row.project_slug in slugs)
+        ]
 
     async def create_view(
         self,
@@ -155,6 +182,8 @@ class IssueService:
     ) -> ViewOut:
         async with self._database.transaction() as session:
             organization = await OrganizationAccess(session).require(user, organization_ref)
+            for slug in {slug for slug in [*(body.project_slugs or []), body.project_slug] if slug}:
+                await ProjectAccess(session).require(user, organization_ref, slug)
             view = await IssueRepository(session).create_view(
                 {
                     "organization_id": organization.organization.id,
@@ -205,13 +234,12 @@ class IssueService:
         if target_id in sources:
             raise DomainError(400, "invalid_merge", "Target issue cannot be a source")
         async with self._database.transaction() as session:
-            organization = await OrganizationAccess(session).require(
-                user,
-                organization_ref,
-                write=True,
-            )
+            access = IssueAccess(session)
+            target_access = await access.require(user, target_id, organization_ref, write=True)
+            for source_id in sources:
+                await access.require(user, source_id, organization_ref, write=True)
             repository = IssueRepository(session)
-            org_id = organization.organization.id
+            org_id = target_access.organization_id
             # Match the pipeline's project-before-issue lock order.
             project = await repository.lock_merge_project(target_id, org_id)
             if project is None:
@@ -229,9 +257,10 @@ class IssueService:
                     "Issues can only be merged inside one project",
                 )
             await repository.merge(target, selected)
-            result = IssueOut.from_issue(
-                IssueWithProject(target, project.slug, project.name, org_id)
-            )
+            merged = await repository.find(target_id)
+            if merged is None:
+                raise not_found()
+            result = IssueOut.from_issue(merged)
 
         # Like ingestion, HLL is best effort after SQL commit.
         try:
@@ -396,62 +425,113 @@ class IssueService:
             write=True,
         )
         set_assignee = "assigned_to" in body.model_fields_set
-        assignee_id = await self._assignee_id(session, issue, body.assigned_to)
+        assignee_id = team_id = None
+        if body.assigned_to:
+            kind, identifier = _parse_assignee(body.assigned_to)
+            if kind == "team":
+                team_id = identifier
+            else:
+                assignee_id = identifier
+            if not await OwnershipRepository(session).eligible_assignee(
+                issue.issue.project_id, user_id=assignee_id, team_id=team_id
+            ):
+                raise not_found()
         repository = IssueRepository(session)
         meta = None
-        if body.status is not None:
+        resolution_version = None
+        if body.status is not None or body.priority is not None:
             locked_meta = await repository.lock_update_metadata(issue_id)
             if locked_meta is None:
                 raise not_found()
             meta = dict(locked_meta)
-            meta.pop("statusDetails", None)
-            if body.resolve_in_next_release:
-                details: dict[str, Any] = {
-                    "resolveInNextRelease": True,
-                    "resolvedAt": datetime.now(UTC).isoformat(),
-                }
-                if is_sqlite(session):
-                    # SQLite's default date_created has second precision: distinguish releases
-                    # recorded in the same second on either side of this resolution.
-                    details["releaseIdAtResolution"] = (
-                        await repository.latest_release_id(issue.organization_id) or 0
-                    )
-                meta["statusDetails"] = details
-            elif body.ignore_until is not None:
-                meta["statusDetails"] = {"ignoreUntil": body.ignore_until.isoformat()}
+        if meta is not None and body.priority is not None:
+            meta["priority"] = body.priority
+        if meta is not None and body.status is not None:
+            resolution_version = await self._set_status_details(
+                repository, issue, body, meta, sqlite=is_sqlite(session)
+            )
         await repository.update(
             issue_id,
             status=body.status,
             meta=meta,
             assignee_id=assignee_id,
             set_assignee=set_assignee,
+            team_id=team_id,
+            resolved_in_release=resolution_version,
         )
         await session.refresh(issue.issue)
+        if set_assignee:
+            return IssueWithProject(
+                issue.issue, issue.project_slug, issue.project_name, issue.organization_id, team_id
+            )
         return issue
 
-    async def _assignee_id(
+    async def _set_status_details(
         self,
-        session: AsyncSession,
+        repository: IssueRepository,
         issue: IssueWithProject,
-        value: str | None,
-    ) -> int | None:
-        if value is None or value == "":
-            return None
-        user_id = _parse_assignee(value)
-        if not await IssueRepository(session).member_exists(
-            issue.organization_id,
-            user_id,
-        ):
-            raise not_found()
-        return user_id
+        body: IssueUpdate,
+        meta: dict[str, Any],
+        *,
+        sqlite: bool,
+    ) -> str | None:
+        meta.pop("statusDetails", None)
+        meta.pop(TRIAGE_STATE_KEY, None)
+        if body.resolve_in_next_release:
+            details: dict[str, Any] = {
+                "resolveInNextRelease": True,
+                "resolvedAt": datetime.now(UTC).isoformat(),
+            }
+            if sqlite:
+                # SQLite records default date_created at second precision.
+                details["releaseIdAtResolution"] = (
+                    await repository.latest_release_id(issue.organization_id) or 0
+                )
+            meta["statusDetails"] = details
+        elif body.resolve_in_release is not None or body.resolve_in_commit is not None:
+            release = await repository.resolution_release(
+                issue.issue.project_id,
+                issue.organization_id,
+                version=body.resolve_in_release,
+                commit=body.resolve_in_commit,
+            )
+            if release is None:
+                raise DomainError(400, "invalid_resolution", "No matching release for this project")
+            details = body.model_dump(
+                by_alias=True, include={"resolve_in_commit"}, exclude_none=True
+            )
+            details["resolveInRelease"] = release.version
+            meta["statusDetails"] = details
+            created = release.date_created
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=UTC)
+            meta[TRIAGE_STATE_KEY] = {"releaseDate": created.isoformat(), "releaseId": release.id}
+            return release.version
+        elif body.status == "ignored":
+            details = body.model_dump(
+                by_alias=True, include={"ignore_count", "ignore_user_count"}, exclude_none=True
+            )
+            if details:
+                meta[TRIAGE_STATE_KEY] = {"startedAt": datetime.now(UTC).isoformat()}
+            if body.ignore_until is not None:
+                details["ignoreUntil"] = body.ignore_until.isoformat()
+            if details:
+                meta["statusDetails"] = details
+        return None
 
 
 def _stat(row: IssueStatBucket) -> list[int]:
     return [int(row.bucket.timestamp()), row.count]
 
 
-def _parse_assignee(value: str) -> int:
+def _parse_assignee(value: str) -> tuple[str, int]:
+    kind, separator, identifier = value.partition(":")
+    if not separator:
+        kind, identifier = "user", kind
     try:
-        return int(value.removeprefix("user:"))
+        assignee_id = int(identifier)
     except ValueError:
-        raise DomainError(400, "invalid_assignee", "Invalid assignee") from None
+        assignee_id = 0
+    if kind not in ("user", "team") or not 0 < assignee_id <= 2**63 - 1:
+        raise DomainError(400, "invalid_assignee", "Invalid assignee")
+    return kind, assignee_id

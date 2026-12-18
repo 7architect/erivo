@@ -17,6 +17,7 @@ from erivo.domains.telemetry.models import (
     Transaction,
     UserReport,
 )
+from erivo.domains.telemetry.recordings import parse_profile, parse_replay
 
 TelemetryRecord = (
     Transaction
@@ -94,6 +95,10 @@ def _session_aggregate_group(group: dict[str, Any]) -> tuple[datetime, dict[str,
 
 
 def parse_telemetry(entry: Entry, scrubber: Scrubber) -> TelemetryRecord | None:
+    if entry.type in ("replay_event", "replay_recording"):
+        return parse_replay(entry, scrubber)
+    if entry.type in ("profile", "profile_chunk"):
+        return parse_profile(entry, scrubber)
     try:
         raw = orjson.loads(entry.payload)
     except (orjson.JSONDecodeError, TypeError):
@@ -114,10 +119,6 @@ def parse_telemetry(entry: Entry, scrubber: Scrubber) -> TelemetryRecord | None:
         return _user_report(entry, data, received, event_id)
     if entry.type == "session":
         return _session(entry, data, received)
-    if entry.type in ("replay_event", "replay_recording"):
-        return _replay(entry, data, received)
-    if entry.type in ("profile", "profile_chunk"):
-        return _profile(entry, data, received)
     return None
 
 
@@ -240,44 +241,6 @@ def _user_report(
         email=_optional_str(data.get("email")),
         comments=str(data.get("comments") or "")[:8192],
         timestamp=_time(data.get("timestamp"), received),
-        payload=data,
-        received_at=received,
-    )
-
-
-def _replay(
-    entry: Entry,
-    data: dict[str, Any],
-    received: datetime,
-) -> ReplaySegment | None:
-    replay_id = _uuid(data.get("replay_id")) or _uuid(data.get("event_id")) or _uuid(entry.event_id)
-    if replay_id is None:
-        return None
-    segment_id = _int(data.get("segment_id")) or _int(data.get("segment")) or 0
-    return ReplaySegment(
-        project_id=entry.project_id,
-        replay_id=replay_id,
-        segment_id=segment_id,
-        kind="event" if entry.type == "replay_event" else "recording",
-        timestamp=_time(data.get("timestamp"), received),
-        payload=data,
-        received_at=received,
-    )
-
-
-def _profile(
-    entry: Entry,
-    data: dict[str, Any],
-    received: datetime,
-) -> ProfileRecord:
-    return ProfileRecord(
-        id=_uuid(entry.event_id) or uuid4(),
-        project_id=entry.project_id,
-        transaction_id=_uuid(data.get("transaction_id")),
-        timestamp=_time(data.get("timestamp"), received),
-        platform=_optional_str(data.get("platform")),
-        release=_optional_str(data.get("release")),
-        environment=_optional_str(data.get("environment")),
         payload=data,
         received_at=received,
     )

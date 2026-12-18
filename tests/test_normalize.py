@@ -31,3 +31,13 @@ def test_normalization_auto_ip_future_timestamp():
     payload = orjson.loads(zstandard.ZstdDecompressor().decompress(event.payload))
     assert payload["user"]["ip_address"] == "1.2.3.4"
     assert payload["breadcrumbs"]["values"][0]["category"] == "navigation"
+
+
+def test_go_exception_list_is_normalized_before_grouping():
+    values = [{"type": "*errors.errorString", "value": "go failure"}]
+    entry = Entry(
+        1, "event", "ab" * 16, 1730000000000, "127.0.0.1", orjson.dumps({"exception": values})
+    )
+    event = normalize(entry)
+    payload = orjson.loads(zstandard.ZstdDecompressor().decompress(event.payload))
+    assert payload["exception"] == {"values": values}

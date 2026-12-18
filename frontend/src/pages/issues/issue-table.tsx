@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueries } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { CheckCircleIcon } from "@solar-icons/react/linear/check-circle";
 import { CloseCircleIcon } from "@solar-icons/react/linear/close-circle";
@@ -11,7 +11,10 @@ import { useInvalidateIssues } from "@/blocks/issue-actions";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTable } from "@/components/data-table";
 import { ErrorAlert } from "@/components/error-alert";
-import { OptionPicker } from "@/components/option-picker";
+import { apiClient } from "@/shared/api/client";
+import { unwrap } from "@/shared/api/unwrap";
+import { IssueConditions } from "./issue-conditions";
+import { OptionPicker, type PickerItem } from "@/components/option-picker";
 import { Sparkline } from "@/components/overtrue/sparkline";
 import { RelativeTime } from "@/components/relative-time";
 import { StatusBadge, type Tone } from "@/components/status-badge";
@@ -20,9 +23,10 @@ import type { Member } from "@/entities/organization";
 import { useFormatters } from "@/shared/hooks/use-formatters";
 import { Checkbox } from "@/shared/ui/checkbox";
 import { Button } from "@/shared/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/shared/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@/shared/ui/dropdown-menu";
 
 const levelTone: Record<string, Tone> = { fatal: "danger", error: "danger", warning: "warning", info: "info", debug: "neutral" };
+const priorities = ["high", "medium", "low"] as const;
 const actions = [
 	{ status: "resolved", label: "issues.inbox.resolve" },
 	{ status: "ignored", label: "issues.inbox.ignore" },
@@ -33,13 +37,14 @@ type IssueTableProps = {
 	org: string;
 	rows: Issue[];
 	members: Member[];
+	teams: PickerItem[];
 	userId?: number;
 	isLoading: boolean;
 	error: unknown;
 	onRetry: () => void;
 };
 
-export function IssueTable({ org, rows, members, userId, isLoading, error, onRetry }: IssueTableProps) {
+export function IssueTable({ org, rows, members, teams, userId, isLoading, error, onRetry }: IssueTableProps) {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
 	const location = useLocation();
@@ -49,6 +54,15 @@ export function IssueTable({ org, rows, members, userId, isLoading, error, onRet
 	const [mergeTarget, setMergeTarget] = useState("");
 	const selected = selection.filter((id) => rows.some((item) => item.id === id));
 	const selectedRows = rows.filter((item) => selected.includes(item.id));
+	const [conditions, setConditions] = useState<Issue[]>([]);
+	const projects = new Map(selectedRows.map(row => [row.project.slug, row.project.id]));
+	const projectTeams = useQueries({ queries: Array.from(projects, ([project, id]) => ({
+		queryKey: ["teams", org, "project", Number(id), project],
+		queryFn: () => unwrap(apiClient.GET("/api/0/projects/{org}/{project}/teams/", { params: { path: { org, project } } })),
+	})) });
+	const commonTeams = (projectTeams[0]?.data?.teams ?? []).filter(team =>
+		projectTeams.every(result => result.data?.teams.some(item => item.id === team.id)));
+	const failedTeams = projectTeams.find(result => result.error);
 	const canMerge = selectedRows.length > 1 && selectedRows.every((item) => item.project.id === selectedRows[0].project.id);
 	const target = selectedRows.find((row) => row.id === mergeTarget) ?? selectedRows.find((row) => row.id === selected[0]);
 	const backTo = location.pathname + location.search;
@@ -61,6 +75,7 @@ export function IssueTable({ org, rows, members, userId, isLoading, error, onRet
 	}
 
 	function finish() {
+		setConditions([]);
 		select([]);
 		toast.success(t("common.updated"));
 		return invalidate();
@@ -82,8 +97,8 @@ export function IssueTable({ org, rows, members, userId, isLoading, error, onRet
 		onSuccess: finish,
 	});
 	const busy = update.isPending || remove.isPending || merge.isPending;
-	const columns = useIssueColumns(org, members, backTo, userId, busy || selected.length > 0,
-		(id, body) => update.mutate({ ids: [id], body }));
+	const columns = useIssueColumns(org, members, teams, backTo, userId, busy || selected.length > 0,
+		(id, body) => update.mutate({ ids: [id], body }), issue => { update.reset(); setConditions([issue]); });
 
 	const selectionColumn: ColumnDef<Issue> = {
 		id: "select",
@@ -122,14 +137,23 @@ export function IssueTable({ org, rows, members, userId, isLoading, error, onRet
 					<span role="status" className="text-sm font-medium tabular-nums">{t("issues.selected", { count: selected.length })}</span>
 					<Button size="icon-sm" variant="ghost" disabled={busy} aria-label={t("issues.inbox.deselect")} title={t("issues.inbox.deselect")} onClick={() => select([])}><CloseCircleIcon /></Button>
 					{actions.map(({ status, label }) => (
-						<Button key={status} size="sm" variant="outline" disabled={busy || selectedRows.every((row) => row.status === status)}
+						<Button key={status} size="sm" variant="outline" disabled={busy || selectedRows.every((row) => row.status === status && !Object.keys(row.statusDetails).length)}
 							onClick={() => update.mutate({ ids: selected, body: { status } })}>{t(label)}</Button>
 					))}
+					<Button size="sm" variant="outline" disabled={busy} onClick={() => { update.reset(); setConditions(selectedRows); }}>{t("triage.conditions")}</Button>
+					<DropdownMenu>
+						<DropdownMenuTrigger asChild><Button size="sm" variant="outline" disabled={busy}>{t("issues.fields.priority")}</Button></DropdownMenuTrigger>
+						<DropdownMenuContent>
+							{priorities.map(priority => <DropdownMenuItem key={priority} disabled={selectedRows.every(row => row.priority === priority)}
+								onSelect={() => update.mutate({ ids: selected, body: { priority } })}>{t(`triage.${priority}`)}</DropdownMenuItem>)}
+						</DropdownMenuContent>
+					</DropdownMenu>
 					<OptionPicker
 						label={t("issues.columns.assignee")}
 						placeholder={t("issues.inbox.assign")}
 						items={[
 							{ value: "none", label: t("issues.inbox.unassign") },
+							...commonTeams.map(team => ({ value: `team:${team.id}`, label: t("triage.team", { name: team.slug }) })),
 							...members.map((member) => ({ value: `user:${member.id}`, label: member.email })),
 						]}
 						values={[]}
@@ -137,6 +161,9 @@ export function IssueTable({ org, rows, members, userId, isLoading, error, onRet
 						allowClear={false}
 						onChange={([value]) => update.mutate({ ids: selected, body: { assignedTo: value === "none" ? null : value } })}
 					/>
+					{failedTeams ? <Button variant="ghost" size="sm" onClick={() => failedTeams.refetch()}>{t("triage.teamsError")} · {t("common.retry")}</Button>
+						: projectTeams.some(result => result.isPending) ? <span role="status" className="text-xs">{t("common.loading")}</span>
+						: !commonTeams.length && teams.length > 0 && <span className="text-xs text-muted-foreground">{t("triage.noTeams")}</span>}
 					{canMerge && target && (
 						<>
 							<OptionPicker
@@ -170,7 +197,10 @@ export function IssueTable({ org, rows, members, userId, isLoading, error, onRet
 					/>
 				</div>
 			)}
-			<ErrorAlert error={update.error ?? (rows.length ? error : null)} />
+			{conditions.length > 0 ? <IssueConditions org={org} issues={conditions} pending={update.isPending} error={update.error}
+				close={() => { update.reset(); setConditions([]); }}
+				save={body => update.mutate({ ids: conditions.map(issue => issue.id), body })} />
+				: <ErrorAlert error={update.error ?? (rows.length ? error : null)} />}
 			<div className="[&_table]:table-fixed [&_td]:py-3 [&_tr]:scroll-mt-52">
 				<DataTable
 					columns={[selectionColumn, ...columns]}
@@ -187,14 +217,25 @@ export function IssueTable({ org, rows, members, userId, isLoading, error, onRet
 }
 
 function useIssueColumns(
-	org: string, members: Member[], backTo: string, userId: number | undefined,
-	disabled: boolean, update: (id: string, body: IssueUpdate) => void,
+	org: string, members: Member[], teams: PickerItem[], backTo: string, userId: number | undefined,
+	disabled: boolean, update: (id: string, body: IssueUpdate) => void, conditions: (issue: Issue) => void,
 ): ColumnDef<Issue>[] {
 	const { t } = useTranslation();
 	const format = useFormatters();
 	const now = Date.now();
+	function conditionLabel(details: Issue["statusDetails"]) {
+		return [
+			details.resolveInNextRelease && t("issues.triage.nextRelease"),
+			details.resolveInRelease,
+			details.resolveInCommit,
+			details.ignoreUntil && t("issues.triage.until", { date: format.dateTime(details.ignoreUntil) }),
+			details.ignoreCount && `${t("triage.events")}: ${format.number(details.ignoreCount)}`,
+			details.ignoreUserCount && `${t("triage.users")}: ${format.number(details.ignoreUserCount)}`,
+		].filter(Boolean).join(" · ");
+	}
 	const assignee = (issue: Issue) => {
 		const id = issue.assignedTo?.id;
+		if (issue.assignedTo?.type === "team") return teams.find(team => team.value === `team:${id}`)?.label ?? t("triage.team", { name: id });
 		return id ? members.find((member) => String(member.id) === id)?.email ?? id : t("issues.unassigned");
 	};
 
@@ -215,8 +256,12 @@ function useIssueColumns(
 					{issue.culprit && <p className="truncate font-mono text-xs text-muted-foreground" title={issue.culprit}>{issue.culprit}</p>}
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
 						<StatusBadge tone={levelTone[issue.level] ?? "neutral"}>{issue.level}</StatusBadge>
+						<span className={issue.priority === "high" ? "font-medium text-destructive" : undefined}>
+							{t("issues.fields.priority")}: {t(`triage.${issue.priority}`)}
+						</span>
 						<span className="truncate font-mono" title={issue.project.name}>{issue.shortId}</span>
 						<span className={issue.status === "resolved" ? "text-success" : undefined}>{t(`issues.inbox.status.${issue.status}`, { defaultValue: issue.status })}</span>
+						{Object.keys(issue.statusDetails).length > 0 && <span className="truncate" title={conditionLabel(issue.statusDetails)}>{conditionLabel(issue.statusDetails)}</span>}
 						<span className="truncate @5xl:hidden" title={assignee(issue)}>{assignee(issue)}</span>
 					</div>
 					<div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums @2xl:hidden">
@@ -281,8 +326,16 @@ function useIssueColumns(
 							{actions.filter(({ status }) => status !== issue.status).map(({ status, label }) => (
 								<DropdownMenuItem key={status} onSelect={() => update(issue.id, { status })}>{t(label)}</DropdownMenuItem>
 							))}
+							<DropdownMenuItem onSelect={() => conditions(issue)}>{t("triage.conditions")}</DropdownMenuItem>
+							<DropdownMenuSub>
+								<DropdownMenuSubTrigger>{t("issues.fields.priority")}</DropdownMenuSubTrigger>
+								<DropdownMenuSubContent>
+									{priorities.map(priority => <DropdownMenuItem key={priority} disabled={issue.priority === priority}
+										onSelect={() => update(issue.id, { priority })}>{t(`triage.${priority}`)}</DropdownMenuItem>)}
+								</DropdownMenuSubContent>
+							</DropdownMenuSub>
 							{(userId || issue.assignedTo) && <DropdownMenuSeparator />}
-							{userId && issue.assignedTo?.id !== String(userId) && (
+							{userId && (issue.assignedTo?.type === "team" || issue.assignedTo?.id !== String(userId)) && (
 								<DropdownMenuItem onSelect={() => update(issue.id, { assignedTo: `user:${userId}` })}>{t("issues.inbox.assignMe")}</DropdownMenuItem>
 							)}
 							{issue.assignedTo && <DropdownMenuItem onSelect={() => update(issue.id, { assignedTo: null })}>{t("issues.inbox.unassign")}</DropdownMenuItem>}

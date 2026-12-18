@@ -1,3 +1,4 @@
+import secrets
 import time
 from unittest.mock import AsyncMock
 
@@ -5,15 +6,17 @@ import httpx
 import pyotp
 import pytest
 
+from erivo.core.db import Database
 from erivo.core.settings import Settings
-from erivo.domains.identity.service import IdentityService
+from erivo.domains.identity.repository import IdentityRepository
+from erivo.domains.identity.service import IdentityService, digest
 from erivo.runners.api import create_app
 
 ACCOUNT = {"email": "owner@example.com", "password": "for-testing-only"}
 
 
 @pytest.fixture
-async def account(tmp_path, monkeypatch, request):
+async def account_app(tmp_path, monkeypatch):
     sender = AsyncMock()
     monkeypatch.setattr("erivo.domains.identity.notification.aiosmtplib.send", sender)
     app = create_app(
@@ -27,15 +30,39 @@ async def account(tmp_path, monkeypatch, request):
         )
     )
     async with app.router.lifespan_context(app):
-        identity = await app.state.container.get(IdentityService)
-        await identity.create_user(**ACCOUNT, is_superuser=getattr(request, "param", False))
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app),
-            base_url="http://test/api/0/",
-        ) as client:
-            response = await client.post("auth/login/", json=ACCOUNT)
-            client.headers["Authorization"] = "Bearer " + response.json()["token"]
-            yield client, sender
+        yield app, sender
+
+
+@pytest.fixture
+async def account(account_app, request):
+    app, sender = account_app
+    identity = await app.state.container.get(IdentityService)
+    await identity.create_user(**ACCOUNT, is_superuser=getattr(request, "param", False))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test/api/0/",
+    ) as client:
+        response = await client.post("auth/login/", json=ACCOUNT)
+        client.headers["Authorization"] = "Bearer " + response.json()["token"]
+        yield client, sender
+
+
+@pytest.fixture
+async def legacy_wildcard(account, account_app):
+    client, _ = account
+    app, _ = account_app
+    database = await app.state.container.get(Database)
+    user_id = (await client.get("auth/me/")).json()["id"]
+
+    async def create():
+        token = secrets.token_urlsafe(32)
+        async with database.transaction() as session:
+            await IdentityRepository(session).create_token(
+                user_id, "legacy", digest(token), ["event:read", "*"], None
+            )
+        return {"Authorization": f"Bearer {token}"}
+
+    return create
 
 
 @pytest.mark.parametrize("account", [True, False], indirect=True, ids=["superuser", "owner"])
@@ -97,8 +124,9 @@ async def test_recovery_revokes_access_and_prevents_reuse(account):
     assert (await client.post("auth/login/", json=new)).status_code == 200
 
 
-async def test_factor_verification_and_replay(account):
+async def test_factor_verification_and_replay(account, legacy_wildcard):
     client, _ = account
+    legacy = await legacy_wildcard()
     password = {"password": ACCOUNT["password"]}
     setup = await client.post("auth/security/setup/", json=password)
     secret = setup.json()["secret"]
@@ -106,24 +134,39 @@ async def test_factor_verification_and_replay(account):
     now = int(time.time())
     initial = dict(password, code=generator.at(now - 30))
     assert (await client.post("auth/security/enable/", json=initial)).status_code == 204
+    assert (await client.get("auth/me/", headers=legacy)).status_code == 401
     missing = await client.post("auth/login/", json=ACCOUNT)
     assert missing.json()["code"] == "code_required"
     sign_in = dict(ACCOUNT, code=generator.at(now))
     assert (await client.post("auth/login/", json=sign_in)).status_code == 200
     assert (await client.post("auth/login/", json=sign_in)).status_code == 400
+    legacy = await legacy_wildcard()
     disable = dict(password, code=generator.at(now + 30))
     assert (await client.post("auth/security/disable/", json=disable)).status_code == 204
+    assert (await client.get("auth/me/", headers=legacy)).status_code == 401
+    assert (await client.get("auth/me/")).status_code == 200
     assert (await client.post("auth/login/", json=ACCOUNT)).status_code == 200
 
 
-async def test_bulk_logout_preserves_scoped_tokens(account):
+@pytest.mark.parametrize("scopes", [["*"], ["scim:write:1", "*"]])
+async def test_api_cannot_issue_wildcard_token(account, scopes):
     client, _ = account
     assert (
-        await client.post("auth/tokens/", json={"name": "root", "scopes": ["*"]})
+        await client.post("auth/tokens/", json={"name": "root", "scopes": scopes})
     ).status_code == 403
-    token = (await client.post("auth/tokens/", json={"name": "CI"})).json()["token"]
+
+
+async def test_bulk_logout_preserves_scoped_tokens(account, legacy_wildcard):
+    client, _ = account
+    legacy = await legacy_wildcard()
+    assert (await client.get("auth/security/", headers=legacy)).status_code == 200
+    scopes = ["scim:write:1", "event:read"]
+    issued = await client.post("auth/tokens/", json={"name": "CI", "scopes": scopes})
+    assert issued.status_code == 201
+    assert issued.json()["scopes"] == scopes
     assert (await client.post("auth/sessions/end/")).status_code == 204
     assert (await client.get("auth/me/")).status_code == 401
-    client.headers["Authorization"] = "Bearer " + token
+    assert (await client.get("auth/me/", headers=legacy)).status_code == 401
+    client.headers["Authorization"] = "Bearer " + issued.json()["token"]
     assert (await client.get("auth/me/")).status_code == 200
     assert (await client.post("auth/sessions/end/")).status_code == 403

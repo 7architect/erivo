@@ -31,6 +31,18 @@ class Settings(BaseSettings):
     METRICS_TOKEN: str = ""
     ALLOW_PRIVATE_WEBHOOKS: bool = False
 
+    OIDC_ISSUER: str = ""
+    OIDC_CLIENT_ID: str = ""
+    OIDC_CLIENT_SECRET: str = ""
+    SAML_ENTITY_ID: str = ""
+    SAML_SSO_URL: str = ""
+    SAML_IDP_CERT: str = ""
+
+    AI_BASE_URL: str = ""
+    AI_API_KEY: str = ""
+    AI_MODEL: str = ""
+    AI_AUTO_INVESTIGATE: bool = False
+
     EMAIL_URL: str = ""
     FILE_STORAGE: Literal["local", "s3"] = "local"
     FILE_STORAGE_PATH: str = "./data"

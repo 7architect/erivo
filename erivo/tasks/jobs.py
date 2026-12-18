@@ -8,9 +8,12 @@ from sqlalchemy.engine import make_url
 
 from erivo.core.settings import Settings
 from erivo.domains.alerts.service import AlertService
+from erivo.domains.cron.service import CronService
 from erivo.domains.events.partitions import PartitionManager
+from erivo.domains.investigation.service import InvestigationService
 from erivo.domains.issues.service import IssueService
 from erivo.domains.outcomes.service import OutcomeService
+from erivo.domains.performance.service import PerformanceService
 from erivo.domains.telemetry.uptime import UptimeService
 
 logger = logging.getLogger(__name__)
@@ -68,10 +71,7 @@ async def create_jobs(
         service = await container.get(AlertService)
         await service.check_metrics()
 
-    @app.task(name="monitors.check", queue="maintenance")
-    async def monitors(timestamp: int = 0) -> None:
-        service = await container.get(UptimeService)
-        await service.check_due()
+    _register_monitors(app, container, periodic)
 
     if periodic:
         app.periodic(cron="0 * * * *")(partitions)
@@ -79,9 +79,36 @@ async def create_jobs(
         app.periodic(cron="* * * * *")(user_counts)
         app.periodic(cron="* * * * *")(frequency)
         app.periodic(cron="* * * * *")(metrics)
-        app.periodic(cron="* * * * *")(monitors)
 
     return app, deliver_task
+
+
+def _register_monitors(app: App, container: AsyncContainer, periodic: bool) -> None:
+    @app.task(name="monitors.check", queue="maintenance")
+    async def monitors(timestamp: int = 0) -> None:
+        service = await container.get(UptimeService)
+        await service.check_due()
+
+    @app.task(name="investigation.check", queue="maintenance")
+    async def check_investigation(timestamp: int = 0) -> None:
+        service = await container.get(InvestigationService)
+        await service.check_due()
+
+    @app.task(name="cron.check", queue="maintenance")
+    async def check_cron(timestamp: int = 0) -> None:
+        service = await container.get(CronService)
+        await service.check_due()
+
+    @app.task(name="performance.check", queue="maintenance")
+    async def check_performance(timestamp: int = 0) -> None:
+        service = await container.get(PerformanceService)
+        await service.check_due()
+
+    if periodic:
+        app.periodic(cron="*/5 * * * *")(check_performance)
+        app.periodic(cron="* * * * *")(check_cron)
+        app.periodic(cron="*/2 * * * *")(check_investigation)
+        app.periodic(cron="* * * * *")(monitors)
 
 
 async def outbox_loop(

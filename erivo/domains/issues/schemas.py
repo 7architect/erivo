@@ -1,8 +1,9 @@
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from erivo.domains.issues.models import DEFAULT_PRIORITY, TRIAGE_STATE_KEY, IssuePriority
 from erivo.domains.issues.repository import IssueWithProject
 
 
@@ -10,24 +11,48 @@ class IssueUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     status: Literal["unresolved", "resolved", "ignored"] | None = None
+    priority: IssuePriority | None = None
     assigned_to: str | None = Field(default=None, alias="assignedTo")
     resolve_in_next_release: bool = Field(default_factory=bool, alias="resolveInNextRelease")
+    resolve_in_release: str | None = Field(
+        default=None, alias="resolveInRelease", min_length=1, max_length=1024, pattern=r"^[^\x00]+$"
+    )
+    resolve_in_commit: str | None = Field(
+        default=None, alias="resolveInCommit", min_length=1, max_length=1024, pattern=r"^[^\x00]+$"
+    )
     ignore_until: AwareDatetime | None = Field(default=None, alias="ignoreUntil")
+    ignore_count: int | None = Field(default=None, alias="ignoreCount", strict=True, ge=1, le=10000)
+    ignore_user_count: int | None = Field(
+        default=None, alias="ignoreUserCount", strict=True, ge=1, le=10000
+    )
 
     @model_validator(mode="after")
     def validate_status_options(self) -> "IssueUpdate":
-        if self.resolve_in_next_release and self.status != "resolved":
-            raise ValueError("resolveInNextRelease requires status=resolved")
+        modes = sum(
+            (
+                self.resolve_in_next_release,
+                self.resolve_in_release is not None,
+                self.resolve_in_commit is not None,
+            )
+        )
+        if modes and self.status != "resolved":
+            raise ValueError("Release and commit resolution require status=resolved")
+        if modes > 1:
+            raise ValueError("Specify only one resolution mode")
+        if (
+            self.ignore_until is not None
+            or self.ignore_count is not None
+            or self.ignore_user_count is not None
+        ) and self.status != "ignored":
+            raise ValueError("Snooze options require status=ignored")
         if self.ignore_until is not None:
-            if self.status != "ignored":
-                raise ValueError("ignoreUntil requires status=ignored")
             self.ignore_until = self.ignore_until.astimezone(UTC)
         return self
 
 
 class AssignedToOut(BaseModel):
     id: str
-    type: str
+    type: Literal["user", "team"]
 
 
 class ProjectRefOut(BaseModel):
@@ -42,6 +67,15 @@ class IssueStatsOut(BaseModel):
     h24: list[list[int]] = Field(alias="24h")
 
 
+class IssueStatusDetails(TypedDict, total=False):
+    ignoreUntil: str
+    ignoreCount: int
+    ignoreUserCount: int
+    resolveInNextRelease: bool
+    resolveInRelease: str
+    resolveInCommit: str
+
+
 class IssueOut(BaseModel):
     id: str
     short_id: str = Field(alias="shortId")
@@ -52,6 +86,8 @@ class IssueOut(BaseModel):
     type: str
     metadata: dict[str, Any]
     status: str
+    priority: IssuePriority
+    status_details: IssueStatusDetails = Field(alias="statusDetails")
     first_seen: datetime = Field(alias="firstSeen")
     last_seen: datetime = Field(alias="lastSeen")
     count: str
@@ -74,6 +110,8 @@ class IssueOut(BaseModel):
             if issue.assigned_to_user_id is not None
             else None
         )
+        if item.assigned_team_id is not None:
+            assigned = AssignedToOut(id=str(item.assigned_team_id), type="team")
         return cls(
             id=str(issue.id),
             shortId=f"{item.project_slug.upper()}-{issue.short_id}",
@@ -82,8 +120,10 @@ class IssueOut(BaseModel):
             level=issue.level,
             platform=issue.platform,
             type=issue.type,
-            metadata=issue.meta,
+            metadata={key: value for key, value in issue.meta.items() if key != TRIAGE_STATE_KEY},
             status=issue.status,
+            priority=issue.meta.get("priority", DEFAULT_PRIORITY),
+            statusDetails=issue.meta.get("statusDetails", {}),
             firstSeen=issue.first_seen,
             lastSeen=issue.last_seen,
             count=str(issue.times_seen),

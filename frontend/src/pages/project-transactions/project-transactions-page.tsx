@@ -18,6 +18,7 @@ import { useFormatters } from "@/shared/hooks/use-formatters";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
 import { Skeleton } from "@/shared/ui/skeleton";
+import { PerformanceIssues } from "./performance-issues";
 
 type Row = Transaction & { id: string };
 
@@ -58,13 +59,14 @@ export function ProjectTransactionsPage() {
 				actions={<PeriodSelect value={period} options={statsPeriods} onValueChange={(period) => apply({ period, name: null })} />}
 			/>
 			<ErrorAlert error={summary.error ?? list.error} />
-			<div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+			<div className="grid grid-cols-2 gap-2 sm:gap-4 xl:grid-cols-5 max-sm:[&>*:first-child]:col-span-2">
 				<StatCard label={t("transactions.summary.count")} value={s ? format.number(s.count) : "—"} />
 				<StatCard label="p50" value={format.duration(s?.p50_ms)} />
 				<StatCard label="p95" value={format.duration(s?.p95_ms)} />
 				<StatCard label="p99" value={format.duration(s?.p99_ms)} />
 				<StatCard label={t("transactions.summary.errorRate")} value={s ? format.percent(s.error_rate) : "—"} />
 			</div>
+			<PerformanceIssues key={`${org}/${project}`} org={org} project={project} />
 			<Card>
 				<CardHeader className="flex flex-wrap items-center justify-between gap-2">
 					<CardTitle>{t("transactions.byName")}</CardTitle>

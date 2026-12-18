@@ -19,6 +19,7 @@ import { PageHeader } from "@/components/page-header";
 import { RelativeTime } from "@/components/relative-time";
 import { DataTable } from "@/components/data-table";
 import { SecurityCard } from "./security-card";
+import { SsoCard } from "./sso-card";
 import { i18next, languageNames, supportedLanguages } from "@/shared/i18n";
 import { Button } from "@/shared/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/shared/ui/card";
@@ -111,6 +112,7 @@ export function AccountPage() {
 			<div className="grid gap-6 xl:grid-cols-[1fr_22rem]">
 				<div className="min-w-0 space-y-6">
 					<SecurityCard />
+					<SsoCard />
 					<Card>
 						<CardHeader>
 							<CardTitle>{t("account.tokens.title")}</CardTitle>

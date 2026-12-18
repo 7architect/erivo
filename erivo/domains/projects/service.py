@@ -3,20 +3,22 @@ from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from redis.asyncio import Redis
-from sqlalchemy import select
 
 from erivo.api.errors import not_found
 from erivo.core.db import Database
+from erivo.domains.audit.models import AuditEvent, AuditField
+from erivo.domains.audit.repository import AuditRepository
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.ingest.auth import ProjectKey, ProjectKeyCache
 from erivo.domains.organizations.access import OrganizationAccess
-from erivo.domains.organizations.models import Membership
 from erivo.domains.projects.access import ProjectAccess
 from erivo.domains.projects.models import Project
 from erivo.domains.projects.models import ProjectKey as ProjectKeyModel
+from erivo.domains.projects.ownership import OwnershipRepository
 from erivo.domains.projects.repository import ProjectRepository
 from erivo.domains.projects.schemas import OwnershipIn, OwnershipOut
 from erivo.domains.projects.vcs import CommitInfo, VcsService
+from erivo.domains.projects.visibility import project_scope
 
 
 class ProjectKeyLoader:
@@ -55,7 +57,7 @@ class ProjectService:
         async with self._database.session() as session:
             organization = await OrganizationAccess(session).require(user, organization_ref)
             return await ProjectRepository(session).list_for_organization(
-                organization.organization.id
+                project_scope(user, organization.organization.id)
             )
 
     async def list_ownership(
@@ -70,8 +72,7 @@ class ProjectService:
                 organization_ref,
                 project_ref,
             )
-            rows = await ProjectRepository(session).list_ownership(project.id)
-        return [OwnershipOut.model_validate(row) for row in rows]
+            return await OwnershipRepository(session).list_rules(project.id)
 
     async def create_ownership(
         self,
@@ -87,24 +88,15 @@ class ProjectService:
                 project_ref,
                 write=True,
             )
-            member = await session.scalar(
-                select(Membership).where(
-                    Membership.organization_id == project.organization_id,
-                    Membership.user_id == body.assignee_user_id,
-                )
+            rule = await OwnershipRepository(session).create_manual(project.id, body)
+            AuditRepository(session).record(
+                user,
+                project.organization_id,
+                AuditEvent.OWNERSHIP_CREATED,
+                rule.id,
+                project_id=project.id,
             )
-            if member is None:
-                raise not_found()
-            rule = await ProjectRepository(session).create_ownership(
-                {
-                    "project_id": project.id,
-                    "matcher": body.matcher,
-                    "pattern": body.pattern,
-                    "assignee_user_id": body.assignee_user_id,
-                    "is_active": body.is_active,
-                }
-            )
-        return OwnershipOut.model_validate(rule)
+            return rule
 
     async def delete_ownership(
         self,
@@ -120,10 +112,14 @@ class ProjectService:
                 project_ref,
                 write=True,
             )
-            rule = await ProjectRepository(session).find_ownership(rule_id)
-            if rule is None or rule.project_id != project.id:
-                raise not_found()
-            await ProjectRepository(session).delete_ownership(rule)
+            await OwnershipRepository(session).delete_rule(project.id, rule_id)
+            AuditRepository(session).record(
+                user,
+                project.organization_id,
+                AuditEvent.OWNERSHIP_DELETED,
+                rule_id,
+                project_id=project.id,
+            )
 
     async def create(
         self,
@@ -154,6 +150,21 @@ class ProjectService:
                 is_active=True,
                 rate_limit_count=0,
                 rate_limit_window=60,
+            )
+            audit = AuditRepository(session)
+            audit.record(
+                user,
+                project.organization_id,
+                AuditEvent.PROJECT_CREATED,
+                project.id,
+                project_id=project.id,
+            )
+            audit.record(
+                user,
+                project.organization_id,
+                AuditEvent.KEY_CREATED,
+                key.id,
+                project_id=project.id,
             )
         await self._invalidate(project.id)
         return project, key
@@ -198,6 +209,26 @@ class ProjectService:
             )
             if updated is None:
                 raise not_found()
+            fields = tuple(
+                field
+                for field, supplied in (
+                    (AuditField.NAME, name is not None),
+                    (AuditField.PLATFORM, platform is not None),
+                    (AuditField.SETTINGS, settings is not None),
+                    (AuditField.IS_ACTIVE, is_active is not None),
+                    (AuditField.RETENTION_DAYS, retention_days is not None or clear_retention),
+                )
+                if supplied
+            )
+            if fields:
+                AuditRepository(session).record(
+                    user,
+                    project.organization_id,
+                    AuditEvent.PROJECT_UPDATED,
+                    project.id,
+                    project_id=project.id,
+                    fields=fields,
+                )
         await self._invalidate(project.id)
         return updated
 
@@ -214,7 +245,14 @@ class ProjectService:
                 project_ref,
                 write=True,
             )
-            await ProjectRepository(session).delete(project.id)
+            if await ProjectRepository(session).delete(project.id):
+                AuditRepository(session).record(
+                    user,
+                    project.organization_id,
+                    AuditEvent.PROJECT_DELETED,
+                    project.id,
+                    project_id=project.id,
+                )
         await self._invalidate(project.id)
 
     async def list_keys(
@@ -253,6 +291,13 @@ class ProjectService:
                 rate_limit_count=rate_limit_count,
                 rate_limit_window=rate_limit_window,
             )
+            AuditRepository(session).record(
+                user,
+                project.organization_id,
+                AuditEvent.KEY_CREATED,
+                key.id,
+                project_id=project.id,
+            )
         await self._invalidate(project.id)
         return key
 
@@ -285,6 +330,13 @@ class ProjectService:
             )
             if key is None:
                 raise not_found()
+            AuditRepository(session).record(
+                user,
+                project.organization_id,
+                AuditEvent.KEY_UPDATED,
+                key.id,
+                project_id=project.id,
+            )
         await self._invalidate(project.id)
         return key
 
@@ -302,7 +354,14 @@ class ProjectService:
                 project_ref,
                 write=True,
             )
-            await ProjectRepository(session).delete_key(project.id, key_id)
+            if await ProjectRepository(session).delete_key(project.id, key_id):
+                AuditRepository(session).record(
+                    user,
+                    project.organization_id,
+                    AuditEvent.KEY_DELETED,
+                    key_id,
+                    project_id=project.id,
+                )
         await self._invalidate(project.id)
 
     def dsn(self, public_url: str, project_id: int, public_key: str) -> str:

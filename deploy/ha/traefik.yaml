@@ -1,0 +1,13 @@
+entryPoints:
+  https:
+    address: ':8443'
+    transport:
+      respondingTimeouts:
+        readTimeout: 60s
+        writeTimeout: 0s # Live SSE has no fixed response duration.
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+log:
+  level: INFO

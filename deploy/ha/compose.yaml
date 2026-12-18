@@ -1,0 +1,69 @@
+# Run one project per application node; see README for rollout and singleton jobs.
+x-app: &app
+  image: ${ERIVO_IMAGE:?Set ERIVO_IMAGE to the release image}
+  env_file:
+    - path: ${ERIVO_ENV_FILE:?Set ERIVO_ENV_FILE to the shared settings file}
+      format: raw
+  environment: &env
+    HOST: 0.0.0.0
+    PORT: '8000'
+    SERVER_WORKERS: '1'
+    ANALYTICS_ENGINE: postgres
+    FILE_STORAGE: local
+    FILE_STORAGE_PATH: /data
+  volumes:
+    - type: bind
+      source: ${ERIVO_FILES_DIR:?Set ERIVO_FILES_DIR to the shared filesystem subdirectory}
+      target: /data
+      bind:
+        create_host_path: false
+    - type: bind
+      source: ${ERIVO_TRUST_DIR:?Set ERIVO_TRUST_DIR to the CA directory}
+      target: /etc/erivo/trust
+      read_only: true
+      bind:
+        create_host_path: false
+  init: true
+  stop_grace_period: 90s
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *app
+    environment:
+      <<: *env
+      SERVER_ROLE: api
+    ports:
+      - '${API_BIND_IP:?Set API_BIND_IP to the private node address}:${API_PORT:-8000}:8000'
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 3
+
+  worker:
+    <<: *app
+    environment:
+      <<: *env
+      SERVER_ROLE: worker
+    healthcheck: &background-health
+      test: [CMD, python, -m, erivo.core.health]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  beat:
+    <<: *app
+    profiles: [beat]
+    environment:
+      <<: *env
+      SERVER_ROLE: beat
+    healthcheck: *background-health
+
+  migrate:
+    <<: *app
+    profiles: [ops]
+    command: [python, -m, erivo, migrate]
+    restart: 'no'
