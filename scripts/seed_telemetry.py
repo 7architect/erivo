@@ -286,6 +286,10 @@ def main() -> None:
         login.raise_for_status()
         headers = {"Authorization": f"Bearer {login.json()['token']}"}
         projects = client.get("/api/0/organizations/demo/projects/", headers=headers).json()
+        if not projects:
+            raise RuntimeError("Run seed_demo before seed_telemetry")
+        slugs = [item["slug"] for item in projects]
+        target = "web" if "web" in slugs else slugs[0]
         now = datetime.now(UTC)
         for project in projects:
             slug = project["slug"]
@@ -385,7 +389,7 @@ def main() -> None:
 
         issues = client.get(
             "/api/0/organizations/demo/issues/",
-            params={"query": "", "project": "web", "limit": 10},
+            params={"query": "", "project": target, "limit": 10},
             headers=headers,
         ).json()
         if issues:
@@ -424,13 +428,13 @@ def main() -> None:
                     "name": "Core Web Vitals",
                     "shared": True,
                     "widgets": [
-                        {"type": "issues", "title": "Открытые issues", "project_slug": "web"},
-                        {"type": "transactions", "title": "Транзакции", "project_slug": "web"},
-                        {"type": "p95", "title": "p95 latency", "project_slug": "web"},
+                        {"type": "issues", "title": "Открытые issues", "project_slug": target},
+                        {"type": "transactions", "title": "Транзакции", "project_slug": target},
+                        {"type": "p95", "title": "p95 latency", "project_slug": target},
                         {
                             "type": "metric",
                             "title": "http.server.duration",
-                            "project_slug": "web",
+                            "project_slug": target,
                             "metric_name": "http.server.duration",
                         },
                     ],

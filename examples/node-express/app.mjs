@@ -2,9 +2,11 @@ import * as Sentry from "@sentry/node";
 import express from "express";
 import { once } from "node:events";
 
+const dsn = new URL(process.env.SENTRY_DSN);
+if (dsn.hostname !== "127.0.0.1") throw new Error("The SDK example requires a loopback DSN");
 let transactionId;
 Sentry.init({
-  dsn: process.env.SENTRY_DSN,
+  dsn: dsn.href,
   environment: "testing",
   tracesSampleRate: 1.0,
   // Exercise transaction envelopes; the Python example exercises streamed spans.
