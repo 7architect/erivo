@@ -26,17 +26,29 @@ from erivo.core.container import create_container
 from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.domains.alerts.controller import router as alerts
+from erivo.domains.audit.controller import router as audit
+from erivo.domains.cron.controller import router as cron
 from erivo.domains.dashboard.controller import router as dashboard
+from erivo.domains.discover.controller import router as discover
 from erivo.domains.events.controller import router as events
+from erivo.domains.fingerprints.controller import router as fingerprints
 from erivo.domains.identity.controller import router as identity
+from erivo.domains.impact.controller import router as impact
 from erivo.domains.ingest.buffer import EventBuffer
 from erivo.domains.ingest.controller import IngestController
+from erivo.domains.investigation.controller import router as investigation
 from erivo.domains.issues.controller import router as issues
 from erivo.domains.organizations.controller import router as organizations
 from erivo.domains.outcomes.controller import router as outcomes
+from erivo.domains.performance.controller import router as performance
 from erivo.domains.projects.controller import router as projects
 from erivo.domains.releases.controller import router as releases
+from erivo.domains.scim.controller import router as scim
+from erivo.domains.sso.controller import router as sso
+from erivo.domains.suspects.controller import router as suspects
+from erivo.domains.teams.controller import router as teams
 from erivo.domains.telemetry.controller import router as telemetry
+from erivo.domains.timeline.controller import router as timeline
 from erivo.runners.lifecycle import running
 
 
@@ -120,6 +132,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         dashboard,
         outcomes,
         telemetry,
+        scim,
+        performance,
+        sso,
+        cron,
+        fingerprints,
+        impact,
+        suspects,
+        investigation,
+        discover,
+        audit,
+        timeline,
+        teams,
     ):
         app.include_router(router, prefix="/api/0")
     app.include_router(live_router)

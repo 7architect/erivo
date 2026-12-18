@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 from uuid import UUID
 
 from erivo.api.errors import DomainError, not_found
@@ -11,6 +12,7 @@ from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.issues.access import IssueAccess
 from erivo.domains.organizations.access import OrganizationAccess
 from erivo.domains.projects.access import ProjectAccess
+from erivo.domains.projects.visibility import project_scope
 from erivo.domains.telemetry.detectors import detect_performance_insights
 from erivo.domains.telemetry.models import (
     CheckIn,
@@ -18,6 +20,7 @@ from erivo.domains.telemetry.models import (
     Transaction,
     UserReport,
 )
+from erivo.domains.telemetry.replay_dom import sanitize_events
 from erivo.domains.telemetry.repository import TelemetryRepository
 from erivo.domains.telemetry.schemas import (
     MetricPointOut,
@@ -103,11 +106,11 @@ class TelemetryService:
                 organization_ref,
                 project_ref,
             )
-            # Erivo grants project read access through organization membership.
             rows = await TelemetryRepository(session).trace(
                 project.organization_id,
                 trace_id,
                 project_id=None if scope == "organization" else project.id,
+                project_ids=project_scope(user, project.organization_id),
             )
         if not rows:
             raise not_found()
@@ -196,6 +199,7 @@ class TelemetryService:
         organization_ref: str,
         project_ref: str,
         replay_id: UUID,
+        after_segment: int | None = None,
     ) -> ReplayDetailOut:
         async with self._database.session() as session:
             project = await ProjectAccess(session).require(
@@ -203,9 +207,13 @@ class TelemetryService:
                 organization_ref,
                 project_ref,
             )
-            rows = await TelemetryRepository(session).replay_segments(project.id, replay_id)
-        if not rows:
-            raise not_found()
+            repo = TelemetryRepository(session)
+            rows, next_segment = await repo.replay_segments(project.id, replay_id, after_segment)
+            # A cursor past the last page is empty, but an unknown replay is still 404.
+            if not rows and (
+                after_segment is None or not await repo.has_replay(project.id, replay_id)
+            ):
+                raise not_found()
         return ReplayDetailOut(
             replay_id=replay_id,
             segments=[
@@ -213,10 +221,15 @@ class TelemetryService:
                     kind=row.kind,
                     segment_id=row.segment_id,
                     timestamp=row.timestamp,
-                    payload=row.payload,
+                    payload=(
+                        await asyncio.to_thread(_safe_playback, row.payload)
+                        if row.kind == "recording"
+                        else row.payload
+                    ),
                 )
                 for row in rows
             ],
+            next_segment=next_segment,
         )
 
     async def profiles(
@@ -228,6 +241,7 @@ class TelemetryService:
         period: str | None = None,
         query: str | None = None,
         cursor: str | None = None,
+        profiler_id: UUID | None = None,
     ) -> TelemetryPage[ProfileSummaryOut]:
         marker = _time_cursor(cursor)
         async with self._database.session() as session:
@@ -237,9 +251,18 @@ class TelemetryService:
                 project_ref,
             )
             rows = await TelemetryRepository(session).profiles(
-                project.id, limit + 1, _since(period), query, marker
+                project.id, limit + 1, _since(period), query, marker, profiler_id
             )
-        result = [ProfileSummaryOut.model_validate(row) for row in rows]
+        result = [
+            ProfileSummaryOut.model_validate(
+                dict(row)
+                | {
+                    "profiler_id": _profile_uuid(row["profiler_id"]),
+                    "chunk_id": _profile_uuid(row["chunk_id"]),
+                }
+            )
+            for row in rows
+        ]
         return _time_page(result, limit, marker, lambda row: (row.timestamp, row.id))
 
     async def profile(
@@ -258,7 +281,10 @@ class TelemetryService:
             row = await TelemetryRepository(session).profile(project.id, profile_id)
         if row is None:
             raise not_found()
-        return ProfileOut.model_validate(row)
+        profile = ProfileOut.model_validate(row)
+        profile.profiler_id = _profile_uuid(row.payload.get("profiler_id"))
+        profile.chunk_id = _profile_uuid(row.payload.get("chunk_id"))
+        return profile
 
     async def metrics(
         self,
@@ -335,6 +361,7 @@ class TelemetryService:
                 since,
                 marker,
                 trace_id,
+                project_ids=project_scope(user, organization_id),
             )
         return _time_page(rows, limit, marker, lambda row: (row.timestamp, row.id))
 
@@ -363,6 +390,7 @@ class TelemetryService:
                 monitor_slug,
                 project.id if project else None,
                 kind,
+                project_ids=project_scope(user, organization.organization.id),
             )
 
     async def user_reports(
@@ -421,3 +449,21 @@ def _period_seconds(value: str) -> int:
     except (ValueError, KeyError):
         raise DomainError(400, "invalid_period", "Invalid period") from None
     return seconds
+
+
+def _profile_uuid(value: Any) -> UUID | None:
+    try:
+        return UUID(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def _safe_playback(payload: dict[str, Any]) -> dict[str, Any]:
+    # Old recordings were stored before replay-specific scrubbing. Never return their DOM
+    # or unrecognized recording fields directly to the player.
+    raw = payload.get("events")
+    try:
+        events = sanitize_events(cast(list[Any], raw)) if isinstance(raw, list) else []
+    except ValueError:
+        events = []
+    return {"events": events}

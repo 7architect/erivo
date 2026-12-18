@@ -13,6 +13,7 @@ from erivo.domains.organizations.access import OrganizationAccess
 from erivo.domains.outcomes.models import Outcome
 from erivo.domains.outcomes.repository import OutcomeRepository
 from erivo.domains.projects.access import ProjectAccess
+from erivo.domains.projects.visibility import project_scope
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +101,9 @@ class OutcomeService:
             organization = await OrganizationAccess(session).require(user, organization_ref)
             organization_id = organization.organization.id
         async with self._database.analytics_session() as session:
-            return await OutcomeRepository(session).list_for_organization(organization_id)
+            return await OutcomeRepository(session).list_for_organization(
+                project_scope(user, organization_id)
+            )
 
     async def project_stats(
         self,

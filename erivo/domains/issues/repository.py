@@ -1,13 +1,15 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
-from sqlalchemy import String, cast, delete, func, literal, or_, select, tuple_, update
+from sqlalchemy import Select, String, cast, delete, func, literal, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.core.sql import for_update, insert_for, is_sqlite
 from erivo.domains.alerts.models import NotificationOutbox
 from erivo.domains.events.models import Event
+from erivo.domains.fingerprints.models import FingerprintRoute
 from erivo.domains.issues.models import (
     Issue,
     IssueComment,
@@ -15,11 +17,12 @@ from erivo.domains.issues.models import (
     IssueOccurrence,
     IssueStatBucket,
     IssueTagValue,
+    IssueTeamAssignment,
     IssueView,
 )
 from erivo.domains.issues.search import IssueFilters, compile_terms, parse
 from erivo.domains.projects.models import Project
-from erivo.domains.releases.models import Release
+from erivo.domains.releases.models import Release, ReleaseProject
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,6 +31,7 @@ class IssueWithProject:
     project_slug: str
     project_name: str
     organization_id: int
+    assigned_team_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,14 +47,14 @@ class IssueRepository:
         self._session = session
 
     async def filter_values(
-        self, organization_id: int, projects: list[str] | None, key: str | None
+        self, project_ids: Select[tuple[int]], projects: list[str] | None, key: str | None
     ) -> list[str]:
         column = IssueTagValue.value if key else IssueTagValue.key
         statement = (
             select(column)
             .join(Issue, Issue.id == IssueTagValue.issue_id)
             .join(Project, Project.id == Issue.project_id)
-            .where(Project.organization_id == organization_id)
+            .where(Project.id.in_(project_ids))
         )
         if projects and "-1" not in projects:
             statement = statement.where(
@@ -63,8 +67,15 @@ class IssueRepository:
 
     async def find(self, issue_id: int) -> IssueWithProject | None:
         statement = (
-            select(Issue, Project.slug, Project.name, Project.organization_id)
+            select(
+                Issue,
+                Project.slug,
+                Project.name,
+                Project.organization_id,
+                IssueTeamAssignment.team_id,
+            )
             .join(Project, Project.id == Issue.project_id)
+            .outerjoin(IssueTeamAssignment, IssueTeamAssignment.issue_id == Issue.id)
             .where(Issue.id == issue_id)
         )
         row = (await self._session.execute(statement)).first()
@@ -77,6 +88,8 @@ class IssueRepository:
         user_id: int,
         organization_id: int,
         filters: IssueFilters,
+        *,
+        project_ids: Select[tuple[int]] | None = None,
     ) -> IssueSearchResult:
         terms = parse(filters.query)
         since = (
@@ -86,8 +99,15 @@ class IssueRepository:
         )
         sort_column = filters.sort_column
         statement = (
-            select(Issue, Project.slug, Project.name, Project.organization_id)
+            select(
+                Issue,
+                Project.slug,
+                Project.name,
+                Project.organization_id,
+                IssueTeamAssignment.team_id,
+            )
             .join(Project, Project.id == Issue.project_id)
+            .outerjoin(IssueTeamAssignment, IssueTeamAssignment.issue_id == Issue.id)
             .where(
                 Project.organization_id == organization_id,
                 compile_terms(
@@ -99,6 +119,9 @@ class IssueRepository:
                 ),
             )
         )
+
+        if project_ids is not None:
+            statement = statement.where(Project.id.in_(project_ids))
 
         if filters.project and "-1" not in filters.project:
             statement = statement.where(
@@ -207,6 +230,29 @@ class IssueRepository:
 
     async def merge(self, target: Issue, sources: list[Issue]) -> None:
         source_ids = [issue.id for issue in sources]
+        # Invalidate split confirmations/receipts for every route that changes owner.
+        route_versions = insert_for(self._session, FingerprintRoute).from_select(
+            ["project_id", "hash", "revision", "retired_issue_id"],
+            select(
+                IssueFingerprint.project_id,
+                IssueFingerprint.hash,
+                literal(uuid4(), type_=FingerprintRoute.revision.type),
+                IssueFingerprint.issue_id,
+            ).where(IssueFingerprint.issue_id.in_(source_ids)),
+        )
+        await self._session.execute(
+            route_versions.on_conflict_do_update(
+                index_elements=[FingerprintRoute.project_id, FingerprintRoute.hash],
+                set_={
+                    "revision": route_versions.excluded.revision,
+                    "split_revision": None,
+                    "split_source_short_id": None,
+                    "retired_issue_id": func.greatest(
+                        FingerprintRoute.retired_issue_id, route_versions.excluded.retired_issue_id
+                    ),
+                },
+            )
+        )
         # (project_id, hash) is the key; only its owner changes.
         await self._session.execute(
             update(IssueFingerprint)
@@ -308,18 +354,36 @@ class IssueRepository:
             select(func.max(Release.id)).where(Release.organization_id == organization_id)
         )
 
+    async def resolution_release(
+        self, project_id: int, organization_id: int, *, version: str | None, commit: str | None
+    ) -> Release | None:
+        return await self._session.scalar(
+            select(Release)
+            .join(ReleaseProject, ReleaseProject.release_id == Release.id)
+            .where(
+                ReleaseProject.project_id == project_id,
+                Release.organization_id == organization_id,
+                Release.version == version if version is not None else Release.ref == commit,
+            )
+            .order_by(Release.date_created.desc(), Release.id.desc())
+            .limit(1)
+        )
+
     async def update(
         self,
         issue_id: int,
         *,
-        status: str | None,
-        meta: dict[str, Any] | None,
-        assignee_id: int | None,
-        set_assignee: bool,
+        status: str | None = None,
+        meta: dict[str, Any] | None = None,
+        assignee_id: int | None = None,
+        set_assignee: bool = False,
+        team_id: int | None = None,
+        resolved_in_release: str | None = None,
     ) -> None:
         values: dict[str, Any] = {}
         if status is not None:
             values["status"] = status
+            values["resolved_in_release"] = resolved_in_release
         if meta is not None:
             values["meta"] = meta
         if set_assignee:
@@ -327,6 +391,23 @@ class IssueRepository:
         if not values:
             return
         await self._session.execute(update(Issue).where(Issue.id == issue_id).values(**values))
+        if set_assignee:
+            if team_id is None:
+                await self._session.execute(
+                    delete(IssueTeamAssignment).where(IssueTeamAssignment.issue_id == issue_id)
+                )
+            else:
+                statement = insert_for(self._session, IssueTeamAssignment).from_select(
+                    ["issue_id", "project_id", "team_id"],
+                    select(Issue.id, Issue.project_id, literal(team_id)).where(
+                        Issue.id == issue_id
+                    ),
+                )
+                await self._session.execute(
+                    statement.on_conflict_do_update(
+                        index_elements=[IssueTeamAssignment.issue_id], set_={"team_id": team_id}
+                    )
+                )
 
     async def delete_many(self, issue_ids: list[int]) -> None:
         if not issue_ids:
@@ -368,15 +449,6 @@ class IssueRepository:
             .returning(IssueComment.id)
         )
         return deleted is not None
-
-    async def member_exists(self, organization_id: int, user_id: int) -> bool:
-        from erivo.domains.organizations.models import Membership
-
-        statement = select(Membership.user_id).where(
-            Membership.organization_id == organization_id,
-            Membership.user_id == user_id,
-        )
-        return await self._session.scalar(statement) is not None
 
     async def tag_summary(self, issue_id: int) -> list[tuple[str, int, int]]:
         statement = (

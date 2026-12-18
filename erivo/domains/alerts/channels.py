@@ -10,6 +10,7 @@ import httpx
 import orjson
 
 from erivo.core.settings import Settings
+from erivo.domains.alerts.integration_clients import Jira, Linear, PagerDuty
 from erivo.domains.alerts.network import ensure_public_url
 
 
@@ -21,10 +22,22 @@ def uptime_heading(payload: dict[str, Any]) -> str:
     return "Uptime recovered" if payload.get("status") == "recovered" else "Uptime down"
 
 
-def format_alert(payload: dict[str, Any]) -> str:
+def cron_heading(payload: dict[str, Any]) -> str:
+    return "Cron recovered" if payload.get("status") == "recovered" else "Cron failed"
+
+
+def monitor_heading(payload: dict[str, Any]) -> str | None:
     if payload.get("kind") == "uptime":
+        return uptime_heading(payload)
+    if payload.get("kind") == "cron":
+        return cron_heading(payload)
+    return None
+
+
+def format_alert(payload: dict[str, Any]) -> str:
+    if heading := monitor_heading(payload):
         project = payload.get("project_slug") or payload.get("project_id")
-        return f"{uptime_heading(payload)}: {payload.get('title', '')} (project {project})"
+        return f"{heading}: {payload.get('title', '')} (project {project})"
     return (
         f"{payload.get('kind')}: {payload.get('title', '')} "
         f"(project {payload.get('project_id')}, issue {payload.get('issue_id')})"
@@ -33,15 +46,13 @@ def format_alert(payload: dict[str, Any]) -> str:
 
 def format_telegram_alert(payload: dict[str, Any], public_url: str) -> dict[str, Any]:
     kind = str(payload.get("kind") or "")
-    heading = {
+    heading = monitor_heading(payload) or {
         "new_issue": "New issue",
         "regression": "Issue regressed",
         "event_frequency": "High error frequency",
         "metric": "Metric alert",
         "test": "Test notification",
     }.get(kind, "Erivo alert")
-    if kind == "uptime":
-        heading = uptime_heading(payload)
     project = payload.get("project_slug") or f"#{payload['project_id']}"
     issue_id = payload.get("issue_id")
     issue_number = payload.get("issue_number") or issue_id
@@ -55,6 +66,20 @@ def format_telegram_alert(payload: dict[str, Any], public_url: str) -> dict[str,
         summary.append(f"{occurrences} {unit}")
     lines = [f"<b>{heading}</b>", f"<i>{' · '.join(summary)}</i>"]
 
+    lines.extend(_telegram_details(payload))
+
+    message: dict[str, Any] = {
+        "text": "\n".join(lines),
+        "parse_mode": "HTML",
+        "link_preview_options": {"is_disabled": True},
+    }
+    if button := telegram_button(payload, public_url):
+        message["reply_markup"] = {"inline_keyboard": [[button]]}
+    return message
+
+
+def _telegram_details(payload: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
     title = str(payload.get("title") or "").strip()
     if title:
         excerpt = escape(title[:700] + ("…" if len(title) > 700 else ""))
@@ -66,15 +91,7 @@ def format_telegram_alert(payload: dict[str, Any], public_url: str) -> dict[str,
         details.append(f"Release <code>{escape(str(release)[:160])}</code>")
     if details:
         lines.extend(["", *details])
-
-    message: dict[str, Any] = {
-        "text": "\n".join(lines),
-        "parse_mode": "HTML",
-        "link_preview_options": {"is_disabled": True},
-    }
-    if button := telegram_button(payload, public_url):
-        message["reply_markup"] = {"inline_keyboard": [[button]]}
-    return message
+    return lines
 
 
 def telegram_button(payload: dict[str, Any], public_url: str) -> dict[str, str] | None:
@@ -99,6 +116,11 @@ def telegram_button(payload: dict[str, Any], public_url: str) -> dict[str, str] 
         return {
             "text": "Open uptime monitor",
             "url": f"{project_url}/uptime?monitor={quote(slug, safe='')}",
+        }
+    if payload.get("kind") == "cron" and (monitor_id := payload.get("monitor_id")) is not None:
+        return {
+            "text": "Open cron monitor",
+            "url": f"{project_url}/cron?monitor={quote(str(monitor_id), safe='')}",
         }
     return {"text": "Open alert rules", "url": f"{project_url}/alerts"}
 
@@ -178,7 +200,7 @@ class Email:
         message["From"] = self._sender
         message["To"] = self._to
         kind = payload.get("kind", "alert")
-        subject = uptime_heading(payload) if kind == "uptime" else kind
+        subject = monitor_heading(payload) or kind
         message["Subject"] = f"Erivo: {subject}"
         message.set_content(format_alert(payload))
         await aiosmtplib.send(
@@ -225,4 +247,10 @@ def channel(
             action["to"],
             action.get("from", "erivo@localhost"),
         )
+    if kind == "jira":
+        return Jira(client, action, settings.PUBLIC_URL)
+    if kind == "linear":
+        return Linear(client, action, settings.PUBLIC_URL)
+    if kind == "pagerduty":
+        return PagerDuty(client, action["token"], settings.PUBLIC_URL)
     raise ValueError("unknown notification channel")

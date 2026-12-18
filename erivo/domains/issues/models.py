@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import (
@@ -7,6 +7,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     LargeBinary,
     Text,
@@ -18,6 +19,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from erivo.core.db import Base
 from erivo.core.types import bigint_pk_type, json_type, uuid_type
+
+IssuePriority = Literal["high", "medium", "low"]
+DEFAULT_PRIORITY: IssuePriority = "medium"
+TRIAGE_STATE_KEY = "_triage"
 
 
 class Issue(Base):
@@ -73,6 +78,24 @@ class Issue(Base):
         BigInteger,
         ForeignKey("users.id", ondelete="SET NULL"),
     )
+
+
+class IssueTeamAssignment(Base):
+    __tablename__ = "issue_team_assignments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["project_id", "team_id"],
+            ["project_teams.project_id", "project_teams.team_id"],
+            ondelete="CASCADE",
+        ),
+        Index("issue_team_assignments_project_team", "project_id", "team_id"),
+    )
+
+    issue_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("issues.id", ondelete="CASCADE"), primary_key=True
+    )
+    project_id: Mapped[int] = mapped_column(BigInteger)
+    team_id: Mapped[int] = mapped_column(BigInteger)
 
 
 class IssueFingerprint(Base):

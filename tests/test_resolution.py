@@ -5,12 +5,14 @@ from uuid import uuid4
 import orjson
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 
+from erivo.api.errors import DomainError
 from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.core.valkey import create_valkey
 from erivo.domains.alerts.models import NotificationOutbox, NotificationTrigger
+from erivo.domains.events.models import Event
 from erivo.domains.events.storage import LocalStorage
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.identity.models import User
@@ -18,12 +20,13 @@ from erivo.domains.ingest.buffer import Entry, ValkeyStreamBuffer
 from erivo.domains.issues.models import Issue
 from erivo.domains.issues.repository import IssueRepository
 from erivo.domains.issues.schemas import IssueUpdate
+from erivo.domains.issues.search import IssueFilters
 from erivo.domains.issues.service import IssueService
 from erivo.domains.organizations.models import Membership, Organization
 from erivo.domains.pipeline.service import IngestPipelineService
 from erivo.domains.pipeline.symbolication import Symbolicator
 from erivo.domains.projects.models import Project
-from erivo.domains.releases.models import Release
+from erivo.domains.releases.models import Release, ReleaseProject
 
 USER = AuthenticatedUser(1, "user@example.com", False, 1, ["event:write"])
 
@@ -66,10 +69,12 @@ async def resources(tmp_path):
         await redis.aclose()
 
 
-def event(release=None, *, fingerprint="issue", received=None, environment="test"):
+def event(
+    release=None, *, fingerprint="issue", received=None, environment="test", actor=None, project=1
+):
     received = received or datetime.now(UTC)
     return Entry(
-        1,
+        project,
         "event",
         uuid4().hex,
         int(received.timestamp() * 1000),
@@ -81,6 +86,7 @@ def event(release=None, *, fingerprint="issue", received=None, environment="test
                 "release": release,
                 "environment": environment,
                 "tags": {"source": environment},
+                "user": {"id": actor} if actor else None,
             }
         ),
     )
@@ -223,8 +229,126 @@ async def test_concurrent_resolution_and_repeats_notify_once(resources, monkeypa
         {"status": "ignored", "resolveInNextRelease": True},
         {"status": "resolved", "ignoreUntil": "2026-12-18T12:00:00Z"},
         {"status": "ignored", "ignoreUntil": "2026-12-18T12:00:00"},
+        {"status": "resolved", "ignoreCount": 2},
+        {"status": "ignored", "ignoreUserCount": 0},
+        {"status": "ignored", "ignoreCount": True},
+        {"status": "resolved", "resolveInRelease": "v1", "resolveInCommit": "sha"},
+        {"status": "resolved", "resolveInCommit": "sha\x00"},
+        {"priority": "urgent"},
     ],
 )
 def test_invalid_options(body):
     with pytest.raises(ValidationError):
         IssueUpdate.model_validate(body)
+
+
+async def test_priority_single_bulk_and_search(resources):
+    database, pipeline, service = resources
+    await pipeline.persist_batch([event("main"), event("other", fingerprint="other")])
+    issues = await issues_by_first_release(database)
+    first, second = issues["main"], issues["other"]
+    assert (await service.get(USER, first)).priority == "medium"
+    defaults = await service.list_issues(USER, "org", IssueFilters(query="priority:medium"))
+    assert {int(item.id) for item in defaults.items} == {first, second}
+    await service.bulk_update(USER, [first, second], IssueUpdate(priority="low"), "org")
+    edited = await service.update(USER, first, IssueUpdate(priority="high", status="ignored"))
+    assert (edited.priority, edited.status) == ("high", "ignored")
+    for query, expected in (
+        ("priority:high environment:test", first),
+        ("!priority:high priority:low", second),
+        ("is:ignored priority:high", first),
+    ):
+        page = await service.list_issues(USER, "org", IssueFilters(query=query))
+        assert [int(item.id) for item in page.items] == [expected]
+    assert not (await service.list_issues(USER, "org", IssueFilters(query="priority:medium"))).items
+    assert await service.filter_values(USER, "org", None, "priority") == ["high", "medium", "low"]
+
+
+async def test_snooze_counts_unsampled_events_and_distinct_users_after_action(resources):
+    database, pipeline, service = resources
+    async with database.transaction() as session:
+        project = await session.get(Project, 1)
+        project.settings = {"store_per_issue_hourly": 1}
+    received = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    initial = [
+        event("users", actor="alice", received=received),
+        event("events", fingerprint="events", received=received),
+    ]
+    await pipeline.persist_batch(initial)
+    ids = await issues_by_first_release(database)
+    users_id, events_id = ids["users"], ids["events"]
+    await service.update(
+        USER, users_id, IssueUpdate(status="ignored", ignoreUserCount=2, ignoreCount=10)
+    )
+    await service.update(USER, events_id, IssueUpdate(status="ignored", ignoreCount=2))
+    delivered = [
+        event(actor="alice", received=received),
+        event(actor="alice", received=received),
+        event(actor="too-old", received=datetime.now(UTC) - timedelta(minutes=1)),
+        event(received=received),
+        event(fingerprint="events", received=received),
+    ]
+    await pipeline.persist_batch(delivered)
+    await pipeline.persist_batch(delivered)
+    assert (await service.get(USER, events_id)).status == "ignored"
+    changed = await service.update(USER, users_id, IssueUpdate(priority="high"))
+    assert changed.status == "ignored"
+    assert changed.status_details == {"ignoreUserCount": 2, "ignoreCount": 10}
+    assert "_triage" not in changed.metadata
+
+    await pipeline.persist_batch(
+        [event(actor="bob", received=received), event(fingerprint="events", received=received)]
+    )
+    users = await service.get(USER, users_id)
+    assert (users.priority, users.status, users.status_details) == ("high", "unresolved", {})
+    assert (await service.get(USER, events_id)).status == "unresolved"
+    assert not await regressions(database)
+    async with database.session() as session:
+        assert await session.scalar(select(func.count()).where(Event.issue_id == events_id)) == 1
+
+
+async def test_named_release_resolution_validates_project_and_reopens_at_target(resources):
+    database, pipeline, service = resources
+    await pipeline.persist_batch([event("old")])
+    async with database.transaction() as session:
+        session.add(Project(id=2, organization_id=1, name="Two", slug="two"))
+    await pipeline.persist_batch([event("other", project=2)])
+    ids = await issues_by_first_release(database)
+    cutoff = datetime.now(UTC) + timedelta(minutes=1)
+    async with database.transaction() as session:
+        for version, offset in [("prev-fix", 0), ("target", 1), ("newer", 2)]:
+            release = Release(
+                organization_id=1,
+                version=version,
+                ref="sha" if version != "newer" else "sha2",
+                date_created=cutoff + timedelta(seconds=offset),
+            )
+            session.add(release)
+            await session.flush()
+            session.add(ReleaseProject(release_id=release.id, project_id=1))
+
+    for body in (
+        IssueUpdate(status="resolved", priority="high", resolveInRelease="target"),
+        IssueUpdate(status="resolved", priority="high", resolveInCommit="sha"),
+    ):
+        with pytest.raises(DomainError, match="No matching release"):
+            await service.bulk_update(USER, [ids["old"], ids["other"]], body, "org")
+        original = await service.get(USER, ids["old"])
+        assert (original.status, original.priority) == ("unresolved", "medium")
+
+    issue = await service.update(
+        USER, ids["old"], IssueUpdate(status="resolved", resolveInCommit="sha")
+    )
+    assert issue.status_details == {"resolveInCommit": "sha", "resolveInRelease": "target"}
+    await pipeline.persist_batch([event("prev-fix"), event()])
+    assert (await service.get(USER, ids["old"])).status == "resolved"
+    await pipeline.persist_batch([event("prev-fix"), event("target", environment="at-fix")])
+    assert (await service.get(USER, ids["old"])).status == "unresolved"
+
+    issue = await service.update(
+        USER, ids["old"], IssueUpdate(status="resolved", resolveInRelease="target")
+    )
+    assert issue.status_details == {"resolveInRelease": "target"}
+    await pipeline.persist_batch([event("newer", environment="after-fix")])
+    assert (await service.get(USER, ids["old"])).status_details == {}
+    assert {row.environment for row in await regressions(database)} == {"at-fix", "after-fix"}

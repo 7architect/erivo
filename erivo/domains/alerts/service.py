@@ -1,9 +1,11 @@
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 import httpx
+from pydantic import ValidationError
 from redis.asyncio import Redis
 
 from erivo.api.errors import DomainError, not_found
@@ -12,12 +14,25 @@ from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.domains.alerts.channels import channel
 from erivo.domains.alerts.filters import EventFilters
-from erivo.domains.alerts.models import AlertRule
+from erivo.domains.alerts.models import AlertIncident, AlertRule
 from erivo.domains.alerts.repository import DELIVERY_CHANNEL, AlertRepository, OutboxEvent
-from erivo.domains.alerts.schemas import CHANNEL_CREDENTIALS, DeliveryOut, RuleIn, action_id
+from erivo.domains.alerts.schemas import (
+    CHANNEL_CREDENTIALS,
+    DeliveryOut,
+    IncidentCondition,
+    IncidentDetailOut,
+    IncidentEvaluation,
+    IncidentOut,
+    IncidentStatus,
+    IncidentTransitionOut,
+    RuleIn,
+    TransitionType,
+    action_id,
+)
+from erivo.domains.audit.models import AuditEvent
+from erivo.domains.audit.repository import AuditRepository
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.projects.access import ProjectAccess
-from erivo.domains.telemetry.statistics import StatisticsRepository
 
 logger = logging.getLogger(__name__)
 
@@ -65,10 +80,18 @@ class AlertService:
                 project_ref,
                 write=True,
             )
-            return await AlertRepository(session).create_rule(
+            rule = await AlertRepository(session).create_rule(
                 project.id,
                 rule_values(body, self._secrets),
             )
+            AuditRepository(session).record(
+                user,
+                project.organization_id,
+                AuditEvent.ALERT_CREATED,
+                rule.id,
+                project_id=project.id,
+            )
+            return rule
 
     async def get_rule(
         self,
@@ -104,10 +127,25 @@ class AlertService:
                 write=True,
             )
             repository = AlertRepository(session)
-            current = await repository.get_rule(project.id, rule_id, lock=True)
+            current = await repository.lock_evaluation_rule(project.id, rule_id)
             if current is None:
                 raise not_found()
             values = rule_values(body, self._secrets, current)
+            if current.kind in {"metric", "event_frequency"}:
+                reason = None
+                if not body.is_active:
+                    reason = "rule_disabled"
+                elif (current.kind, current.window_minutes, current.threshold, current.filters) != (
+                    body.kind,
+                    body.window_minutes,
+                    body.threshold,
+                    body.filters,
+                ):
+                    reason = "rule_changed"
+                if reason is not None:
+                    now = datetime.now(UTC)
+                    for incident in (await repository.open_incidents(current.id)).values():
+                        repository.record_transition(incident, "recovered", reason, now)
             await repository.identify_pending_channels(
                 rule_id,
                 [action_id(rule_id, index, action) for index, action in enumerate(current.actions)],
@@ -119,6 +157,13 @@ class AlertService:
             )
             if rule is None:
                 raise not_found()
+            AuditRepository(session).record(
+                user,
+                project.organization_id,
+                AuditEvent.ALERT_UPDATED,
+                rule.id,
+                project_id=project.id,
+            )
             return rule
 
     async def delete_rule(
@@ -135,7 +180,57 @@ class AlertService:
                 project_ref,
                 write=True,
             )
-            await AlertRepository(session).delete_rule(project.id, rule_id)
+            repository = AlertRepository(session)
+            current = await repository.lock_evaluation_rule(project.id, rule_id)
+            if current is None:
+                return
+            if current.kind in {"metric", "event_frequency"}:
+                now = datetime.now(UTC)
+                for incident in (await repository.open_incidents(current.id)).values():
+                    repository.record_transition(incident, "recovered", "rule_deleted", now)
+            if await repository.delete_rule(project.id, rule_id):
+                AuditRepository(session).record(
+                    user,
+                    project.organization_id,
+                    AuditEvent.ALERT_DELETED,
+                    rule_id,
+                    project_id=project.id,
+                )
+
+    async def list_incidents(
+        self,
+        user: AuthenticatedUser,
+        organization_ref: str,
+        project_ref: str,
+        status: IncidentStatus | None,
+        rule_id: int | None,
+        before: int | None,
+        limit: int,
+    ) -> list[IncidentOut]:
+        async with self._database.session() as session:
+            project = await ProjectAccess(session).require(user, organization_ref, project_ref)
+            incidents = await AlertRepository(session).incidents(
+                project.id, status, rule_id, before, limit
+            )
+            return [IncidentOut.model_validate(incident) for incident in incidents]
+
+    async def get_incident(
+        self,
+        user: AuthenticatedUser,
+        organization_ref: str,
+        project_ref: str,
+        incident_id: int,
+    ) -> IncidentDetailOut:
+        async with self._database.session() as session:
+            project = await ProjectAccess(session).require(user, organization_ref, project_ref)
+            result = await AlertRepository(session).incident_with_history(project.id, incident_id)
+            if result is None:
+                raise not_found()
+            incident, history = result
+            return IncidentDetailOut(
+                **IncidentOut.model_validate(incident).model_dump(),
+                transitions=[IncidentTransitionOut.model_validate(item) for item in history],
+            )
 
     async def deliveries(
         self,
@@ -214,7 +309,8 @@ class AlertService:
             pending = await AlertRepository(session).pending_delivery_ids()
         for delivery_id in pending:
             try:
-                await task.configure(queueing_lock=f"delivery:{delivery_id}").defer_async(
+                lock = f"delivery:{delivery_id}"
+                await task.configure(lock=lock, queueing_lock=lock).defer_async(
                     delivery_id=delivery_id
                 )
             except Exception as exc:
@@ -249,29 +345,9 @@ class AlertService:
     async def _cooling_down(
         self, repository: AlertRepository, rule: AlertRule, issue_id: int | None
     ) -> bool:
-        seconds = (
-            max(rule.cooldown, 60) if rule.kind in {"metric", "event_frequency"} else rule.cooldown
-        )
         return await repository.cooling_down(
-            rule.id, issue_id, datetime.now(UTC) - timedelta(seconds=seconds)
+            rule.id, issue_id, datetime.now(UTC) - timedelta(seconds=rule.cooldown)
         )
-
-    async def _trigger(self, rule: AlertRule, issue_id: int | None) -> None:
-        async with self._database.transaction() as session:
-            repository = AlertRepository(session)
-            current = await repository.get_rule(rule.project_id, rule.id, lock=True)
-            if (
-                not current
-                or not current.is_active
-                or (current.kind, current.window_minutes, current.filters, current.threshold)
-                != (rule.kind, rule.window_minutes, rule.filters, rule.threshold)
-            ):
-                return
-            if await self._cooling_down(repository, current, issue_id):
-                return
-            event = await repository.triggered_event(current, issue_id)
-            if event is not None:
-                await self._queue_actions(repository, current, event)
 
     async def _queue_actions(
         self, repository: AlertRepository, rule: AlertRule, event: OutboxEvent
@@ -347,47 +423,154 @@ class AlertService:
             await AlertRepository(session).mark_sent(delivery_id)
 
     async def check_metrics(self) -> None:
-        async with self._database.session() as session:
-            rules = await AlertRepository(session).metric_rules()
-        now = datetime.now(UTC)
-        for rule in rules:
-            filters = EventFilters.parse(rule.filters)
-            if filters is None or filters.level or filters.tags:
-                continue
-            since = now - timedelta(minutes=rule.window_minutes)
-            async with self._database.session() as session:
-                stats = await StatisticsRepository(session).transactions(
-                    since, project_id=rule.project_id, environment=filters.environment
-                )
-            if not stats["count"]:
-                continue
-            metric = str(rule.filters.get("metric", "error_rate"))
-            value = {
-                "transactions": stats["count"],
-                "error_rate": float(stats["error_rate"]) * 100,
-                "p50_ms": stats["p50_ms"],
-                "p95_ms": stats["p95_ms"],
-                "p99_ms": stats["p99_ms"],
-            }.get(metric)
-            if value is not None and value >= rule.threshold:
-                await self._trigger(rule, None)
+        await self._check_incidents("metric")
 
     async def check_frequency(self) -> None:
+        await self._check_incidents("event_frequency")
+
+    async def _check_incidents(self, kind: str) -> None:
         async with self._database.session() as session:
-            rules = await AlertRepository(session).frequency_rules()
+            rules = await AlertRepository(session).evaluation_rules(kind)
+
+        for rule_id, project_id in rules:
+            async with self._database.transaction() as session:
+                repository = AlertRepository(session)
+                rule = await repository.lock_evaluation_rule(project_id, rule_id)
+                if rule is not None and rule.is_active and rule.kind == kind:
+                    await self._evaluate_rule(repository, rule)
+
+    async def _evaluate_rule(self, repository: AlertRepository, rule: AlertRule) -> None:
+        filters = EventFilters.parse(rule.filters)
+        if filters is None or (rule.kind == "metric" and (filters.level or filters.tags)):
+            return
+        try:
+            condition = IncidentCondition.model_validate(rule.filters.get("incident", {}))
+        except ValidationError:
+            # Old APIs accepted arbitrary JSON in filters.
+            logger.warning("invalid_incident_condition", extra={"rule_id": rule.id})
+            return
 
         now = datetime.now(UTC)
-        for rule in rules:
-            filters = EventFilters.parse(rule.filters)
-            if filters is None:
+        window = timedelta(minutes=rule.window_minutes)
+        since = now - window
+        needs_previous = condition.comparison != "absolute"
+        opened = await repository.open_incidents(rule.id)
+        current = await repository.evaluation_values(rule, filters, since, now)
+        previous: Mapping[int | None, float | None] = (
+            await repository.evaluation_values(rule, filters, since - window, since)
+            if needs_previous
+            else {}
+        )
+        targets = set(current) | set(previous) | set(opened)
+        valid_issues = await repository.active_issue_ids(
+            rule.project_id, {item for item in targets if item is not None}
+        )
+        for issue_id in sorted(targets, key=lambda value: value or 0):
+            incident = opened.get(issue_id)
+            if issue_id is not None and issue_id not in valid_issues:
+                if incident is not None:
+                    repository.record_transition(incident, "recovered", "target_unavailable", now)
+                    if condition.notify_recovery:
+                        await repository.queue_incident_transition(rule, incident, "recovered", now)
                 continue
+
+            empty = 0 if rule.kind == "event_frequency" else None
+            evaluation = incident_evaluation(
+                condition,
+                now,
+                current.get(issue_id, empty),
+                previous.get(issue_id, empty) if needs_previous else None,
+            )
+            await self._evaluate_target(
+                repository, rule, condition, filters, issue_id, incident, evaluation
+            )
+
+    async def _evaluate_target(
+        self,
+        repository: AlertRepository,
+        rule: AlertRule,
+        condition: IncidentCondition,
+        filters: EventFilters,
+        issue_id: int | None,
+        incident: AlertIncident | None,
+        evaluation: IncidentEvaluation,
+    ) -> None:
+        transition = incident_transition(condition, rule.threshold, incident, evaluation)
+        if incident is None and transition is None:
+            return
+
+        now = evaluation.at
+        if rule.kind == "event_frequency" and evaluation.value:
             since = now - timedelta(minutes=rule.window_minutes)
-            async with self._database.session() as session:
-                targets = await AlertRepository(session).frequency_targets(
-                    rule, filters, since, now
-                )
-            for issue_id in targets:
-                await self._trigger(rule, issue_id)
+            evaluation.users = await repository.frequency_users(rule, filters, since, now, issue_id)
+        if incident is None:
+            minutes = condition.escalation_minutes
+            incident = await repository.open_incident(
+                rule, issue_id, evaluation, now + timedelta(minutes=minutes) if minutes else None
+            )
+        else:
+            incident.evaluation = evaluation.model_dump(mode="json")
+
+        if transition is not None:
+            reason = "no_data" if evaluation.no_data else "threshold"
+            if transition == "escalated":
+                reason = "timer"
+            repository.record_transition(incident, transition, reason, now)
+            if transition != "recovered" or condition.notify_recovery:
+                await repository.queue_incident_transition(rule, incident, transition, now)
+
+
+def incident_transition(
+    condition: IncidentCondition,
+    threshold: int,
+    incident: AlertIncident | None,
+    evaluation: IncidentEvaluation,
+) -> TransitionType | None:
+    compared = evaluation.compared_value
+    high = condition.operator == "gte"
+    if incident is None:
+        if compared is None:
+            triggered = condition.no_data == "open"
+        else:
+            triggered = compared >= threshold if high else compared <= threshold
+        return "open" if triggered else None
+
+    recovery = condition.recovery_threshold
+    if compared is None:
+        recovered = condition.no_data == "recover"
+    elif recovery is None:
+        recovered = compared < threshold if high else compared > threshold
+    else:
+        recovered = compared <= recovery if high else compared >= recovery
+    if recovered:
+        return "recovered"
+    due = incident.escalation_due_at
+    if (
+        due is not None
+        and (due.replace(tzinfo=UTC) if due.tzinfo is None else due) <= evaluation.at
+    ):
+        return "escalated"
+    return None
+
+
+def incident_evaluation(
+    condition: IncidentCondition, now: datetime, value: float | None, previous: float | None
+) -> IncidentEvaluation:
+    compared = value
+    if condition.comparison != "absolute":
+        compared = None
+        if value is not None and previous is not None:
+            if condition.comparison == "difference":
+                compared = value - previous
+            elif previous != 0:
+                compared = (value - previous) / abs(previous) * 100
+    return IncidentEvaluation(
+        at=now,
+        value=value,
+        previous_value=previous,
+        compared_value=compared,
+        no_data=compared is None,
+    )
 
 
 def rule_values(

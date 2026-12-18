@@ -134,7 +134,7 @@ class IdentityRepository:
 
     async def end_sessions(self, user_id: int, keep: int | None = None) -> None:
         rows = await self.list_tokens(user_id)
-        ids = [row.id for row in rows if row.scopes == ["*"] and row.id != keep]
+        ids = [row.id for row in rows if "*" in row.scopes and row.id != keep]
         if ids:
             await self._session.execute(delete(ApiToken).where(ApiToken.id.in_(ids)))
 

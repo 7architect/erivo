@@ -18,6 +18,8 @@ from erivo.domains.dashboard.schemas import (
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.organizations.access import OrganizationAccess
 from erivo.domains.projects.access import ProjectAccess
+from erivo.domains.projects.models import Project
+from erivo.domains.projects.visibility import project_scope
 from erivo.domains.telemetry.statistics import StatisticsRepository
 
 
@@ -36,7 +38,21 @@ class DashboardService:
                 organization.organization.id,
                 user.id,
             )
-        return [DashboardConfigOut.model_validate(row) for row in rows]
+            slugs = set(
+                await session.scalars(
+                    project_scope(user, organization.organization.id).with_only_columns(
+                        Project.slug
+                    )
+                )
+            )
+        return [
+            DashboardConfigOut.model_validate(row)
+            for row in rows
+            if all(
+                not widget.get("project_slug") or widget["project_slug"] in slugs
+                for widget in row.widgets
+            )
+        ]
 
     async def create_dashboard(
         self,
@@ -46,6 +62,8 @@ class DashboardService:
     ) -> DashboardConfigOut:
         async with self._database.transaction() as session:
             organization = await OrganizationAccess(session).require(user, organization_ref)
+            for slug in {widget.project_slug for widget in body.widgets if widget.project_slug}:
+                await ProjectAccess(session).require(user, organization_ref, slug)
             row = await DashboardRepository(session).create_dashboard(
                 {
                     "organization_id": organization.organization.id,
@@ -66,6 +84,8 @@ class DashboardService:
     ) -> DashboardConfigOut:
         async with self._database.transaction() as session:
             organization = await OrganizationAccess(session).require(user, organization_ref)
+            for slug in {widget.project_slug for widget in body.widgets if widget.project_slug}:
+                await ProjectAccess(session).require(user, organization_ref, slug)
             row = await DashboardRepository(session).update_dashboard(
                 organization.organization.id, user.id, dashboard_id, body.model_dump()
             )
@@ -104,24 +124,23 @@ class DashboardService:
         since = now - timedelta(seconds=seconds)
         async with self._database.session() as session:
             organization = await OrganizationAccess(session).require(user, organization_ref)
-            project_id = None
+            project_ids = project_scope(user, organization.organization.id)
             if project_ref:
                 project = await ProjectAccess(session).require(
                     user,
                     organization_ref,
                     project_ref,
                 )
-                project_id = project.id
+                project_ids = project_ids.where(Project.id == project.id)
             repository = DashboardRepository(session)
-            org_id = organization.organization.id
-            issue_counts = await repository.issue_counts(org_id, project_id)
-            events = await repository.event_count(org_id, project_id, since)
+            issue_counts = await repository.issue_counts(project_ids)
+            events = await repository.event_count(project_ids, since)
             transactions = await StatisticsRepository(session).transactions(
-                since, project_id=project_id, organization_id=org_id
+                since, project_id=None, project_ids=project_ids
             )
-            logs = await repository.log_count(org_id, project_id, since)
+            logs = await repository.log_count(project_ids, since)
             outcomes = await repository.outcome_counts(
-                org_id, project_id, since, now, by_bucket=include_ingestion
+                project_ids, since, now, by_bucket=include_ingestion
             )
         totals: Counter[str] = Counter()
         for _, outcome, count in outcomes:

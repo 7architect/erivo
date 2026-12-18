@@ -281,3 +281,27 @@ class UptimeMonitor(Base):
         DateTime(timezone=True),
         server_default=func.now(),
     )
+
+
+class UptimeMonitorOptions(Base):
+    __tablename__ = "uptime_monitor_options"
+
+    monitor_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("uptime_monitors.id", ondelete="CASCADE"), primary_key=True
+    )
+    expected_statuses: Mapped[list[int] | None] = mapped_column(json_type())
+    max_latency_ms: Mapped[int | None] = mapped_column(Integer)
+
+
+class UptimeCheckDetails(Base):
+    __tablename__ = "uptime_check_details"
+
+    check_in_id: Mapped[UUID] = mapped_column(
+        uuid_type(), ForeignKey("check_ins.id", ondelete="CASCADE"), primary_key=True
+    )
+    monitor_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("uptime_monitors.id", ondelete="SET NULL"), index=True
+    )
+    reason: Mapped[str | None] = mapped_column(Text)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    attempts: Mapped[int] = mapped_column(Integer)

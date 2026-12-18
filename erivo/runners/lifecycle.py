@@ -12,10 +12,13 @@ from erivo.core.db import Database
 from erivo.core.health import report_health
 from erivo.core.settings import Settings
 from erivo.domains.alerts.service import AlertService
+from erivo.domains.cron.service import CronService
 from erivo.domains.events.partitions import PartitionManager
 from erivo.domains.ingest.buffer import EventBuffer
+from erivo.domains.investigation.service import InvestigationService
 from erivo.domains.issues.service import IssueService
 from erivo.domains.outcomes.service import OutcomeService
+from erivo.domains.performance.service import PerformanceService
 from erivo.domains.pipeline.service import IngestPipelineService
 from erivo.domains.telemetry.uptime import UptimeService
 from erivo.tasks.jobs import create_jobs, outbox_loop
@@ -51,6 +54,9 @@ class TaskSupervisor:
 async def lite_maintenance(
     alerts: AlertService,
     uptime: UptimeService,
+    performance: PerformanceService,
+    cron: CronService,
+    investigation: InvestigationService,
     outcomes: OutcomeService,
     issues: IssueService,
     partitions: PartitionManager,
@@ -63,6 +69,9 @@ async def lite_maintenance(
             await alerts.check_frequency()
             await alerts.check_metrics()
             await uptime.check_due()
+            await performance.check_due()
+            await cron.check_due()
+            await investigation.check_due()
             await issues.refresh_user_counts()
             await partitions.cleanup()
         except Exception:
@@ -126,6 +135,9 @@ async def running(container: AsyncContainer) -> AsyncGenerator[AsyncContainer]:
                 lite_maintenance(
                     await container.get(AlertService),
                     await container.get(UptimeService),
+                    await container.get(PerformanceService),
+                    await container.get(CronService),
+                    await container.get(InvestigationService),
                     outcomes or await container.get(OutcomeService),
                     await container.get(IssueService),
                     await container.get(PartitionManager),

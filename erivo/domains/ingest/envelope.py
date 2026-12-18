@@ -76,8 +76,8 @@ def parse_envelope(data: bytes, max_event: int, max_attachment: int) -> Envelope
             raise EnvelopeError("invalid item length")
         if end < len(data) and data[end] != 10:
             raise EnvelopeError("invalid item separator")
-        if item.type == "event" and end - start > max_event:
-            raise TooLargeError("event too large")
+        if item.type in ("event", "feedback") and end - start > max_event:
+            raise TooLargeError(f"{item.type} too large")
         if item.type == "attachment":
             attachment_size += end - start
             if attachment_size > max_attachment:

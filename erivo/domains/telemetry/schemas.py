@@ -1,8 +1,8 @@
-from datetime import datetime
-from typing import Any, Literal
+from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from erivo.domains.telemetry.detectors import PerformanceInsight
 
@@ -132,6 +132,7 @@ class ReplaySegmentOut(BaseModel):
 class ReplayDetailOut(BaseModel):
     replay_id: UUID
     segments: list[ReplaySegmentOut]
+    next_segment: int | None = None
 
 
 class ProfileSummaryOut(BaseModel):
@@ -143,6 +144,8 @@ class ProfileSummaryOut(BaseModel):
     platform: str | None
     release: str | None
     environment: str | None
+    profiler_id: UUID | None = None
+    chunk_id: UUID | None = None
 
 
 class ProfileOut(ProfileSummaryOut):
@@ -173,14 +176,40 @@ class MetricSummaryItemOut(BaseModel):
     p95: float
 
 
+UptimeHTTPStatus = Annotated[int, Field(ge=100, le=599)]
+UptimePeriod = Literal["24h", "7d", "30d"]
+UptimeFailureReason = Literal[
+    "unexpected_status",
+    "latency_exceeded",
+    "timeout",
+    "dns_failure",
+    "tls_failure",
+    "connection_failure",
+    "http_error",
+    "unsafe_url",
+    "checker_unavailable",
+]
+
+
 class UptimeMonitorIn(BaseModel):
     slug: str
     name: str
     url: str
     interval_seconds: int = 300
-    timeout_seconds: int = 10
-    expected_status: int = 200
+    timeout_seconds: int = Field(default=10, ge=1, le=120)
+    expected_status: UptimeHTTPStatus = 200
+    expected_statuses: list[UptimeHTTPStatus] | None = Field(
+        default=None, min_length=1, max_length=500
+    )
+    max_latency_ms: int | None = Field(default=None, ge=1, le=120_000)
     is_active: bool = True
+
+    @field_validator("expected_statuses")
+    @classmethod
+    def unique_expected_statuses(cls, value: list[int] | None) -> list[int] | None:
+        if value is not None and len(value) != len(set(value)):
+            raise ValueError("expected_statuses must contain unique codes")
+        return sorted(value) if value is not None else None
 
 
 class UptimeMonitorOut(BaseModel):
@@ -197,3 +226,31 @@ class UptimeMonitorOut(BaseModel):
     is_active: bool
     last_checked_at: datetime | None
     last_status: str | None
+    expected_statuses: list[int] | None = None
+    max_latency_ms: int | None = None
+
+
+class UptimeCheckOut(BaseModel):
+    id: UUID
+    timestamp: datetime
+    status: Literal["ok", "error", "unknown"]
+    duration_ms: int | None
+    reason: UptimeFailureReason | None
+    http_status: int | None
+    attempts: int
+
+    @field_validator("timestamp")
+    @classmethod
+    def timestamp_utc(cls, value: datetime) -> datetime:
+        return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+class UptimeHistoryOut(BaseModel):
+    region: None = None
+    total_checks: int
+    successful_checks: int
+    failed_checks: int
+    unknown_checks: int
+    availability_percent: float | None
+    average_latency_ms: float | None
+    checks: list[UptimeCheckOut]

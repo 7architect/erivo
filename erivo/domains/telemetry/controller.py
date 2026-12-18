@@ -20,8 +20,10 @@ from erivo.domains.telemetry.schemas import (
     TransactionDetailOut,
     TransactionOut,
     TransactionSummaryOut,
+    UptimeHistoryOut,
     UptimeMonitorIn,
     UptimeMonitorOut,
+    UptimePeriod,
     UserReportOut,
 )
 from erivo.domains.telemetry.service import TelemetryPage, TelemetryService
@@ -179,9 +181,10 @@ async def get_replay(
     replay_id: UUID,
     user: FromDishka[AuthenticatedUser],
     service: FromDishka[TelemetryService],
+    after_segment: Annotated[int | None, Query(ge=-(2**31), le=2**31 - 1)] = None,
 ) -> ReplayDetailOut:
     user.require_scope("event:read", "event:write", "event:admin")
-    return await service.replay(user, org, project, replay_id)
+    return await service.replay(user, org, project, replay_id, after_segment)
 
 
 @router.get(
@@ -198,10 +201,11 @@ async def list_profiles(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
     period: str | None = None,
+    profiler_id: UUID | None = None,
     query: Annotated[str | None, Query(max_length=200)] = None,
 ) -> list[ProfileSummaryOut]:
     user.require_scope("event:read", "event:write", "event:admin")
-    page = await service.profiles(user, org, project, limit, period, query, cursor)
+    page = await service.profiles(user, org, project, limit, period, query, cursor, profiler_id)
     _page_links(request, response, page)
     return page.items
 
@@ -265,6 +269,23 @@ async def update_uptime_monitor(
 ) -> UptimeMonitorOut:
     user.require_scope("project:write", "project:admin", "event:admin")
     return await service.update(user, org, project, monitor_id, body)
+
+
+@router.get(
+    "/projects/{org}/{project}/uptime-monitors/{monitor_id}/checks/",
+    response_model=UptimeHistoryOut,
+)
+async def uptime_monitor_history(
+    org: str,
+    project: str,
+    monitor_id: int,
+    user: FromDishka[AuthenticatedUser],
+    service: FromDishka[UptimeService],
+    period: UptimePeriod = "24h",
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> UptimeHistoryOut:
+    user.require_scope("event:read", "event:write", "event:admin")
+    return await service.history(user, org, project, monitor_id, period, limit)
 
 
 @router.delete(

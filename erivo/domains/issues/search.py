@@ -11,7 +11,13 @@ from sqlalchemy.sql import type_coerce
 
 from erivo.api.errors import DomainError
 from erivo.domains.events.models import Event
-from erivo.domains.issues.models import Issue, IssueOccurrence, IssueTagValue
+from erivo.domains.issues.models import (
+    DEFAULT_PRIORITY,
+    Issue,
+    IssueOccurrence,
+    IssueTagValue,
+    IssueTeamAssignment,
+)
 from erivo.domains.projects.repository import legacy_event_fallback_allowed
 
 
@@ -102,6 +108,9 @@ def compile_terms(
             )
         elif key == "is":
             condition = match(Issue.status, value)
+        elif key == "priority":
+            priority = func.coalesce(Issue.meta["priority"].as_string(), DEFAULT_PRIORITY)
+            condition = match(priority, value)
         elif key == "assigned":
             condition = _assignee_condition(value, user_id)
         elif key in ("level", "platform", "release", "environment"):
@@ -209,10 +218,17 @@ def _tag_condition(term: Term, sqlite: bool) -> ColumnElement[bool]:
 
 
 def _assignee_condition(value: str, user_id: int) -> ColumnElement[bool]:
+    team = exists().where(IssueTeamAssignment.issue_id == Issue.id).correlate(Issue)
     if value == "me":
         return Issue.assigned_to_user_id == user_id
     if value == "none":
-        return Issue.assigned_to_user_id.is_(None)
-    if value.isdigit():
-        return Issue.assigned_to_user_id == int(value)
+        return and_(Issue.assigned_to_user_id.is_(None), ~team)
+    for prefix in ("team:", "user:", ""):
+        identifier = value.removeprefix(prefix)
+        if value.startswith(prefix) and identifier.isascii() and identifier.isdecimal():
+            if len(identifier) > 19 or not 0 < int(identifier) <= 2**63 - 1:
+                break
+            if prefix == "team:":
+                return team.where(IssueTeamAssignment.team_id == int(identifier))
+            return Issue.assigned_to_user_id == int(identifier)
     raise DomainError(400, "invalid_query", "Unknown assignee")

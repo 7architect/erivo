@@ -1,7 +1,7 @@
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, HttpUrl, StringConstraints
 
 
 class ReleaseCreate(BaseModel):
@@ -37,7 +37,7 @@ class ProjectRefOut(BaseModel):
 class ReleaseOut(BaseModel):
     version: str
     ref: str | None
-    date_created: datetime = Field(alias="dateCreated")
+    date_created: datetime | None = Field(alias="dateCreated")
     date_released: datetime | None = Field(alias="dateReleased")
     projects: list[ProjectRefOut]
 
@@ -86,3 +86,106 @@ class DebugFileOut(BaseModel):
     arch: str
     file_format: str
     size: int
+
+
+ReleaseDimension = Annotated[
+    str, StringConstraints(min_length=1, max_length=512, pattern=r"^[^\x00]+$")
+]
+ProjectRef = Annotated[str, StringConstraints(min_length=1, max_length=200, pattern=r"^[^\x00]+$")]
+HealthMetric = Literal["crashFreeSessions", "crashFreeUsers"]
+HealthInterval = Literal["hour", "day"]
+HealthDimension = Literal["environment", "platform"]
+
+
+class ReleaseHealthQuery(BaseModel):
+    project: ProjectRef
+    start: AwareDatetime | None = None
+    end: AwareDatetime | None = None
+    interval: HealthInterval = "day"
+    environment: ReleaseDimension | None = None
+    platform: ReleaseDimension | None = None
+    compare: ReleaseDimension | None = None
+    group_by: HealthDimension | None = Field(default=None, alias="groupBy")
+    min_crash_free_sessions: float | None = Field(
+        default=None, ge=0, le=100, alias="minCrashFreeSessions"
+    )
+    min_crash_free_users: float | None = Field(
+        default=None, ge=0, le=100, alias="minCrashFreeUsers"
+    )
+
+
+class ReleaseHealthPoint(ReleaseHealthOut):
+    bucket_start: datetime = Field(alias="bucketStart")
+
+
+class ReleaseHealthGroup(BaseModel):
+    value: str | None
+    sessions: int
+    users: int
+    crash_free_sessions: float | None = Field(alias="crashFreeSessions")
+    crash_free_users: float | None = Field(alias="crashFreeUsers")
+
+
+class ReleaseAdoption(BaseModel):
+    sessions: float | None
+    users: float | None
+
+
+class ReleaseHealthViolation(BaseModel):
+    metric: HealthMetric
+    actual: float
+    threshold: float
+
+
+class ReleaseHealthIssues(BaseModel):
+    count: int
+    issue_ids: list[int] = Field(alias="issueIds")
+
+
+class ReleaseVersionHealth(BaseModel):
+    version: str
+    totals: ReleaseHealthOut
+    series: list[ReleaseHealthPoint]
+    groups: list[ReleaseHealthGroup] | None
+    adoption: ReleaseAdoption
+    violations: list[ReleaseHealthViolation]
+    new_issues: ReleaseHealthIssues = Field(alias="newIssues")
+    fixed_issues: ReleaseHealthIssues = Field(alias="fixedIssues")
+
+
+class ReleaseHealthDelta(BaseModel):
+    crash_free_sessions: float | None = Field(alias="crashFreeSessions")
+    crash_free_users: float | None = Field(alias="crashFreeUsers")
+
+
+class ReleaseHealthReport(BaseModel):
+    start: datetime
+    end: datetime
+    interval: HealthInterval
+    group_by: HealthDimension | None = Field(alias="groupBy")
+    current: ReleaseVersionHealth
+    comparison: ReleaseVersionHealth | None
+    delta: ReleaseHealthDelta | None
+
+
+class ReleaseDeployCreate(BaseModel):
+    environment: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=64, pattern=r"^[^\x00]+$"
+        ),
+    ]
+    projects: list[ProjectRef] | None = Field(default=None, min_length=1, max_length=100)
+    name: Annotated[str, StringConstraints(max_length=64, pattern=r"^[^\x00]*$")] | None = None
+    url: HttpUrl | None = None
+    date_started: AwareDatetime | None = Field(default=None, alias="dateStarted")
+    date_finished: AwareDatetime | None = Field(default=None, alias="dateFinished")
+
+
+class ReleaseDeployOut(BaseModel):
+    id: str
+    environment: str
+    name: str | None
+    url: str | None
+    date_started: datetime | None = Field(alias="dateStarted")
+    date_finished: datetime = Field(alias="dateFinished")

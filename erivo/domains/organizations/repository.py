@@ -1,12 +1,19 @@
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import String, cast, delete, literal, or_, select, update
+from sqlalchemy import ColumnElement, String, cast, delete, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from erivo.core.sql import insert_for
+from erivo.core.sql import insert_for, is_sqlite
 from erivo.domains.identity.models import User
-from erivo.domains.organizations.models import Invitation, Membership, Organization
+from erivo.domains.organizations.models import (
+    Invitation,
+    Membership,
+    Organization,
+    Team,
+    TeamMember,
+)
+from erivo.domains.scim.models import ScimUser
 
 
 class OrganizationRepository:
@@ -38,6 +45,27 @@ class OrganizationRepository:
             )
         )
         return await self._session.scalar(statement)
+
+    async def lock_by_ref(self, reference: str) -> None:
+        await self._lock_organization(
+            or_(Organization.slug == reference, cast(Organization.id, String) == reference)
+        )
+
+    async def _lock_organization(self, matches: ColumnElement[bool]) -> int | None:
+        if is_sqlite(self._session):
+            # SQLite has no FOR UPDATE; take its write lock before reading membership.
+            return await self._session.scalar(
+                update(Organization)
+                .where(matches)
+                .values(name=Organization.name)
+                .returning(Organization.id)
+            )
+        return await self._session.scalar(
+            select(Organization.id)
+            .where(matches)
+            .order_by(Organization.id)
+            .with_for_update(key_share=True)  # FOR NO KEY UPDATE permits FK checks.
+        )
 
     async def find_membership(self, organization_id: int, user_id: int) -> Membership | None:
         statement = select(Membership).where(
@@ -124,14 +152,40 @@ class OrganizationRepository:
             raise RuntimeError("invitation was not created")
         return invitation
 
+    async def has_inactive_scim_link(self, organization_id: int, email: str) -> bool:
+        statement = (
+            select(ScimUser.id)
+            .join(User, User.id == ScimUser.user_id)
+            .where(
+                ScimUser.organization_id == organization_id,
+                User.email == email,
+                ScimUser.active.is_(False),
+            )
+        )
+        return await self._session.scalar(select(statement.exists())) is True
+
+    async def revoke_invitations(self, organization_id: int, email: str) -> None:
+        await self._session.execute(
+            delete(Invitation).where(
+                Invitation.organization_id == organization_id, Invitation.email == email
+            )
+        )
+
     async def accept_invitation(self, token_hash: str, email: str) -> Invitation | None:
-        now = datetime.now(UTC)
+        matches = (Invitation.token_hash == token_hash, Invitation.email == email)
+        # Lock organization before touching the invitation row, as in SCIM revocation.
+        # The subquery only locates the lock; recheck the token after a possible wait.
+        organization_id = await self._lock_organization(
+            Organization.id == select(Invitation.organization_id).where(*matches).scalar_subquery()
+        )
+        if organization_id is None or await self.has_inactive_scim_link(organization_id, email):
+            return None
         statement = (
             delete(Invitation)
             .where(
-                Invitation.token_hash == token_hash,
-                Invitation.email == email,
-                Invitation.expires_at > now,
+                *matches,
+                Invitation.organization_id == organization_id,
+                Invitation.expires_at > datetime.now(UTC),
             )
             .returning(Invitation)
         )
@@ -155,10 +209,24 @@ class OrganizationRepository:
         )
         return await self._session.scalar(statement)
 
-    async def delete_member(self, organization_id: int, user_id: int) -> None:
-        statement = delete(Membership).where(
-            Membership.organization_id == organization_id,
-            Membership.user_id == user_id,
-            Membership.role != "owner",
+    async def delete_member(self, organization_id: int, user_id: int) -> bool:
+        statement = (
+            delete(Membership)
+            .where(
+                Membership.organization_id == organization_id,
+                Membership.user_id == user_id,
+                Membership.role != "owner",
+            )
+            .returning(Membership.user_id)
         )
-        await self._session.execute(statement)
+        if await self._session.scalar(statement) is None:
+            return False
+        await self._session.execute(
+            delete(TeamMember).where(
+                TeamMember.user_id == user_id,
+                TeamMember.team_id.in_(
+                    select(Team.id).where(Team.organization_id == organization_id)
+                ),
+            )
+        )
+        return True

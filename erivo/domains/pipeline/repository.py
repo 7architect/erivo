@@ -1,7 +1,8 @@
 from collections import Counter
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from typing import Any, NamedTuple, cast
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from sqlalchemy import Table, case, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from erivo.core.sql import insert_for, is_sqlite
 from erivo.domains.alerts.models import NotificationOutbox
 from erivo.domains.events.models import Attachment, Event, EventReceipt
+from erivo.domains.fingerprints.models import FingerprintOccurrence, FingerprintRoute
 from erivo.domains.ingest.buffer import Entry
 from erivo.domains.issues.models import (
     Issue,
@@ -16,12 +18,13 @@ from erivo.domains.issues.models import (
     IssueOccurrence,
     IssueStatBucket,
     IssueTagValue,
+    IssueTeamAssignment,
 )
 from erivo.domains.outcomes.models import Outcome
 from erivo.domains.pipeline.normalize import Normalized
 from erivo.domains.pipeline.scrub import Scrubber
 from erivo.domains.projects.models import Project
-from erivo.domains.projects.repository import ProjectRepository
+from erivo.domains.projects.schemas import OwnershipOut
 from erivo.domains.releases.models import Release, ReleaseProject
 
 
@@ -136,49 +139,84 @@ class PipelineRepository:
         )
         return {(row["project_id"], row["event_id"]) for row in accepted}
 
-    async def find_issue(
-        self, project_id: int, digest: bytes, cached_id: int | None
-    ) -> Issue | None:
-        # SQLite can reuse a deleted issue ID for an unrelated fingerprint.
-        if cached_id is not None and not is_sqlite(self._session):
-            issue = await self._session.get(Issue, cached_id)
-            if issue is not None:
-                return issue
-        statement = (
-            select(Issue)
-            .join(IssueFingerprint, IssueFingerprint.issue_id == Issue.id)
-            .where(IssueFingerprint.project_id == project_id, IssueFingerprint.hash == digest)
-        )
-        return await self._session.scalar(statement)
+    async def find_issues(self, keys: list[tuple[int, bytes]]) -> dict[tuple[int, bytes], int]:
+        # Merge and split can change a route even while the old issue is still alive.
+        by_project: dict[int, list[bytes]] = {}
+        for project_id, digest in keys:
+            by_project.setdefault(project_id, []).append(digest)
 
-    async def create_issue(self, event: Normalized, owner: int | None) -> Issue:
-        counter = await ProjectRepository(self._session).next_issue_counter(event.entry.project_id)
-        group = event.group
-        issue = Issue(
-            project_id=event.entry.project_id,
-            short_id=counter,
-            assigned_to_user_id=owner,
-            title=group.title,
-            culprit=group.culprit,
-            level=event.level,
-            platform=event.platform,
-            type=group.type,
-            meta=group.metadata,
-            first_seen=event.timestamp,
-            last_seen=event.timestamp,
-            first_release=event.release,
-            last_release=event.release,
-        )
-        self._session.add(issue)
-        await self._session.flush()
-        self._session.add(
-            IssueFingerprint(
-                project_id=event.entry.project_id,
-                hash=group.hash,
-                issue_id=issue.id,
+        mapping: dict[tuple[int, bytes], int] = {}
+        for project_id, hashes in by_project.items():
+            for chunk in batched(hashes, 500, strict=False):
+                rows = await self._session.execute(
+                    select(IssueFingerprint.hash, IssueFingerprint.issue_id).where(
+                        IssueFingerprint.project_id == project_id, IssueFingerprint.hash.in_(chunk)
+                    )
+                )
+                mapping.update({(project_id, digest): issue_id for digest, issue_id in rows})
+        return mapping
+
+    async def create_issues(
+        self, project_id: int, candidates: list[tuple[Normalized, OwnershipOut | None]]
+    ) -> dict[tuple[int, bytes], int]:
+        # The project is already locked; reserve a contiguous range in this transaction.
+        last_id = (
+            await self._session.execute(
+                update(Project)
+                .where(Project.id == project_id)
+                .values(issue_counter=Project.issue_counter + len(candidates))
+                .returning(Project.issue_counter)
             )
+        ).scalar_one()
+        first_id = last_id - len(candidates) + 1
+        rows = [
+            {
+                "project_id": project_id,
+                "short_id": short_id,
+                "assigned_to_user_id": owner.assignee_user_id if owner else None,
+                "title": event.group.title,
+                "culprit": event.group.culprit,
+                "level": event.level,
+                "platform": event.platform,
+                "type": event.group.type,
+                "meta": event.group.metadata,
+                "first_seen": event.timestamp,
+                "last_seen": event.timestamp,
+                "first_release": event.release,
+                "last_release": event.release,
+            }
+            for short_id, (event, owner) in enumerate(candidates, first_id)
+        ]
+        created = await self._session.execute(
+            insert(Issue).returning(Issue.short_id, Issue.id),
+            rows,
+            execution_options={"render_nulls": True},
         )
-        return issue
+        ids = {short_id: issue_id for short_id, issue_id in created}
+        mapping = {
+            (project_id, event.group.hash): ids[short_id]
+            for short_id, (event, _) in enumerate(candidates, first_id)
+        }
+        team_assignments = [
+            {"issue_id": ids[short_id], "project_id": project_id, "team_id": owner.assignee_team_id}
+            for short_id, (_, owner) in enumerate(candidates, first_id)
+            if owner is not None and owner.assignee_team_id is not None
+        ]
+        if team_assignments:
+            await self._session.execute(insert(IssueTeamAssignment), team_assignments)
+        fingerprints = [
+            {"project_id": project_id, "hash": digest, "issue_id": issue_id}
+            for (_, digest), issue_id in mapping.items()
+        ]
+        await self._session.execute(insert(IssueFingerprint), fingerprints)
+        await self._session.execute(
+            insert(FingerprintRoute),
+            [
+                {"project_id": project_id, "hash": digest, "revision": uuid4()}
+                for _, digest in mapping
+            ],
+        )
+        return mapping
 
     async def reopen_issue(self, issue_id: int, meta: dict[str, Any]) -> None:
         await self._session.execute(
@@ -350,6 +388,19 @@ class PipelineRepository:
                 )
         if rows:
             await self._session.execute(insert(cast("Table", IssueOccurrence.__table__)), rows)
+            await self._session.execute(
+                insert(cast("Table", FingerprintOccurrence.__table__)),
+                [
+                    {
+                        "project_id": event.entry.project_id,
+                        "event_id": event.event_id,
+                        "hash": event.group.hash,
+                        "strategy": event.group.metadata["groupingStrategy"],
+                    }
+                    for events in groups.values()
+                    for event in events
+                ],
+            )
 
     async def copy_events(self, records: list[EventRecord]) -> None:
         if not records:

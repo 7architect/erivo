@@ -4,6 +4,7 @@ from typing import Any
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -99,3 +100,27 @@ class ProjectTeam(Base):
         ForeignKey("teams.id", ondelete="CASCADE"),
         primary_key=True,
     )
+
+
+class ExtendedOwnershipRule(Base):
+    __tablename__ = "extended_ownership_rules"
+    __table_args__ = (
+        CheckConstraint("(assignee_user_id IS NULL) <> (assignee_team_id IS NULL)"),
+        Index("extended_ownership_rules_project", "project_id", "source", "position", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(bigint_pk_type(), primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", ondelete="CASCADE")
+    )
+    matcher: Mapped[str] = mapped_column(Text)
+    pattern: Mapped[str] = mapped_column(Text)
+    assignee_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE")
+    )
+    assignee_team_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("teams.id", ondelete="CASCADE")
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean)
+    source: Mapped[str | None] = mapped_column(Text)
+    position: Mapped[int | None] = mapped_column(Integer)

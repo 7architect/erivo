@@ -34,6 +34,10 @@ dependencies = [
     "mcp>=2.3.0",
     "symbolic>=13.9.0",
     "pyotp>=2.9.0",
+    "croniter>=6",
+    "pyjwt[crypto]>=2.10",
+    "signxml>=4.2",
+    "defusedxml>=0.7",
 ]
 [dependency-groups]
 dev = [

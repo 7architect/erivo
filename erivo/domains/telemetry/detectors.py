@@ -234,3 +234,133 @@ def _normalize_sql(sql: str) -> str | None:
             parts.append(" ")
         parts.append(token)
     return "".join(parts)
+
+
+@dataclass(frozen=True, slots=True)
+class PerformanceFinding:
+    kind: str
+    signature: str
+    anchor: str
+    span_ids: tuple[str, ...]
+    duration_ms: float
+    size_bytes: int | None = None
+
+
+_SPAN_ID = re.compile(r"[0-9a-f]{16}", re.I | re.ASCII)
+_HTTP_RESPONSE_SIZE = (
+    "http.response.body.size",
+    "http.response_content_length",
+    "http.response_content_length_uncompressed",
+    "http.decoded_response_content_length",
+    "http.response.transfer_size",
+    "Encoded Body Size",
+    "Decoded Body Size",
+    "Transfer Size",
+)
+
+
+def detect_performance_findings(
+    spans: Sequence[object], *, started_at: datetime, measurements: dict[str, object]
+) -> list[PerformanceFinding]:
+    # Use the same SQL rules as transaction detail, but group N+1 by its parent
+    # rather than the first repeated span, which can change when a span arrives late.
+    candidates: list[dict[str, object]] = []
+    for item in spans:
+        if not isinstance(item, dict):
+            continue
+        span = cast(dict[str, object], item)
+        span_id = span.get("span_id")
+        if isinstance(span_id, str) and _SPAN_ID.fullmatch(span_id):
+            candidates.append(span | {"span_id": span_id.lower()})
+    counts = Counter(cast(str, span["span_id"]) for span in candidates)
+    unique = {
+        cast(str, span["span_id"]): span
+        for span in candidates
+        if counts[cast(str, span["span_id"])] == 1
+    }
+    findings: list[PerformanceFinding] = []
+    for insight in detect_performance_insights(list(unique.values())):
+        anchor = insight.span_ids[0]
+        if insight.type == "n_plus_one":
+            parent = unique[anchor].get("parent_span_id")
+            if isinstance(parent, str) and _SPAN_ID.fullmatch(parent):
+                anchor = parent.lower()
+        findings.append(
+            PerformanceFinding(
+                insight.type,
+                insight.query,
+                anchor,
+                tuple(insight.span_ids[:32]),
+                insight.duration_ms,
+            )
+        )
+
+    fcp = measurements.get("fcp")
+    fcp_ms = fcp.get("value") if isinstance(fcp, dict) else None
+    if (
+        not isinstance(fcp_ms, (int, float))
+        or isinstance(fcp_ms, bool)
+        or not 0 < fcp_ms <= 600_000
+        or (isinstance(fcp, dict) and fcp.get("unit") not in (None, "millisecond"))
+    ):
+        fcp_ms = None
+    for span_id, span in unique.items():
+        findings.extend(_network_findings(span_id, span, started_at, fcp_ms))
+    findings.sort(key=lambda hit: (-hit.duration_ms, hit.kind, hit.anchor))
+    return findings[:_MAX_INSIGHTS]
+
+
+def _network_findings(
+    span_id: str, span: dict[str, object], started_at: datetime, fcp_ms: float | None
+) -> Iterator[PerformanceFinding]:
+    op = span.get("op")
+    if not isinstance(op, str):
+        return
+    http = op in {"http", "http.client"} or op.startswith("http.client.")
+    resource = op.startswith("resource.")
+    if not http and not resource:
+        return
+    start = _timestamp_us(span.get("start_timestamp"))
+    end = _timestamp_us(span.get("timestamp"))
+    if start is None or end is None or end <= start:
+        return
+    raw = span.get("data")
+    data = cast(dict[str, object], raw) if isinstance(raw, dict) else {}
+    if _is_cached(span) or data.get("http.request.prefetch") in (True, "true"):
+        return
+    duration = (end - start) / 1_000
+    # Keep URLs and bodies out of issue evidence and fingerprints. Match HTTP
+    # operations by method (low cardinality) within the transaction in the service.
+    method = data.get("http.request.method", data.get("http.method"))
+    signature = method if isinstance(method, str) and method in _HTTP_METHODS else "http"
+    if http and duration >= 2_000:
+        yield PerformanceFinding("slow_http", signature, span_id, (span_id,), duration)
+    for key in _HTTP_RESPONSE_SIZE:
+        size = data.get(key)
+        if isinstance(size, str) and size.isascii() and size.isdecimal() and len(size) <= 16:
+            size = int(size)
+        if isinstance(size, int) and not isinstance(size, bool) and (1 << 20) <= size < (1 << 53):
+            yield PerformanceFinding(
+                "large_http_payload", signature, span_id, (span_id,), duration, size
+            )
+            break
+    # Explicit browser evidence is sufficient without a page timing; when FCP
+    # is present, reject assets after first paint or too short to contribute.
+    if (
+        resource
+        and data.get("resource.render_blocking_status") in ("blocking", "render-blocking")
+        and duration >= 100
+        and (
+            fcp_ms is None
+            or (
+                end <= round(started_at.timestamp() * 1_000_000 + fcp_ms * 1_000)
+                and duration >= fcp_ms / 5
+            )
+        )
+    ):
+        yield PerformanceFinding("render_blocking", "resource", span_id, (span_id,), duration)
+
+
+_HTTP_METHODS = frozenset(
+    {"GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH"}
+)

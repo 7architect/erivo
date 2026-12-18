@@ -84,14 +84,13 @@ async def test_scrub_edit_disables_legacy_fallback_and_invalidates_pending_trigg
         for predicate in (filters, {"tags": filters["tags"]}, {"environment": "private-env"}):
             parsed = EventFilters.parse(predicate)
             frequency = rule("check", "event_frequency", {**predicate, "scope": "project"})
-            assert await repository.frequency_targets(frequency, parsed, since, until) == []
+            assert await repository.frequency_counts(frequency, parsed, since, until) == {}
             frequency.project_id = 2
-            assert await repository.frequency_targets(frequency, parsed, since, until) == [None]
+            assert await repository.frequency_counts(frequency, parsed, since, until) == {None: 1}
         frequency = rule("check", "event_frequency", {"scope": "project"}, threshold=2)
         parsed = EventFilters.parse(frequency.filters)
-        assert await repository.frequency_targets(frequency, parsed, since, until) == [None]
-        frequency.threshold = 3  # No fallback to the third, legacy event.
-        assert await repository.frequency_targets(frequency, parsed, since, until) == []
+        # Counting the third, legacy event would reveal scrubbed data.
+        assert await repository.frequency_counts(frequency, parsed, since, until) == {None: 2}
 
     await alerts.dispatch_outbox()
     assert set(await delivered(database)) == {"unfiltered"}

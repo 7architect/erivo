@@ -2,8 +2,10 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from erivo.api.errors import forbidden, not_found
+from erivo.api.errors import DomainError, forbidden, not_found
 from erivo.core.db import Database
+from erivo.domains.audit.models import AuditEvent, AuditField
+from erivo.domains.audit.repository import AuditRepository
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.identity.models import User
 from erivo.domains.identity.service import digest
@@ -28,6 +30,9 @@ class OrganizationService:
             repository = OrganizationRepository(session)
             organization = await repository.create(name, slug)
             await repository.add_member(organization.id, user.id, "owner")
+            AuditRepository(session).record(
+                user, organization.id, AuditEvent.ORGANIZATION_CREATED, organization.id
+            )
             return organization
 
     async def get(self, user: AuthenticatedUser, reference: str) -> OrganizationAccessInfo:
@@ -51,6 +56,22 @@ class OrganizationService:
             )
             if organization is None:
                 raise not_found()
+            fields = tuple(
+                field
+                for field, supplied in (
+                    (AuditField.NAME, name is not None),
+                    (AuditField.SETTINGS, settings is not None),
+                )
+                if supplied
+            )
+            if fields:
+                AuditRepository(session).record(
+                    user,
+                    organization.id,
+                    AuditEvent.ORGANIZATION_UPDATED,
+                    organization.id,
+                    fields=fields,
+                )
             return organization
 
     async def members(self, user: AuthenticatedUser, reference: str) -> list[tuple[User, str]]:
@@ -67,13 +88,25 @@ class OrganizationService:
     ) -> tuple[Invitation, str]:
         token = secrets.token_urlsafe(32)
         async with self._database.transaction() as session:
+            repository = OrganizationRepository(session)
+            await repository.lock_by_ref(reference)
             access = await OrganizationAccess(session).require(user, reference, owner=True)
-            invitation = await OrganizationRepository(session).upsert_invitation(
+            email = email.lower()
+            if await repository.has_inactive_scim_link(access.organization.id, email):
+                raise DomainError(409, "conflict", "Account is inactive in the SCIM directory")
+            invitation = await repository.upsert_invitation(
                 organization_id=access.organization.id,
-                email=email.lower(),
+                email=email,
                 role=role,
                 token_hash=digest(token),
                 expires_at=datetime.now(UTC) + timedelta(days=7),
+            )
+            AuditRepository(session).record(
+                user,
+                invitation.organization_id,
+                AuditEvent.MEMBER_INVITED,
+                invitation.id,
+                role=invitation.role,
             )
             return invitation, token
 
@@ -88,6 +121,13 @@ class OrganizationService:
                 user.id,
                 invitation.role,
             )
+            AuditRepository(session).record(
+                user,
+                invitation.organization_id,
+                AuditEvent.INVITATION_ACCEPTED,
+                invitation.id,
+                member_id=user.id,
+            )
 
     async def update_member(
         self,
@@ -97,14 +137,23 @@ class OrganizationService:
         role: str,
     ) -> Membership:
         async with self._database.transaction() as session:
+            repository = OrganizationRepository(session)
+            await repository.lock_by_ref(reference)
             access = await OrganizationAccess(session).require(user, reference, owner=True)
-            membership = await OrganizationRepository(session).update_member_role(
+            membership = await repository.update_member_role(
                 access.organization.id,
                 member_id,
                 role,
             )
             if membership is None:
                 raise forbidden()
+            AuditRepository(session).record(
+                user,
+                access.organization.id,
+                AuditEvent.MEMBER_ROLE_UPDATED,
+                member_id,
+                role=membership.role,
+            )
             return membership
 
     async def delete_member(
@@ -114,8 +163,10 @@ class OrganizationService:
         member_id: int,
     ) -> None:
         async with self._database.transaction() as session:
+            repository = OrganizationRepository(session)
+            await repository.lock_by_ref(reference)
             access = await OrganizationAccess(session).require(user, reference, owner=True)
-            await OrganizationRepository(session).delete_member(
-                access.organization.id,
-                member_id,
-            )
+            if await repository.delete_member(access.organization.id, member_id):
+                AuditRepository(session).record(
+                    user, access.organization.id, AuditEvent.MEMBER_REMOVED, member_id
+                )

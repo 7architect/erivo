@@ -16,28 +16,40 @@ from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.core.valkey import create_valkey
 from erivo.domains.alerts.service import AlertService
+from erivo.domains.audit.service import AuditService
+from erivo.domains.cron.service import CronService
 from erivo.domains.dashboard.service import DashboardService
+from erivo.domains.discover.service import DiscoverService
 from erivo.domains.events.partitions import PartitionManager
 from erivo.domains.events.service import EventService
 from erivo.domains.events.storage import FileStorage, LocalStorage, S3Storage
+from erivo.domains.fingerprints.service import FingerprintsService
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.identity.service import IdentityService
+from erivo.domains.impact.service import ImpactService
 from erivo.domains.ingest.auth import ProjectKeyCache
 from erivo.domains.ingest.buffer import EventBuffer, ValkeyStreamBuffer
 from erivo.domains.ingest.controller import IngestController
 from erivo.domains.ingest.limits import RateLimiter
 from erivo.domains.ingest.service import IngestService
+from erivo.domains.investigation.service import InvestigationService
 from erivo.domains.issues.service import IssueService
 from erivo.domains.organizations.service import OrganizationService
 from erivo.domains.outcomes.service import OutcomeService
+from erivo.domains.performance.service import PerformanceService
 from erivo.domains.pipeline.service import IngestPipelineService
 from erivo.domains.pipeline.symbolication import Symbolicator
 from erivo.domains.projects.service import ProjectKeyLoader, ProjectService
 from erivo.domains.projects.vcs import VcsService
 from erivo.domains.releases.native import NativeSymbolicationService
 from erivo.domains.releases.service import ReleaseService
+from erivo.domains.scim.service import ScimService
+from erivo.domains.sso.service import SsoService
+from erivo.domains.suspects.service import SuspectsService
+from erivo.domains.teams.service import TeamsService
 from erivo.domains.telemetry.service import TelemetryService
 from erivo.domains.telemetry.uptime import UptimeService
+from erivo.domains.timeline.service import TimelineService
 
 
 class AppProvider(Provider):
@@ -98,6 +110,18 @@ class AppProvider(Provider):
     symbolicator = provide(Symbolicator)
     pipeline = provide(IngestPipelineService)
     releases = provide(ReleaseService)
+    scim = provide(ScimService)
+    performance = provide(PerformanceService)
+    sso = provide(SsoService)
+    cron = provide(CronService)
+    fingerprints = provide(FingerprintsService)
+    impact = provide(ImpactService)
+    suspects = provide(SuspectsService)
+    investigation = provide(InvestigationService)
+    discover = provide(DiscoverService)
+    audit = provide(AuditService)
+    timeline = provide(TimelineService)
+    teams = provide(TeamsService)
 
     @provide
     async def http_client(self) -> AsyncIterator[httpx.AsyncClient]:

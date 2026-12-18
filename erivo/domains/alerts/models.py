@@ -104,3 +104,50 @@ class AlertDelivery(Base):
         DateTime(timezone=True),
         server_default=func.now(),
     )
+
+
+class AlertIncident(Base):
+    __tablename__ = "alert_incidents"
+    __table_args__ = (
+        Index("alert_incidents_project_id", "project_id", "id"),
+        Index(
+            "alert_incidents_open_target",
+            "rule_id",
+            text("coalesce(issue_id, 0)"),
+            unique=True,
+            postgresql_where=text("recovered_at IS NULL"),
+            sqlite_where=text("recovered_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(bigint_pk_type(), primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", ondelete="CASCADE")
+    )
+    rule_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("alert_rules.id", ondelete="SET NULL"), index=True
+    )
+    rule_name: Mapped[str] = mapped_column(Text)
+    # Snapshot ID, not an FK: removing or merging an issue must not erase its incident history.
+    issue_id: Mapped[int | None] = mapped_column(BigInteger)
+    kind: Mapped[str] = mapped_column(Text)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    recovered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    escalation_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    evaluation: Mapped[dict[str, Any]] = mapped_column(json_type())
+
+    @property
+    def status(self) -> str:
+        return "recovered" if self.recovered_at is not None else "open"
+
+
+class AlertIncidentTransition(Base):
+    __tablename__ = "alert_incident_transitions"
+
+    incident_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("alert_incidents.id", ondelete="CASCADE"), primary_key=True
+    )
+    type: Mapped[str] = mapped_column(Text, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(Text)
+    evaluation: Mapped[dict[str, Any]] = mapped_column(json_type())

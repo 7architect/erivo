@@ -1,7 +1,89 @@
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
+
+DEFAULT_FINGERPRINT = "{{ default }}"
+GROUPING_RULE_KEYS = ("stacktrace_rules", "fingerprint_rules")
+
+
+def _validate_rule_text(value: str) -> str:
+    if not value.strip() or "\0" in value:
+        raise ValueError("Rule strings cannot be blank or contain NUL")
+    return value
+
+
+RuleText = Annotated[str, Field(min_length=1, max_length=128), AfterValidator(_validate_rule_text)]
+
+
+class RuleMatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    @model_validator(mode="after")
+    def require_selectors(self) -> Self:
+        if not self.model_fields_set or any(
+            getattr(self, key) is None for key in self.model_fields_set
+        ):
+            raise ValueError("Specify at least one selector and omit unused selectors")
+        return self
+
+
+class FrameMatch(RuleMatch):
+    path: RuleText | None = None
+    module: RuleText | None = None
+    function: RuleText | None = None
+
+
+class StacktraceMatch(FrameMatch):
+    platform: RuleText | None = None
+
+
+class FingerprintMatch(RuleMatch):
+    platform: RuleText | None = None
+    exception_type: RuleText | None = None
+    message: RuleText | None = None
+    frame: FrameMatch | None = None
+
+
+class StacktraceRule(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    match: StacktraceMatch
+    action: Literal["exclude", "in_app", "not_in_app"]
+
+
+class FingerprintRule(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    match: FingerprintMatch
+    fingerprint: list[RuleText] = Field(min_length=1, max_length=8)
+
+    @field_validator("fingerprint")
+    @classmethod
+    def limit_default_expansion(cls, value: list[str]) -> list[str]:
+        if value.count(DEFAULT_FINGERPRINT) > 1:
+            raise ValueError("Only one {{ default }} entry is allowed")
+        return value
+
+
+class GroupingRules(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    stacktrace_rules: list[StacktraceRule] = Field(default_factory=list, max_length=20)
+    fingerprint_rules: list[FingerprintRule] = Field(default_factory=list, max_length=20)
+
+    @classmethod
+    def from_settings(cls, settings: dict[str, Any]) -> Self:
+        return cls.model_validate(
+            {key: settings[key] for key in GROUPING_RULE_KEYS if key in settings}
+        )
 
 
 class ProjectCreate(BaseModel):
@@ -24,11 +106,14 @@ class ProjectUpdate(BaseModel):
     @field_validator("settings")
     @classmethod
     def validate_grouping(cls, settings: dict[str, Any] | None) -> dict[str, Any] | None:
-        if settings is not None and settings.get("grouping", "default") not in (
+        if settings is None:
+            return None
+        if settings.get("grouping", "default") not in (
             "default",
             "stack_message",
         ):
             raise ValueError('settings.grouping must be "default" or "stack_message"')
+        GroupingRules.from_settings(settings)
         return settings
 
 
@@ -79,8 +164,15 @@ class OwnershipIn(BaseModel):
 
     matcher: Literal["transaction", "path", "culprit", "title", "tag"]
     pattern: str = Field(min_length=1, max_length=500)
-    assignee_user_id: int
+    assignee_user_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
+    assignee_team_id: int | None = Field(default=None, gt=0, le=2**63 - 1)
     is_active: bool = True
+
+    @model_validator(mode="after")
+    def validate_assignee(self) -> "OwnershipIn":
+        if (self.assignee_user_id is None) == (self.assignee_team_id is None):
+            raise ValueError("Exactly one assignee is required")
+        return self
 
 
 class OwnershipOut(BaseModel):
@@ -90,8 +182,10 @@ class OwnershipOut(BaseModel):
     project_id: int
     matcher: str
     pattern: str
-    assignee_user_id: int
+    assignee_user_id: int | None = None
+    assignee_team_id: int | None = None
     is_active: bool
+    source: str | None = None
 
 
 class ProjectWithKeysOut(ProjectOut):

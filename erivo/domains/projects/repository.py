@@ -3,6 +3,7 @@ from typing import Any
 
 from sqlalchemy import (
     ColumnElement,
+    Select,
     SQLColumnExpression,
     String,
     cast,
@@ -18,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from erivo.core.sql import is_sqlite
 from erivo.domains.alerts.models import NotificationOutbox, NotificationTrigger
 from erivo.domains.issues.models import Issue, IssueOccurrence, IssueTagValue
-from erivo.domains.projects.models import OwnershipRule, Project, ProjectKey
+from erivo.domains.projects.models import Project, ProjectKey
 
 
 def legacy_event_fallback_allowed(
@@ -43,10 +44,8 @@ class ProjectRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def list_for_organization(self, organization_id: int) -> list[Project]:
-        statement = (
-            select(Project).where(Project.organization_id == organization_id).order_by(Project.id)
-        )
+    async def list_for_organization(self, project_ids: Select[tuple[int]]) -> list[Project]:
+        statement = select(Project).where(Project.id.in_(project_ids)).order_by(Project.id)
         return list((await self._session.scalars(statement)).all())
 
     async def find_by_ref(self, organization_id: int, reference: str) -> Project | None:
@@ -165,8 +164,9 @@ class ProjectRepository:
         )
         return await self._session.scalar(statement)
 
-    async def delete(self, project_id: int) -> None:
-        await self._session.execute(delete(Project).where(Project.id == project_id))
+    async def delete(self, project_id: int) -> bool:
+        statement = delete(Project).where(Project.id == project_id).returning(Project.id)
+        return await self._session.scalar(statement) is not None
 
     async def next_issue_counter(self, project_id: int) -> int:
         statement = (
@@ -230,33 +230,13 @@ class ProjectRepository:
         )
         return await self._session.scalar(statement)
 
-    async def delete_key(self, project_id: int, key_id: int) -> None:
-        statement = delete(ProjectKey).where(
-            ProjectKey.project_id == project_id,
-            ProjectKey.id == key_id,
-        )
-        await self._session.execute(statement)
-
-    async def list_ownership(self, project_id: int) -> list[OwnershipRule]:
+    async def delete_key(self, project_id: int, key_id: int) -> bool:
         statement = (
-            select(OwnershipRule)
-            .where(OwnershipRule.project_id == project_id)
-            .order_by(OwnershipRule.id)
+            delete(ProjectKey)
+            .where(ProjectKey.project_id == project_id, ProjectKey.id == key_id)
+            .returning(ProjectKey.id)
         )
-        return list((await self._session.scalars(statement)).all())
-
-    async def create_ownership(self, values: dict[str, Any]) -> OwnershipRule:
-        rule = OwnershipRule(**values)
-        self._session.add(rule)
-        await self._session.flush()
-        return rule
-
-    async def find_ownership(self, rule_id: int) -> OwnershipRule | None:
-        return await self._session.get(OwnershipRule, rule_id)
-
-    async def delete_ownership(self, rule: OwnershipRule) -> None:
-        await self._session.delete(rule)
-        await self._session.flush()
+        return await self._session.scalar(statement) is not None
 
     async def find_key(self, project_id: int, public_key: str) -> tuple[Project, ProjectKey] | None:
         statement = (

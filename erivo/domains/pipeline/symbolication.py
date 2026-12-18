@@ -86,7 +86,11 @@ class Symbolicator:
                     )
                     and (
                         (debug_id and row[0].debug_id == debug_id)
-                        or normalize_path(row[0].name) == path + ".map"
+                        or (
+                            release
+                            and row[0].release_id is not None
+                            and normalize_path(row[0].name) == path + ".map"
+                        )
                     )
                 ]
                 if not candidates or not frame.get("lineno"):

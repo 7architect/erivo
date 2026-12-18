@@ -1,7 +1,16 @@
-from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter
+from typing import Annotated
 
-from erivo.domains.alerts.schemas import DeliveryOut, RuleIn, RuleOut
+from dishka.integrations.fastapi import DishkaRoute, FromDishka
+from fastapi import APIRouter, Path, Query
+
+from erivo.domains.alerts.schemas import (
+    DeliveryOut,
+    IncidentDetailOut,
+    IncidentOut,
+    IncidentStatus,
+    RuleIn,
+    RuleOut,
+)
 from erivo.domains.alerts.service import AlertService
 from erivo.domains.identity.entities import AuthenticatedUser
 
@@ -116,3 +125,30 @@ async def test_rule(
     user.require_scope("project:write", "project:admin")
     await service.test_rule(user, org, project, rule_id)
     return {"sent": True}
+
+
+@router.get("/projects/{org}/{project}/incidents/")
+async def list_incidents(
+    org: str,
+    project: str,
+    user: FromDishka[AuthenticatedUser],
+    service: FromDishka[AlertService],
+    status: IncidentStatus | None = None,
+    rule_id: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+    before: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[IncidentOut]:
+    user.require_scope("project:read", "project:write", "project:admin")
+    return await service.list_incidents(user, org, project, status, rule_id, before, limit)
+
+
+@router.get("/projects/{org}/{project}/incidents/{incident_id}/")
+async def incident_detail(
+    org: str,
+    project: str,
+    incident_id: Annotated[int, Path(ge=1, le=2**63 - 1)],
+    user: FromDishka[AuthenticatedUser],
+    service: FromDishka[AlertService],
+) -> IncidentDetailOut:
+    user.require_scope("project:read", "project:write", "project:admin")
+    return await service.get_incident(user, org, project, incident_id)

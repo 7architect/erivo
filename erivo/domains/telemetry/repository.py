@@ -3,14 +3,27 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, String, cast, delete, func, inspect, or_, select, tuple_, update
+from sqlalchemy import (
+    LargeBinary,
+    Select,
+    String,
+    cast,
+    delete,
+    func,
+    inspect,
+    or_,
+    select,
+    tuple_,
+    update,
+)
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import SQLColumnExpression
 
 from erivo.api.pagination import Cursor
-from erivo.core.sql import for_update, insert_for
+from erivo.core.sql import for_update, insert_for, is_sqlite
 from erivo.domains.events.models import Event
+from erivo.domains.ingest.recording_limits import MIB
 from erivo.domains.projects.models import Project
 from erivo.domains.telemetry.ingest import TelemetryRecord, merge_session
 from erivo.domains.telemetry.models import (
@@ -22,7 +35,9 @@ from erivo.domains.telemetry.models import (
     Session,
     SessionAggregate,
     Transaction,
+    UptimeCheckDetails,
     UptimeMonitor,
+    UptimeMonitorOptions,
     UserReport,
 )
 from erivo.domains.telemetry.spans import StreamedSpanRepository
@@ -34,15 +49,19 @@ class TelemetryRepository:
 
     async def uptime_monitors(
         self, project_id: int | None = None, *, after: int = 0
-    ) -> list[UptimeMonitor]:
-        statement = select(UptimeMonitor).order_by(UptimeMonitor.id)
+    ) -> Sequence[tuple[UptimeMonitor, UptimeMonitorOptions | None]]:
+        statement = (
+            select(UptimeMonitor, UptimeMonitorOptions)
+            .outerjoin(UptimeMonitorOptions)
+            .order_by(UptimeMonitor.id)
+        )
         if project_id is None:
             statement = statement.where(
                 UptimeMonitor.is_active.is_(True), UptimeMonitor.id > after
             ).limit(50)
         else:
             statement = statement.where(UptimeMonitor.project_id == project_id)
-        return list((await self._session.scalars(statement)).all())
+        return [(monitor, options) for monitor, options in await self._session.execute(statement)]
 
     async def create_monitor(self, monitor: UptimeMonitor) -> None:
         self._session.add(monitor)
@@ -70,7 +89,68 @@ class TelemetryRepository:
             )
         )
 
-    async def record_monitor_check(self, monitor: UptimeMonitor, check: CheckIn) -> None:
+    async def monitor_options(self, monitor_id: int) -> UptimeMonitorOptions | None:
+        return await self._session.get(UptimeMonitorOptions, monitor_id)
+
+    async def update_monitor_options(
+        self, monitor_id: int, values: dict[str, Any]
+    ) -> UptimeMonitorOptions | None:
+        options = await self.monitor_options(monitor_id)
+        if values:
+            if options is None:
+                options = UptimeMonitorOptions(monitor_id=monitor_id)
+                self._session.add(options)
+            for key, value in values.items():
+                setattr(options, key, value)
+        return options
+
+    async def uptime_history(
+        self, project_id: int, monitor_id: int, since: datetime, until: datetime, limit: int
+    ) -> Sequence[RowMapping]:
+        ok = CheckIn.status == "ok"
+        error = CheckIn.status == "error"
+        statement = (
+            select(
+                CheckIn.id,
+                CheckIn.timestamp,
+                CheckIn.status,
+                CheckIn.duration_ms,
+                UptimeCheckDetails.reason,
+                UptimeCheckDetails.http_status,
+                UptimeCheckDetails.attempts,
+                func.count().over().label("total_checks"),
+                func.count().filter(ok).over().label("successful_checks"),
+                func.count().filter(error).over().label("failed_checks"),
+                func.avg(CheckIn.duration_ms).filter(ok).over().label("average_latency_ms"),
+            )
+            .join(UptimeCheckDetails, CheckIn.id == UptimeCheckDetails.check_in_id)
+            .where(
+                UptimeCheckDetails.monitor_id == monitor_id,
+                CheckIn.project_id == project_id,
+                CheckIn.timestamp >= since,
+                CheckIn.timestamp <= until,
+            )
+            .order_by(CheckIn.timestamp.desc(), CheckIn.id.desc())
+            .limit(limit)
+        )
+        return (await self._session.execute(statement)).mappings().all()
+
+    async def uptime_monitor_exists(self, project_id: int, monitor_id: int) -> bool:
+        statement = select(UptimeMonitor.id).where(
+            UptimeMonitor.id == monitor_id, UptimeMonitor.project_id == project_id
+        )
+        return await self._session.scalar(statement) is not None
+
+    async def record_monitor_check(
+        self,
+        monitor: UptimeMonitor,
+        check: CheckIn,
+        options: UptimeMonitorOptions | None = None,
+        *,
+        reason: str | None = None,
+        http_status: int | None = None,
+        attempts: int = 1,
+    ) -> bool:
         from erivo.domains.alerts.repository import AlertRepository
 
         previous_status = monitor.last_status
@@ -78,8 +158,11 @@ class TelemetryRepository:
             update(UptimeMonitor)
             .where(
                 UptimeMonitor.id == monitor.id,
+                UptimeMonitor.project_id == monitor.project_id,
+                UptimeMonitor.slug == monitor.slug,
                 UptimeMonitor.is_active.is_(True),
                 UptimeMonitor.url == monitor.url,
+                UptimeMonitor.interval_seconds == monitor.interval_seconds,
                 UptimeMonitor.timeout_seconds == monitor.timeout_seconds,
                 UptimeMonitor.expected_status == monitor.expected_status,
                 UptimeMonitor.last_checked_at == monitor.last_checked_at,
@@ -89,22 +172,44 @@ class TelemetryRepository:
                     UptimeMonitor.last_checked_at < check.timestamp,
                 ),
             )
-            .values(last_checked_at=check.timestamp, last_status=check.status)
-            .returning(UptimeMonitor.name)
+            .values(
+                last_checked_at=check.timestamp,
+                last_status=previous_status if check.status == "unknown" else check.status,
+            )
+            .returning(UptimeMonitor.name, UptimeMonitor.created_at)
         )
-        name = await self._session.scalar(statement)
-        if name is None:
-            return
+        # Config writes lock the monitor row first too; verify the separate options
+        # after acquiring that lock. The service rolls back on a stale snapshot.
+        row = (await self._session.execute(statement)).one_or_none()
+        if row is None or row.created_at != monitor.created_at:
+            return False
+        current = await self.monitor_options(monitor.id)
+        if (current and current.expected_statuses, current and current.max_latency_ms) != (
+            options and options.expected_statuses,
+            options and options.max_latency_ms,
+        ):
+            return False
         self._session.add(check)
+        await self._session.flush()
+        self._session.add(
+            UptimeCheckDetails(
+                check_in_id=check.id,
+                monitor_id=monitor.id,
+                reason=reason,
+                http_status=http_status,
+                attempts=attempts,
+            )
+        )
         if check.status == "error" and previous_status != "error":
             status = "down"
         elif check.status == "ok" and previous_status == "error":
             status = "recovered"
         else:
-            return
+            return True
         await AlertRepository(self._session).queue_uptime_transition(
-            monitor.project_id, monitor.id, monitor.slug, name, status
+            monitor.project_id, monitor.id, monitor.slug, row.name, status
         )
+        return True
 
     async def save(self, records: list[TelemetryRecord]) -> None:
         grouped: dict[type[TelemetryRecord], list[TelemetryRecord]] = {}
@@ -243,7 +348,12 @@ class TelemetryRepository:
         return list((await self._session.scalars(statement)).all())
 
     async def trace(
-        self, organization_id: int, trace_id: UUID, *, project_id: int | None
+        self,
+        organization_id: int,
+        trace_id: UUID,
+        *,
+        project_id: int | None,
+        project_ids: Select[tuple[int]],
     ) -> Sequence[RowMapping]:
         statement = (
             select(
@@ -263,7 +373,11 @@ class TelemetryRepository:
                 Project.name.label("project_name"),
             )
             .join(Project, Project.id == Transaction.project_id)
-            .where(Project.organization_id == organization_id, Transaction.trace_id == trace_id)
+            .where(
+                Project.organization_id == organization_id,
+                Transaction.trace_id == trace_id,
+                Transaction.project_id.in_(project_ids),
+            )
             .order_by(Transaction.started_at, Transaction.id)
         )
         if project_id is not None:
@@ -288,7 +402,10 @@ class TelemetryRepository:
         last_seen = func.max(ReplaySegment.timestamp)
         statement = (
             select(
-                ReplaySegment.replay_id, func.min(ReplaySegment.timestamp), last_seen, func.count()
+                ReplaySegment.replay_id,
+                func.min(ReplaySegment.timestamp),
+                last_seen,
+                func.count(func.distinct(ReplaySegment.segment_id)),
             )
             .where(ReplaySegment.project_id == project_id)
             .group_by(ReplaySegment.replay_id)
@@ -307,20 +424,54 @@ class TelemetryRepository:
         rows = (await self._session.execute(statement)).all()
         return [(row[0], row[1], row[2], int(row[3])) for row in rows]
 
+    async def has_replay(self, project_id: int, replay_id: UUID) -> bool:
+        statement = (
+            select(ReplaySegment.segment_id)
+            .where(ReplaySegment.project_id == project_id, ReplaySegment.replay_id == replay_id)
+            .limit(1)
+        )
+        return await self._session.scalar(statement) is not None
+
     async def replay_segments(
         self,
         project_id: int,
         replay_id: UUID,
-    ) -> list[ReplaySegment]:
+        after_segment: int | None,
+    ) -> tuple[list[ReplaySegment], int | None]:
+        conditions = [ReplaySegment.project_id == project_id, ReplaySegment.replay_id == replay_id]
+        if after_segment is not None:
+            conditions.append(ReplaySegment.segment_id > after_segment)
+        size = (
+            func.length(cast(ReplaySegment.payload, LargeBinary))
+            if is_sqlite(self._session)
+            else func.octet_length(cast(ReplaySegment.payload, String))
+        )
+        # Budget the whole segment (metadata and recording) together without reading JSON
+        # into the API process. Always allow one, including large historical segments.
+        candidates = await self._session.execute(
+            select(ReplaySegment.segment_id, func.sum(size))
+            .where(*conditions)
+            .group_by(ReplaySegment.segment_id)
+            .order_by(ReplaySegment.segment_id)
+            .limit(101)
+        )
+        selected: list[int] = []
+        total = 0
+        next_segment = None
+        for segment_id, length in candidates:
+            if selected and (len(selected) >= 100 or total + length > 16 * MIB):
+                next_segment = selected[-1]
+                break
+            selected.append(segment_id)
+            total += length
+        if not selected:
+            return [], None
         statement = (
             select(ReplaySegment)
-            .where(
-                ReplaySegment.project_id == project_id,
-                ReplaySegment.replay_id == replay_id,
-            )
-            .order_by(ReplaySegment.timestamp, ReplaySegment.segment_id)
+            .where(*conditions, ReplaySegment.segment_id.in_(selected))
+            .order_by(ReplaySegment.segment_id, ReplaySegment.kind)
         )
-        return list((await self._session.scalars(statement)).all())
+        return list((await self._session.scalars(statement)).all()), next_segment
 
     async def profiles(
         self,
@@ -329,16 +480,32 @@ class TelemetryRepository:
         since: datetime | None,
         query: str | None,
         cursor: Cursor[datetime] | None,
-    ) -> list[ProfileRecord]:
-        statement = select(ProfileRecord).where(ProfileRecord.project_id == project_id)
+        session_id: UUID | None,
+    ) -> list[RowMapping]:
+        profiler_id = ProfileRecord.payload["profiler_id"].as_string()
+        statement = select(
+            ProfileRecord.id,
+            ProfileRecord.transaction_id,
+            ProfileRecord.timestamp,
+            ProfileRecord.platform,
+            ProfileRecord.release,
+            ProfileRecord.environment,
+            profiler_id.label("profiler_id"),
+            ProfileRecord.payload["chunk_id"].as_string().label("chunk_id"),
+        ).where(ProfileRecord.project_id == project_id)
         if since is not None:
             statement = statement.where(ProfileRecord.timestamp >= since)
+        if session_id is not None:
+            statement = statement.where(profiler_id == session_id.hex)
         if query:
+            identifier = query.replace("-", "").lower()
             statement = statement.where(
                 or_(
                     func.replace(cast(ProfileRecord.id, String), "-", "").icontains(
-                        query.replace("-", ""), autoescape=True
+                        identifier, autoescape=True
                     ),
+                    profiler_id == identifier,
+                    ProfileRecord.payload["chunk_id"].as_string() == identifier,
                     ProfileRecord.release.icontains(query, autoescape=True),
                     ProfileRecord.environment.icontains(query, autoescape=True),
                     ProfileRecord.platform.icontains(query, autoescape=True),
@@ -347,7 +514,7 @@ class TelemetryRepository:
         statement = _chronological(
             statement, ProfileRecord.timestamp, ProfileRecord.id, cursor, limit
         )
-        return list((await self._session.scalars(statement)).all())
+        return list((await self._session.execute(statement)).mappings())
 
     async def profile(self, project_id: int, profile_id: UUID) -> ProfileRecord | None:
         statement = select(ProfileRecord).where(
@@ -366,13 +533,17 @@ class TelemetryRepository:
         since: datetime | None = None,
         cursor: Cursor[datetime] | None = None,
         trace_id: UUID | None = None,
+        *,
+        project_ids: Select[tuple[int]],
     ) -> list[LogRecord]:
         from erivo.domains.projects.models import Project
 
         statement = (
             select(LogRecord)
             .join(Project, Project.id == LogRecord.project_id)
-            .where(Project.organization_id == organization_id)
+            .where(
+                Project.organization_id == organization_id, LogRecord.project_id.in_(project_ids)
+            )
         )
         if project_id is not None:
             statement = statement.where(LogRecord.project_id == project_id)
@@ -394,13 +565,15 @@ class TelemetryRepository:
         monitor_slug: str | None = None,
         project_id: int | None = None,
         kind: str | None = None,
+        *,
+        project_ids: Select[tuple[int]],
     ) -> list[CheckIn]:
         from erivo.domains.projects.models import Project
 
         statement = (
             select(CheckIn)
             .join(Project, Project.id == CheckIn.project_id)
-            .where(Project.organization_id == organization_id)
+            .where(Project.organization_id == organization_id, CheckIn.project_id.in_(project_ids))
         )
         if monitor_slug:
             statement = statement.where(CheckIn.monitor_slug == monitor_slug)
@@ -408,7 +581,13 @@ class TelemetryRepository:
             statement = statement.where(CheckIn.project_id == project_id)
         if kind:
             url = CheckIn.payload["url"].as_string()
-            statement = statement.where(url.is_not(None) if kind == "uptime" else url.is_(None))
+            internal = (
+                select(UptimeCheckDetails.check_in_id)
+                .where(UptimeCheckDetails.check_in_id == CheckIn.id)
+                .exists()
+            )
+            uptime = or_(url.is_not(None), internal)
+            statement = statement.where(uptime if kind == "uptime" else ~uptime)
         statement = statement.order_by(CheckIn.timestamp.desc()).limit(limit)
         return list((await self._session.scalars(statement)).all())
 
