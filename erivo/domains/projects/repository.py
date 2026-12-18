@@ -1,10 +1,42 @@
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import String, cast, delete, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    SQLColumnExpression,
+    String,
+    cast,
+    delete,
+    exists,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from erivo.core.sql import is_sqlite
+from erivo.domains.alerts.models import NotificationOutbox, NotificationTrigger
+from erivo.domains.issues.models import Issue, IssueOccurrence, IssueTagValue
 from erivo.domains.projects.models import OwnershipRule, Project, ProjectKey
+
+
+def legacy_event_fallback_allowed(
+    project_id: SQLColumnExpression[int] | int,
+) -> ColumnElement[bool]:
+    # Compare JSON representations, not unquoted strings: e.g. "false" is truthy
+    # in the scrubber, whereas boolean false is represented as 0 by SQLite.
+    scrub = Project.settings["scrub"]
+    return (
+        exists()
+        .where(
+            Project.id == project_id,
+            func.coalesce(cast(scrub["deny_keys"], String), "null").in_(("null", "[]")),
+            func.coalesce(cast(scrub["ip"], String), "null").in_(("null", "false", "0")),
+            func.coalesce(cast(scrub["email"], String), "null").in_(("null", "false", "0")),
+        )
+        .correlate_except(Project)
+    )
 
 
 class ProjectRepository:
@@ -39,10 +71,21 @@ class ProjectRepository:
         ids = sorted(set(project_ids))
         if not ids:
             return {}
-        statement = (
-            select(Project).where(Project.id.in_(ids)).order_by(Project.id).with_for_update()
-        )
-        projects = (await self._session.scalars(statement)).all()
+        if is_sqlite(self._session):
+            # SQLite ignores FOR UPDATE; take its write lock before reading settings.
+            statement = (
+                update(Project)
+                .where(Project.id.in_(ids))
+                .values(issue_counter=Project.issue_counter)
+                .returning(Project)
+            )
+        else:
+            statement = (
+                select(Project).where(Project.id.in_(ids)).order_by(Project.id).with_for_update()
+            )
+        projects = (
+            await self._session.scalars(statement.execution_options(populate_existing=True))
+        ).all()
         return {project.id: project for project in projects}
 
     async def create(
@@ -79,6 +122,37 @@ class ProjectRepository:
         if platform is not None:
             values["platform"] = platform
         if settings is not None:
+            project = (await self.lock_many([project_id])).get(project_id)
+            if project is None:
+                return None
+            if project.settings.get("scrub") != settings.get("scrub"):
+                # Preserve fact identity and frequency counts, but discard old
+                # event dimensions and issue tags without rewriting sampled payloads.
+                await self._session.execute(
+                    update(IssueOccurrence)
+                    .where(IssueOccurrence.project_id == project_id)
+                    .values(tags={}, release=None, environment=None)
+                    .execution_options(synchronize_session=False)
+                )
+                await self._session.execute(
+                    delete(IssueTagValue)
+                    .where(
+                        IssueTagValue.issue_id.in_(
+                            select(Issue.id).where(Issue.project_id == project_id)
+                        )
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+                await self._session.execute(
+                    delete(NotificationTrigger)
+                    .where(
+                        exists().where(
+                            NotificationOutbox.id == NotificationTrigger.outbox_id,
+                            NotificationOutbox.project_id == project_id,
+                        )
+                    )
+                    .execution_options(synchronize_session=False)
+                )
             values["settings"] = settings
         if is_active is not None:
             values["is_active"] = is_active

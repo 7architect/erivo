@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import Table, case, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.core.sql import insert_for, is_sqlite
@@ -13,11 +13,13 @@ from erivo.domains.ingest.buffer import Entry
 from erivo.domains.issues.models import (
     Issue,
     IssueFingerprint,
+    IssueOccurrence,
     IssueStatBucket,
     IssueTagValue,
 )
 from erivo.domains.outcomes.models import Outcome
 from erivo.domains.pipeline.normalize import Normalized
+from erivo.domains.pipeline.scrub import Scrubber
 from erivo.domains.projects.models import Project
 from erivo.domains.projects.repository import ProjectRepository
 from erivo.domains.releases.models import Release, ReleaseProject
@@ -91,38 +93,29 @@ class PipelineRepository:
             for row in inserted.mappings()
         }
 
-    async def reserve_events(self, events: list[Normalized]) -> list[Normalized]:
+    async def reserve_events(self, events: list[Normalized]) -> set[tuple[int, UUID]]:
         if not events:
-            return []
+            return set()
 
-        if is_sqlite(self._session):
-            rows = [
-                {
-                    "project_id": event.entry.project_id,
-                    "event_id": event.event_id,
-                    "received_at": event.received,
-                }
-                for event in events
-            ]
-            statement = (
-                insert_for(self._session, EventReceipt)
-                .values(rows)
-                .on_conflict_do_nothing()
-                .returning(EventReceipt.project_id, EventReceipt.event_id)
-            )
-            inserted = await self._session.execute(statement)
-            keys = {(row["project_id"], row["event_id"]) for row in inserted.mappings()}
-        else:
-            keys = await self._copy_receipts(events)
+        if not is_sqlite(self._session):
+            return await self._copy_receipts(events)
 
-        # A batch may contain several deliveries of the same newly reserved event.
-        result: list[Normalized] = []
-        for event in events:
-            key = (event.entry.project_id, event.event_id)
-            if key in keys:
-                result.append(event)
-                keys.remove(key)
-        return result
+        rows = [
+            {
+                "project_id": event.entry.project_id,
+                "event_id": event.event_id,
+                "received_at": event.received,
+            }
+            for event in events
+        ]
+        statement = (
+            insert_for(self._session, EventReceipt)
+            .values(rows)
+            .on_conflict_do_nothing()
+            .returning(EventReceipt.project_id, EventReceipt.event_id)
+        )
+        inserted = await self._session.execute(statement)
+        return {(row["project_id"], row["event_id"]) for row in inserted.mappings()}
 
     async def _copy_receipts(self, events: list[Normalized]) -> set[tuple[int, UUID]]:
         raw = await (await self._session.connection()).get_raw_connection()
@@ -138,8 +131,7 @@ class PipelineRepository:
         )
         accepted = await driver.fetch(
             "INSERT INTO event_receipts "
-            "SELECT DISTINCT ON(project_id,event_id) project_id,event_id,received_at "
-            "FROM incoming_receipts ORDER BY project_id,event_id,received_at "
+            "SELECT project_id,event_id,received_at FROM incoming_receipts "
             "ON CONFLICT DO NOTHING RETURNING project_id,event_id"
         )
         return {(row["project_id"], row["event_id"]) for row in accepted}
@@ -147,7 +139,8 @@ class PipelineRepository:
     async def find_issue(
         self, project_id: int, digest: bytes, cached_id: int | None
     ) -> Issue | None:
-        if cached_id is not None:
+        # SQLite can reuse a deleted issue ID for an unrelated fingerprint.
+        if cached_id is not None and not is_sqlite(self._session):
             issue = await self._session.get(Issue, cached_id)
             if issue is not None:
                 return issue
@@ -187,17 +180,47 @@ class PipelineRepository:
         )
         return issue
 
-    async def reopen_issue(self, issue_id: int) -> None:
+    async def reopen_issue(self, issue_id: int, meta: dict[str, Any]) -> None:
         await self._session.execute(
             update(Issue)
-            .where(Issue.id == issue_id, Issue.status == "resolved")
-            .values(status="unresolved", resolved_in_release=None)
+            .where(Issue.id == issue_id)
+            .values(status="unresolved", resolved_in_release=None, meta=meta)
         )
 
-    def enqueue_notification(self, project_id: int, issue_id: int, kind: str) -> None:
-        self._session.add(NotificationOutbox(project_id=project_id, issue_id=issue_id, kind=kind))
+    async def first_seen_releases(
+        self, organization_id: int, versions: set[str]
+    ) -> dict[str, tuple[datetime, int]]:
+        if not versions:
+            return {}
+        rows = await self._session.execute(
+            select(Release.version, Release.date_created, Release.id).where(
+                Release.organization_id == organization_id, Release.version.in_(versions)
+            )
+        )
+        return {version: (first_seen, release_id) for version, first_seen, release_id in rows}
 
-    async def update_issue(self, issue_id: int, events: list[Normalized]) -> str:
+    def enqueue_notification(
+        self, project: Project, issue_id: int, kind: str, event: Normalized
+    ) -> None:
+        from erivo.domains.alerts.models import NotificationTrigger
+
+        config = project.settings.get("scrub")
+        scrubber = Scrubber(cast("dict[str, Any]", config) if isinstance(config, dict) else None)
+        fields = scrubber.scrub(
+            {"level": event.level, "environment": event.environment, "tags": event.tags}
+        )
+        self._session.add(
+            NotificationTrigger(
+                outbox=NotificationOutbox(project_id=project.id, issue_id=issue_id, kind=kind),
+                level=fields["level"],
+                environment=fields["environment"],
+                tags=fields["tags"] if isinstance(fields["tags"], dict) else {},
+            )
+        )
+
+    async def update_issue(
+        self, issue_id: int, events: list[Normalized]
+    ) -> tuple[str, dict[str, Any]]:
         latest = max(events, key=lambda event: event.timestamp)
         first = min(event.timestamp for event in events)
         release_value = (
@@ -221,12 +244,13 @@ class PipelineRepository:
                     else_=Issue.last_release,
                 ),
             )
-            .returning(Issue.status)
+            .returning(Issue.status, Issue.meta)
         )
-        status = await self._session.scalar(statement)
-        if status is None:
+        row = (await self._session.execute(statement)).one_or_none()
+        if row is None:
             raise LookupError("issue not found")
-        return status
+        status, meta = row
+        return status, meta
 
     async def persist_buckets(
         self,
@@ -287,6 +311,45 @@ class PipelineRepository:
             },
         )
         await self._session.execute(statement)
+
+    async def insert_occurrences(
+        self, groups: dict[int, list[Normalized]], projects: dict[int, Project]
+    ) -> None:
+        # Preparation precedes project locking. Apply the current PII rules even
+        # if a settings edit committed between preparation and reservation.
+        scrubbers: dict[int, Scrubber] = {}
+        rows: list[dict[str, Any]] = []
+        for issue_id, events in groups.items():
+            for event in events:
+                project_id = event.entry.project_id
+                if project_id not in scrubbers:
+                    config = projects[project_id].settings.get("scrub")
+                    scrubbers[project_id] = Scrubber(
+                        cast("dict[str, Any]", config) if isinstance(config, dict) else None
+                    )
+                fields = scrubbers[project_id].scrub(
+                    {
+                        "level": event.level,
+                        "platform": event.platform,
+                        "release": event.release,
+                        "environment": event.environment,
+                        "tags": event.tags,
+                    }
+                )
+                if not isinstance(fields["tags"], dict):
+                    fields["tags"] = {}
+                rows.append(
+                    {
+                        "project_id": project_id,
+                        "event_id": event.event_id,
+                        "issue_id": issue_id,
+                        "timestamp": event.timestamp,
+                        "received_at": event.received,
+                        **fields,
+                    }
+                )
+        if rows:
+            await self._session.execute(insert(cast("Table", IssueOccurrence.__table__)), rows)
 
     async def copy_events(self, records: list[EventRecord]) -> None:
         if not records:

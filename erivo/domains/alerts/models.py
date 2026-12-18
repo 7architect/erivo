@@ -13,7 +13,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from erivo.core.db import Base
 from erivo.core.types import bigint_pk_type, json_type
@@ -66,6 +66,20 @@ class NotificationOutbox(Base):
         server_default=func.now(),
     )
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class NotificationTrigger(Base):
+    __tablename__ = "notification_triggers"
+
+    outbox_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("notification_outbox.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    outbox: Mapped[NotificationOutbox] = relationship()
+    level: Mapped[str] = mapped_column(Text)
+    environment: Mapped[str | None] = mapped_column(Text)
+    tags: Mapped[dict[str, str]] = mapped_column(json_type())
 
 
 class AlertDelivery(Base):

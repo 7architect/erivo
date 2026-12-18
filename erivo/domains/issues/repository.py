@@ -5,19 +5,21 @@ from typing import Any
 from sqlalchemy import String, cast, delete, func, literal, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from erivo.core.sql import for_update, insert_for
+from erivo.core.sql import for_update, insert_for, is_sqlite
 from erivo.domains.alerts.models import NotificationOutbox
 from erivo.domains.events.models import Event
 from erivo.domains.issues.models import (
     Issue,
     IssueComment,
     IssueFingerprint,
+    IssueOccurrence,
     IssueStatBucket,
     IssueTagValue,
     IssueView,
 )
-from erivo.domains.issues.search import IssueFilters, Term, compile_terms, parse
+from erivo.domains.issues.search import IssueFilters, compile_terms, parse
 from erivo.domains.projects.models import Project
+from erivo.domains.releases.models import Release
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,13 +79,24 @@ class IssueRepository:
         filters: IssueFilters,
     ) -> IssueSearchResult:
         terms = parse(filters.query)
+        since = (
+            datetime.now(UTC) - timedelta(seconds=parse_period(filters.stats_period))
+            if filters.stats_period
+            else None
+        )
         sort_column = filters.sort_column
         statement = (
             select(Issue, Project.slug, Project.name, Project.organization_id)
             .join(Project, Project.id == Issue.project_id)
             .where(
                 Project.organization_id == organization_id,
-                compile_terms(terms, user_id),
+                compile_terms(
+                    terms,
+                    user_id,
+                    environment=filters.environment,
+                    since=since,
+                    sqlite=is_sqlite(self._session),
+                ),
             )
         )
 
@@ -93,20 +106,6 @@ class IssueRepository:
                     cast(Project.id, String).in_(filters.project),
                     Project.slug.in_(filters.project),
                 )
-            )
-        if filters.environment:
-            statement = statement.where(
-                or_(
-                    *(
-                        compile_terms((Term("environment", value),), user_id)
-                        for value in filters.environment
-                    )
-                )
-            )
-        if filters.stats_period:
-            statement = statement.where(
-                Issue.last_seen
-                >= datetime.now(UTC) - timedelta(seconds=parse_period(filters.stats_period))
             )
 
         reverse = False
@@ -182,33 +181,44 @@ class IssueRepository:
         await self._session.delete(view)
         await self._session.flush()
 
-    async def lock_many(self, issue_ids: list[int]) -> list[Issue]:
-        if not issue_ids:
-            return []
+    async def lock_merge_project(self, target_id: int, organization_id: int) -> Project | None:
+        project_id = select(Issue.project_id).where(Issue.id == target_id).scalar_subquery()
+        conditions = (Project.id == project_id, Project.organization_id == organization_id)
+        if is_sqlite(self._session):
+            # SQLite has no row locks. Take the writer lock before reading issue counters.
+            return await self._session.scalar(
+                update(Project)
+                .where(*conditions)
+                .values(issue_counter=Project.issue_counter)
+                .returning(Project)
+            )
+        statement = select(Project).where(*conditions).with_for_update()
+        return await self._session.scalar(statement)
+
+    async def lock_many(self, issue_ids: list[int], organization_id: int) -> list[Issue]:
+        project_ids = select(Project.id).where(Project.organization_id == organization_id)
         statement = for_update(
-            select(Issue).where(Issue.id.in_(issue_ids)).order_by(Issue.id),
+            select(Issue)
+            .where(Issue.id.in_(issue_ids), Issue.project_id.in_(project_ids))
+            .order_by(Issue.id),
             self._session,
         )
         return list((await self._session.scalars(statement)).all())
 
     async def merge(self, target: Issue, sources: list[Issue]) -> None:
+        source_ids = [issue.id for issue in sources]
+        # (project_id, hash) is the key; only its owner changes.
+        await self._session.execute(
+            update(IssueFingerprint)
+            .where(IssueFingerprint.issue_id.in_(source_ids))
+            .values(issue_id=target.id)
+        )
+        await self._session.execute(
+            update(IssueOccurrence)
+            .where(IssueOccurrence.issue_id.in_(source_ids))
+            .values(issue_id=target.id)
+        )
         for source in sources:
-            await self._session.execute(
-                insert_for(self._session, IssueFingerprint)
-                .from_select(
-                    ["project_id", "hash", "issue_id"],
-                    select(
-                        IssueFingerprint.project_id,
-                        IssueFingerprint.hash,
-                        literal(target.id),
-                    ).where(IssueFingerprint.issue_id == source.id),
-                )
-                .on_conflict_do_nothing()
-            )
-            await self._session.execute(
-                delete(IssueFingerprint).where(IssueFingerprint.issue_id == source.id)
-            )
-
             buckets = insert_for(self._session, IssueStatBucket).from_select(
                 ["issue_id", "bucket", "count"],
                 select(
@@ -277,20 +287,41 @@ class IssueRepository:
             if target.first_release is None:
                 target.first_release = source.first_release
 
-        await self._session.execute(delete(Issue).where(Issue.id.in_([s.id for s in sources])))
+        await self._session.execute(delete(Issue).where(Issue.id.in_(source_ids)))
         await self._session.flush()
+
+    async def lock_update_metadata(self, issue_id: int) -> dict[str, Any] | None:
+        if is_sqlite(self._session):
+            # SQLite has no row locks; take the writer lock before reading metadata.
+            return await self._session.scalar(
+                update(Issue)
+                .where(Issue.id == issue_id)
+                .values(meta=Issue.meta)
+                .returning(Issue.meta)
+            )
+        return await self._session.scalar(
+            select(Issue.meta).where(Issue.id == issue_id).with_for_update()
+        )
+
+    async def latest_release_id(self, organization_id: int) -> int | None:
+        return await self._session.scalar(
+            select(func.max(Release.id)).where(Release.organization_id == organization_id)
+        )
 
     async def update(
         self,
         issue_id: int,
         *,
         status: str | None,
+        meta: dict[str, Any] | None,
         assignee_id: int | None,
         set_assignee: bool,
     ) -> None:
         values: dict[str, Any] = {}
         if status is not None:
             values["status"] = status
+        if meta is not None:
+            values["meta"] = meta
         if set_assignee:
             values["assigned_to_user_id"] = assignee_id
         if not values:

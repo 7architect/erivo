@@ -18,10 +18,12 @@ from erivo.domains.ingest.envelope import (
     normalize_id,
     parse_envelope,
 )
-from erivo.domains.ingest.service import TELEMETRY_ITEM_TYPES, IngestService
+from erivo.domains.ingest.service import ERROR_ITEM_TYPES, TELEMETRY_ITEM_TYPES, IngestService
 
 ITEM_HANDLERS = {
     "event": "error",
+    "security": "error",
+    "span": "span",
     "attachment": "attachment",
     "transaction": "transaction",
     "session": "session",
@@ -88,7 +90,7 @@ class IngestController:
 
             ip = request.client.host if request.client else ""
             event_id, items = self._items(kind, data, envelope)
-            count = sum(item_type == "event" for item_type, _, _ in items)
+            count = sum(item_type in ERROR_ITEM_TYPES for item_type, _, _ in items)
             retry = self._service.local_limit(key or "", config, count)
             if not retry and count:
                 retry = await self._service.quota(config, count)
@@ -153,7 +155,10 @@ class IngestController:
         now = int(time.time() * 1000)
         for item_type, payload, filename in items:
             category = ITEM_HANDLERS.get(item_type, "unknown")
-            if item_type not in ("event", "attachment") and item_type not in TELEMETRY_ITEM_TYPES:
+            is_error = item_type in ERROR_ITEM_TYPES
+            if item_type == "security" and len(payload) > self._settings.INGEST_MAX_EVENT_BYTES:
+                raise TooLargeError("event too large")
+            if not is_error and item_type != "attachment" and item_type not in TELEMETRY_ITEM_TYPES:
                 self._service.record_outcome(
                     project_id,
                     category,
@@ -161,7 +166,7 @@ class IngestController:
                     "unsupported",
                 )
                 continue
-            if item_type == "event" and self._service.is_filtered(filters, ip, payload):
+            if is_error and self._service.is_filtered(filters, ip, payload):
                 self._service.record_outcome(
                     project_id,
                     category,

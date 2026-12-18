@@ -17,7 +17,14 @@ class NotificationChannel(Protocol):
     async def send(self, payload: dict[str, Any]) -> None: ...
 
 
+def uptime_heading(payload: dict[str, Any]) -> str:
+    return "Uptime recovered" if payload.get("status") == "recovered" else "Uptime down"
+
+
 def format_alert(payload: dict[str, Any]) -> str:
+    if payload.get("kind") == "uptime":
+        project = payload.get("project_slug") or payload.get("project_id")
+        return f"{uptime_heading(payload)}: {payload.get('title', '')} (project {project})"
     return (
         f"{payload.get('kind')}: {payload.get('title', '')} "
         f"(project {payload.get('project_id')}, issue {payload.get('issue_id')})"
@@ -33,6 +40,8 @@ def format_telegram_alert(payload: dict[str, Any], public_url: str) -> dict[str,
         "metric": "Metric alert",
         "test": "Test notification",
     }.get(kind, "Erivo alert")
+    if kind == "uptime":
+        heading = uptime_heading(payload)
     project = payload.get("project_slug") or f"#{payload['project_id']}"
     issue_id = payload.get("issue_id")
     issue_number = payload.get("issue_number") or issue_id
@@ -86,6 +95,11 @@ def telegram_button(payload: dict[str, Any], public_url: str) -> dict[str, str] 
     project_url = f"{org_url}/p/{quote(project, safe='')}"
     if payload.get("kind") == "metric":
         return {"text": "Open project metrics", "url": f"{project_url}/metrics"}
+    if payload.get("kind") == "uptime" and (slug := payload.get("monitor_slug")):
+        return {
+            "text": "Open uptime monitor",
+            "url": f"{project_url}/uptime?monitor={quote(slug, safe='')}",
+        }
     return {"text": "Open alert rules", "url": f"{project_url}/alerts"}
 
 
@@ -163,7 +177,9 @@ class Email:
         message = EmailMessage()
         message["From"] = self._sender
         message["To"] = self._to
-        message["Subject"] = f"Erivo: {payload.get('kind', 'alert')}"
+        kind = payload.get("kind", "alert")
+        subject = uptime_heading(payload) if kind == "uptime" else kind
+        message["Subject"] = f"Erivo: {subject}"
         message.set_content(format_alert(payload))
         await aiosmtplib.send(
             message,

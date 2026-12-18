@@ -16,6 +16,7 @@ from erivo.domains.telemetry.schemas import (
     ReplayDetailOut,
     ReplaySummaryOut,
     TraceDetailOut,
+    TraceScope,
     TransactionDetailOut,
     TransactionOut,
     TransactionSummaryOut,
@@ -86,10 +87,10 @@ async def get_trace(
     trace_id: UUID,
     user: FromDishka[AuthenticatedUser],
     service: FromDishka[TelemetryService],
+    scope: TraceScope = "project",
 ) -> TraceDetailOut:
     user.require_scope("event:read", "event:write", "event:admin")
-    result = await service.trace(user, org, project, trace_id)
-    return TraceDetailOut.model_validate(result)
+    return await service.trace(user, org, project, trace_id, scope)
 
 
 @router.get(

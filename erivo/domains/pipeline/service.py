@@ -1,12 +1,14 @@
 import asyncio
 import hashlib
 import logging
+import re
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from fnmatch import fnmatch
-from typing import Any
+from typing import Any, cast
+from uuid import UUID
 
 import orjson
 from cachetools import LRUCache
@@ -16,6 +18,7 @@ from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.domains.events.storage import FileStorage
 from erivo.domains.ingest.buffer import Entry, EventBuffer
+from erivo.domains.ingest.service import ERROR_ITEM_TYPES
 from erivo.domains.pipeline.normalize import Normalized, normalize
 from erivo.domains.pipeline.repository import EventRecord, PipelineRepository
 from erivo.domains.pipeline.sampling import allowed_count
@@ -26,10 +29,12 @@ from erivo.domains.projects.repository import ProjectRepository
 from erivo.domains.telemetry.ingest import (
     TelemetryRecord,
     parse_metrics,
+    parse_session_aggregates,
     parse_telemetry,
 )
 from erivo.domains.telemetry.models import MetricPoint
 from erivo.domains.telemetry.repository import TelemetryRepository
+from erivo.domains.telemetry.spans import SpanBatch, StreamedSpanRepository, parse_spans
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +47,7 @@ class PreparedTelemetry:
     entry: Entry
     records: list[TelemetryRecord]
     metrics: list[MetricPoint]
+    spans: SpanBatch | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +55,24 @@ class PreparedBatch:
     attachments: list[tuple[Entry, str]]
     events: list[Normalized]
     telemetry: list[PreparedTelemetry]
+
+
+def _normalize_security(entry: Entry, scrubber: Scrubber) -> Normalized:
+    report = orjson.loads(entry.payload)
+    csp = report.get("csp-report") if isinstance(report, dict) else None
+    if not isinstance(csp, dict):
+        raise ValueError("Unsupported browser security report")
+    directive = csp.get("effective-directive") or csp.get("violated-directive")
+    names = directive.split(maxsplit=1) if isinstance(directive, str) else []
+    # Do not keep page URLs, policy strings or script samples: they can contain secrets.
+    message = "Content Security Policy violation"
+    if names and re.fullmatch(r"[a-z][a-z-]{0,63}", names[0]):
+        message += f": {names[0]}"
+    return normalize(
+        entry,
+        orjson.dumps({"message": message, "platform": "javascript", "logger": "csp"}),
+        scrubber,
+    )
 
 
 def match_owner(event: Normalized, rules: list[OwnershipRule]) -> int | None:
@@ -97,12 +121,21 @@ class IngestPipelineService:
             repository = PipelineRepository(session)
             project_repo = ProjectRepository(session)
             projects = await project_repo.lock_many(
-                event.entry.project_id for event in prepared.events
+                {event.entry.project_id for event in prepared.events}
+                | {
+                    item.entry.project_id
+                    for item in prepared.telemetry
+                    if item.spans or item.entry.type == "transaction"
+                }
             )
+            # Use the first delivery for both rows so they expire together.
+            candidates: dict[tuple[int, UUID], Normalized] = {}
+            for event in prepared.events:
+                if event.entry.project_id in projects:
+                    candidates.setdefault((event.entry.project_id, event.event_id), event)
             # Reserve before counting: even unsampled events must not count twice on replay.
-            events = await repository.reserve_events(
-                [event for event in prepared.events if event.entry.project_id in projects]
-            )
+            accepted = await repository.reserve_events(list(candidates.values()))
+            events = [event for key, event in candidates.items() if key in accepted]
             mapping, new_issues = await self._resolve_issues(repository, project_repo, events)
             groups: defaultdict[int, list[Normalized]] = defaultdict(list)
             for event in events:
@@ -113,12 +146,11 @@ class IngestPipelineService:
             for issue_id, group in sorted(groups.items()):
                 project = projects[group[0].entry.project_id]
                 is_new = issue_id in new_issues
-                status = await repository.update_issue(issue_id, group)
+                status, meta = await repository.update_issue(issue_id, group)
                 if is_new:
-                    repository.enqueue_notification(project.id, issue_id, "new_issue")
-                elif status == "resolved":
-                    await repository.reopen_issue(issue_id)
-                    repository.enqueue_notification(project.id, issue_id, "regression")
+                    repository.enqueue_notification(project, issue_id, "new_issue", group[0])
+                elif status in ("resolved", "ignored"):
+                    await self._maybe_reopen(repository, project, issue_id, status, meta, group)
 
                 await self._persist_tags(repository, issue_id, group)
                 await repository.persist_buckets(issue_id, group)
@@ -126,11 +158,19 @@ class IngestPipelineService:
                     await self._sample_events(repository, project, issue_id, group, is_new)
                 )
 
+            await repository.insert_occurrences(groups, projects)
             await repository.copy_events(records)
             await repository.persist_releases_outcomes(events, projects)
             await repository.insert_attachments(prepared.attachments)
             await self._persist_telemetry(
-                repository, TelemetryRepository(session), prepared.telemetry
+                repository,
+                TelemetryRepository(session),
+                StreamedSpanRepository(session),
+                [
+                    item
+                    for item in prepared.telemetry
+                    if not item.spans or item.entry.project_id in projects
+                ],
             )
 
         self._cache.update(mapping)
@@ -138,6 +178,55 @@ class IngestPipelineService:
             await self.after_commit(groups, new_issues, projects)
         except Exception:
             logger.exception("post_commit_side_effect_failed")
+
+    async def _maybe_reopen(
+        self,
+        repository: PipelineRepository,
+        project: Project,
+        issue_id: int,
+        status: str,
+        meta: dict[str, Any],
+        events: list[Normalized],
+    ) -> None:
+        # update_issue holds the issue row lock until commit, including the notification.
+        details = meta.get("statusDetails", {})
+        if status == "ignored":
+            until = details.get("ignoreUntil")
+            if until is None:
+                return
+            if max(event.received for event in events) < datetime.fromisoformat(until):
+                return
+        else:
+            trigger = events[0]
+            if details.get("resolveInNextRelease"):
+                cutoff = datetime.fromisoformat(details["resolvedAt"])
+                known = await repository.first_seen_releases(
+                    project.organization_id, {event.release for event in events if event.release}
+                )
+                release_id_at_resolution = details.get("releaseIdAtResolution")
+                for event in events:
+                    if not event.release:
+                        continue
+                    previous = known.get(event.release)
+                    if previous is None:
+                        trigger = event
+                        break
+                    first_seen, release_id = previous
+                    if first_seen.tzinfo is None:
+                        first_seen = first_seen.replace(tzinfo=UTC)
+                    if first_seen > cutoff or (
+                        release_id_at_resolution is not None
+                        and first_seen == cutoff.replace(microsecond=0)
+                        and release_id > release_id_at_resolution
+                    ):
+                        trigger = event
+                        break
+                else:
+                    return
+            repository.enqueue_notification(project, issue_id, "regression", trigger)
+        await repository.reopen_issue(
+            issue_id, {key: value for key, value in meta.items() if key != "statusDetails"}
+        )
 
     async def _resolve_issues(
         self, repository: PipelineRepository, projects: ProjectRepository, events: list[Normalized]
@@ -213,26 +302,37 @@ class IngestPipelineService:
         for hour, items in sorted(by_hour.items()):
             previous = await repository.stored_count(issue_id, hour)
             count = allowed_count(previous, len(items), limit, is_new)
-            records.extend(EventRecord.from_event(event, issue_id) for event in items[:count])
+            if 1 < count < len(items):
+                from erivo.domains.pipeline.sampling import select_examples
+
+                examples = select_examples(items, count)
+            else:
+                examples = items[:count]
+            records.extend(EventRecord.from_event(event, issue_id) for event in examples)
         return records
 
     @staticmethod
     async def _persist_telemetry(
         repository: PipelineRepository,
         telemetry: TelemetryRepository,
+        streamed_spans: StreamedSpanRepository,
         items: list[PreparedTelemetry],
     ) -> None:
         accepted = await repository.reserve_telemetry([item.entry for item in items])
         rows: list[TelemetryRecord] = []
         points: list[MetricPoint] = []
+        spans: list[tuple[Entry, SpanBatch]] = []
         for item in items:
             key = (item.entry.project_id, item.entry.delivery_id)
             if key in accepted:
                 accepted.remove(key)
                 rows.extend(item.records)
                 points.extend(item.metrics)
+                if item.spans:
+                    spans.append((item.entry, item.spans))
         await telemetry.save(rows)
         await telemetry.save_metrics(points)
+        await streamed_spans.save(spans)
 
     async def _prepare(self, batch: list[Entry]) -> PreparedBatch:
         project_ids = {entry.project_id for entry in batch}
@@ -247,16 +347,20 @@ class IngestPipelineService:
         )
         events = await asyncio.gather(
             *(
-                self._normalize(entry, scrubbers[entry.project_id])
+                self._normalize(
+                    entry,
+                    scrubbers[entry.project_id],
+                    grouping=settings.get(entry.project_id, {}).get("grouping", "default"),
+                )
                 for entry in batch
-                if entry.type == "event"
+                if entry.type in ERROR_ITEM_TYPES
             )
         )
         telemetry = await asyncio.gather(
             *(
                 asyncio.to_thread(self._decode_telemetry, entry, scrubbers[entry.project_id])
                 for entry in batch
-                if entry.type not in ("event", "attachment")
+                if entry.type not in ERROR_ITEM_TYPES and entry.type != "attachment"
             )
         )
         return PreparedBatch(
@@ -265,15 +369,42 @@ class IngestPipelineService:
 
     @staticmethod
     def _decode_telemetry(entry: Entry, scrubber: Scrubber) -> PreparedTelemetry:
+        if entry.type in ("span", "log", "sessions"):
+            raw = orjson.loads(entry.payload)
+            key = "aggregates" if entry.type == "sessions" else "items"
+            items = cast(dict[str, object], raw).get(key) if isinstance(raw, dict) else raw
+            count = len(cast(list[object], items)) if isinstance(items, list) else 0
+            # Don't retain the decoded tree during parsing or in an exception traceback.
+            del raw, items
+            if count > 1000:
+                raise ValueError(f"Too many records in {entry.type} item (limit: 1000)")
+        if entry.type == "span":
+            spans = parse_spans(entry, scrubber)
+            if not spans:
+                raise ValueError("No valid spans")
+            return PreparedTelemetry(entry, [], [], spans)
         if entry.type == "trace_metric":
             points = parse_metrics(entry, scrubber)
             if not points:
                 raise ValueError("No valid metric samples")
             return PreparedTelemetry(entry, [], points)
-        record = parse_telemetry(entry, scrubber)
-        if record is None:
-            raise ValueError("Invalid or unsupported telemetry payload")
-        return PreparedTelemetry(entry, [record], [])
+        if entry.type == "log":
+            from erivo.domains.telemetry.ingest import parse_logs
+
+            records: list[TelemetryRecord] = list(parse_logs(entry, scrubber))
+        elif entry.type == "sessions":
+            return PreparedTelemetry(entry, list(parse_session_aggregates(entry, scrubber)), [])
+        else:
+            record = parse_telemetry(entry, scrubber)
+            records = [record] if record is not None else []
+        if not records:
+            message = (
+                "No valid log records"
+                if entry.type == "log"
+                else "Invalid or unsupported telemetry payload"
+            )
+            raise ValueError(message)
+        return PreparedTelemetry(entry, records, [])
 
     async def _store_attachment(self, entry: Entry) -> tuple[Entry, str]:
         digest = hashlib.sha256(entry.payload).hexdigest()
@@ -281,9 +412,11 @@ class IngestPipelineService:
         await self._storage.put(key, entry.payload)
         return entry, key
 
-    async def _normalize(self, entry: Entry, scrubber: Scrubber) -> Normalized:
+    async def _normalize(self, entry: Entry, scrubber: Scrubber, *, grouping: str) -> Normalized:
+        if entry.type == "security":
+            return await asyncio.to_thread(_normalize_security, entry, scrubber)
         payload = await self._symbolicator.symbolicate(entry)
-        return await asyncio.to_thread(normalize, entry, payload, scrubber)
+        return await asyncio.to_thread(normalize, entry, payload, scrubber, grouping=grouping)
 
     async def after_commit(
         self,

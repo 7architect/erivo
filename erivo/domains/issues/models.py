@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
@@ -16,7 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from erivo.core.db import Base
-from erivo.core.types import bigint_pk_type, json_type
+from erivo.core.types import bigint_pk_type, json_type, uuid_type
 
 
 class Issue(Base):
@@ -87,6 +88,27 @@ class IssueFingerprint(Base):
         BigInteger,
         ForeignKey("issues.id", ondelete="CASCADE"),
     )
+
+
+class IssueOccurrence(Base):
+    __tablename__ = "issue_occurrences"
+    __table_args__ = (
+        Index("issue_occurrences_issue_timestamp", "issue_id", "timestamp"),
+        Index("issue_occurrences_project_received", "project_id", "received_at"),
+    )
+
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    event_id: Mapped[UUID] = mapped_column(uuid_type(), primary_key=True)
+    issue_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("issues.id", ondelete="CASCADE"))
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    level: Mapped[str] = mapped_column(Text)
+    platform: Mapped[str] = mapped_column(Text)
+    release: Mapped[str | None] = mapped_column(Text)
+    environment: Mapped[str | None] = mapped_column(Text)
+    tags: Mapped[dict[str, str]] = mapped_column(json_type())
 
 
 class IssueTagValue(Base):

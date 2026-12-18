@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
 from pydash import omit
 
 
@@ -23,13 +23,19 @@ class RuleIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=100)
-    kind: Literal["new_issue", "regression", "event_frequency", "metric"]
+    kind: Literal["new_issue", "regression", "event_frequency", "metric", "uptime"]
     filters: dict[str, Any] = Field(default_factory=dict)
     actions: list[Action] = Field(min_length=1, max_length=10)
     cooldown: int = Field(default=1800, ge=1, le=86400)
     threshold: int = Field(default=10, ge=1)
     window_minutes: int = Field(default=5, ge=1, le=120)
     is_active: bool = True
+
+    @model_validator(mode="after")
+    def validate_uptime_filters(self) -> "RuleIn":
+        if self.kind == "uptime" and self.filters:
+            raise ValueError("Uptime rules apply to all monitors and do not support filters")
+        return self
 
 
 class RuleOut(BaseModel):

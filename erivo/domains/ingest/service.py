@@ -3,12 +3,16 @@ from typing import Any
 
 from erivo.domains.ingest.auth import ProjectKey, ProjectKeyCache
 from erivo.domains.ingest.buffer import Entry, EventBuffer
+from erivo.domains.ingest.envelope import TooLargeError
 from erivo.domains.ingest.limits import RateLimiter
 from erivo.domains.ingest.outcomes import OutcomeSink
+
+ERROR_ITEM_TYPES = ("event", "security")
 
 TELEMETRY_ITEM_TYPES = frozenset(
     {
         "transaction",
+        "span",
         "session",
         "sessions",
         "check_in",
@@ -90,5 +94,11 @@ class IngestService:
         return EventFilter(settings, ip, payload).blocked()
 
     async def enqueue(self, entries: list[Entry]) -> None:
+        for entry in entries:
+            # The Python SDK's streamed span batcher flushes around 5 MiB (estimated).
+            if entry.type == "span" and len(entry.payload) > 6 * 1024**2:
+                raise TooLargeError("span item too large")
+            if entry.type in ("log", "session", "sessions") and len(entry.payload) > 1024**2:
+                raise TooLargeError(f"{entry.type} item too large")
         if entries:
             await self._buffer.put(entries)
