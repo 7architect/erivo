@@ -2,7 +2,18 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, NamedTuple, cast
 
-from sqlalchemy import ColumnElement, Select, case, delete, func, literal, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Nullable,
+    Select,
+    case,
+    delete,
+    func,
+    literal,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
@@ -518,7 +529,7 @@ class ReleaseRepository:
         self, organization_id: int, version: str, project_ids: Select[tuple[int]] | None
     ) -> list[ReleaseFile] | None:
         statement = (
-            select(ReleaseFile)
+            select(Nullable(ReleaseFile))
             .select_from(Release)
             .outerjoin(ReleaseFile, ReleaseFile.release_id == Release.id)
             .where(Release.organization_id == organization_id, Release.version == version)
