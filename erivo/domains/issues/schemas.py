@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from erivo.domains.issues.repository import IssueWithProject
 
@@ -11,6 +11,18 @@ class IssueUpdate(BaseModel):
 
     status: Literal["unresolved", "resolved", "ignored"] | None = None
     assigned_to: str | None = Field(default=None, alias="assignedTo")
+    resolve_in_next_release: bool = Field(default_factory=bool, alias="resolveInNextRelease")
+    ignore_until: AwareDatetime | None = Field(default=None, alias="ignoreUntil")
+
+    @model_validator(mode="after")
+    def validate_status_options(self) -> "IssueUpdate":
+        if self.resolve_in_next_release and self.status != "resolved":
+            raise ValueError("resolveInNextRelease requires status=resolved")
+        if self.ignore_until is not None:
+            if self.status != "ignored":
+                raise ValueError("ignoreUntil requires status=ignored")
+            self.ignore_until = self.ignore_until.astimezone(UTC)
+        return self
 
 
 class AssignedToOut(BaseModel):

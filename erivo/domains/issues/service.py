@@ -1,11 +1,16 @@
+import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
 
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.api.errors import DomainError, not_found
 from erivo.api.pagination import encode
 from erivo.core.db import Database
+from erivo.core.sql import is_sqlite
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.issues.access import IssueAccess
 from erivo.domains.issues.models import IssueComment, IssueStatBucket, IssueViewFilters
@@ -20,7 +25,8 @@ from erivo.domains.issues.schemas import (
 )
 from erivo.domains.issues.search import IssueFilters
 from erivo.domains.organizations.access import OrganizationAccess
-from erivo.domains.projects.models import Project
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,14 +210,17 @@ class IssueService:
                 organization_ref,
                 write=True,
             )
-            issues = await IssueRepository(session).lock_many([target_id, *sources])
+            repository = IssueRepository(session)
+            org_id = organization.organization.id
+            # Match the pipeline's project-before-issue lock order.
+            project = await repository.lock_merge_project(target_id, org_id)
+            if project is None:
+                raise not_found()
+            issues = await repository.lock_many([target_id, *sources], org_id)
             if len(issues) != len(sources) + 1:
                 raise not_found()
             by_id = {issue.id: issue for issue in issues}
             target = by_id[target_id]
-            project = await session.get(Project, target.project_id)
-            if project is None or project.organization_id != organization.organization.id:
-                raise not_found()
             selected = [by_id[source_id] for source_id in sources]
             if any(issue.project_id != target.project_id for issue in selected):
                 raise DomainError(
@@ -219,8 +228,33 @@ class IssueService:
                     "cross_project_merge",
                     "Issues can only be merged inside one project",
                 )
-            await IssueRepository(session).merge(target, selected)
-        return await self.get(user, target_id, organization_ref)
+            await repository.merge(target, selected)
+            result = IssueOut.from_issue(
+                IssueWithProject(target, project.slug, project.name, org_id)
+            )
+
+        # Like ingestion, HLL is best effort after SQL commit.
+        try:
+            await self._merge_user_sketches(target_id, sources)
+        except RedisError:
+            logger.exception("issue_merge_hll_failed", extra={"issue_id": target_id})
+        return result
+
+    async def _merge_user_sketches(self, target_id: int, source_ids: list[int]) -> None:
+        target = f"users:{target_id}"
+        sources = [f"users:{issue_id}" for issue_id in source_ids]
+        async with self._redis.pipeline() as pipe:
+            for key in [target, *sources]:
+                pipe.pttl(key)
+            target_ttl, *source_ttls = await pipe.execute()
+            if all(ttl == -2 for ttl in source_ttls):
+                return
+            pipe.pfmerge(target, target, *sources)
+            ttl = max(target_ttl, *source_ttls)
+            if ttl >= 0:
+                pipe.pexpire(target, max(1, ttl))
+            pipe.sadd("users:dirty", target_id)
+            await pipe.execute()
 
     async def delete(
         self,
@@ -363,9 +397,32 @@ class IssueService:
         )
         set_assignee = "assigned_to" in body.model_fields_set
         assignee_id = await self._assignee_id(session, issue, body.assigned_to)
-        await IssueRepository(session).update(
+        repository = IssueRepository(session)
+        meta = None
+        if body.status is not None:
+            locked_meta = await repository.lock_update_metadata(issue_id)
+            if locked_meta is None:
+                raise not_found()
+            meta = dict(locked_meta)
+            meta.pop("statusDetails", None)
+            if body.resolve_in_next_release:
+                details: dict[str, Any] = {
+                    "resolveInNextRelease": True,
+                    "resolvedAt": datetime.now(UTC).isoformat(),
+                }
+                if is_sqlite(session):
+                    # SQLite's default date_created has second precision: distinguish releases
+                    # recorded in the same second on either side of this resolution.
+                    details["releaseIdAtResolution"] = (
+                        await repository.latest_release_id(issue.organization_id) or 0
+                    )
+                meta["statusDetails"] = details
+            elif body.ignore_until is not None:
+                meta["statusDetails"] = {"ignoreUntil": body.ignore_until.isoformat()}
+        await repository.update(
             issue_id,
             status=body.status,
+            meta=meta,
             assignee_id=assignee_id,
             set_assignee=set_assignee,
         )

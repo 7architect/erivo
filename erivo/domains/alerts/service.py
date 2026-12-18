@@ -1,10 +1,9 @@
 import logging
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any
 from uuid import uuid4
 
 import httpx
-from pydash import get as get_setting
 from redis.asyncio import Redis
 
 from erivo.api.errors import DomainError, not_found
@@ -12,6 +11,7 @@ from erivo.core.crypto import SecretBox
 from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.domains.alerts.channels import channel
+from erivo.domains.alerts.filters import EventFilters
 from erivo.domains.alerts.models import AlertRule
 from erivo.domains.alerts.repository import DELIVERY_CHANNEL, AlertRepository, OutboxEvent
 from erivo.domains.alerts.schemas import CHANNEL_CREDENTIALS, DeliveryOut, RuleIn, action_id
@@ -239,6 +239,9 @@ class AlertService:
         for rule in rules:
             if event.status == "ignored":
                 continue
+            filters = EventFilters.parse(rule.filters)
+            if filters is None or not self._matches_trigger(filters, event):
+                continue
             if await self._cooling_down(repository, rule, event.issue_id):
                 continue
             await self._queue_actions(repository, rule, event)
@@ -273,8 +276,6 @@ class AlertService:
     async def _queue_actions(
         self, repository: AlertRepository, rule: AlertRule, event: OutboxEvent
     ) -> None:
-        if not await self._matches(repository, rule, event):
-            return
         title = event.title
         level = event.level
         if event.kind == "metric":
@@ -296,24 +297,18 @@ class AlertService:
                 {**payload, DELIVERY_CHANNEL: action_id(rule.id, index, action)},
             )
 
-    async def _matches(
-        self,
-        repository: AlertRepository,
-        rule: AlertRule,
-        event: OutboxEvent,
-    ) -> bool:
-        filters = rule.filters
-        if filters.get("level") and filters["level"] != event.level:
-            return False
-        tags = dict(filters.get("tags", {}))
-        if filters.get("environment"):
-            tags["environment"] = filters["environment"]
-        if event.issue_id is None:
-            return not tags
-        for key, value in tags.items():
-            if not await repository.has_tag(event.issue_id, key, value):
-                return False
-        return True
+    @staticmethod
+    def _matches_trigger(filters: EventFilters, event: OutboxEvent) -> bool:
+        if not (filters.level or filters.environment or filters.tags):
+            return True
+        # Old outbox rows have no trigger snapshot: the issue's current metadata
+        # cannot establish which event changed its state.
+        return (
+            event.tags is not None
+            and (filters.level is None or filters.level == event.level)
+            and (filters.environment is None or filters.environment == event.environment)
+            and filters.matches_tags(event.tags)
+        )
 
     async def deliver(self, delivery_id: int) -> None:
         async with self._database.transaction() as session:
@@ -356,10 +351,13 @@ class AlertService:
             rules = await AlertRepository(session).metric_rules()
         now = datetime.now(UTC)
         for rule in rules:
+            filters = EventFilters.parse(rule.filters)
+            if filters is None or filters.level or filters.tags:
+                continue
             since = now - timedelta(minutes=rule.window_minutes)
             async with self._database.session() as session:
                 stats = await StatisticsRepository(session).transactions(
-                    since, project_id=rule.project_id
+                    since, project_id=rule.project_id, environment=filters.environment
                 )
             if not stats["count"]:
                 continue
@@ -378,33 +376,17 @@ class AlertService:
         async with self._database.session() as session:
             rules = await AlertRepository(session).frequency_rules()
 
-        minute = int(datetime.now(UTC).timestamp() // 60)
+        now = datetime.now(UTC)
         for rule in rules:
-            project_wide = get_setting(rule.filters, "scope") == "project"
-            if project_wide:
-                issue_ids: list[int | None] = [None]
-            else:
-                active = cast(
-                    "set[bytes]",
-                    await self._redis.smembers(f"freq:active:{rule.project_id}"),
+            filters = EventFilters.parse(rule.filters)
+            if filters is None:
+                continue
+            since = now - timedelta(minutes=rule.window_minutes)
+            async with self._database.session() as session:
+                targets = await AlertRepository(session).frequency_targets(
+                    rule, filters, since, now
                 )
-                issue_ids = [int(value) for value in active]
-
-            for issue_id in issue_ids:
-                prefix = (
-                    f"freq:project:{rule.project_id}" if project_wide else f"freq:issue:{issue_id}"
-                )
-                keys = [
-                    f"{prefix}:{minute_offset}"
-                    for minute_offset in range(
-                        minute - rule.window_minutes + 1,
-                        minute + 1,
-                    )
-                ]
-                values = cast("list[bytes | None]", await self._redis.mget(keys))
-                if sum(int(value or 0) for value in values) < rule.threshold:
-                    continue
-
+            for issue_id in targets:
                 await self._trigger(rule, issue_id)
 
 

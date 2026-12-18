@@ -14,6 +14,7 @@ import { setToken } from "@/shared/api/token";
 import { Button } from "@/shared/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel } from "@/shared/ui/field";
+import { Spinner } from "@/shared/ui/spinner";
 import { Input } from "@/shared/ui/input";
 import { Logo } from "@/components/logo";
 import { ThemeSwitch } from "@/components/theme-switch";
@@ -43,6 +44,10 @@ export function LoginPage() {
 
 	const onSubmit = form.handleSubmit(async (values) => {
 		setError(null);
+		if (needsCode && !/^[0-9]{6}$/.test(values.code ?? "")) {
+			form.setError("code", { message: t("onboarding.codeHint") }, { shouldFocus: true });
+			return;
+		}
 		try {
 			const issued = await sessionApi.login({ ...values, code: values.code || undefined });
 			queryClient.clear();
@@ -55,33 +60,47 @@ export function LoginPage() {
 				setNeedsCode(true);
 				return;
 			}
-			setError(cause);
+			if (cause instanceof ApiError && cause.code === "invalid_code") {
+				form.setError("code", { message: t("security.invalidCode") }, { shouldFocus: true });
+				return;
+			}
+			if (cause instanceof ApiError && cause.code === "invalid_credentials") setError(t("onboarding.credentials"));
+			else if (cause instanceof ApiError && cause.status === 429) setError(t("onboarding.rateLimit"));
+			else setError(cause);
 		}
 	});
 
-	if (options?.setup) return <Navigate to="/register" replace />;
+	if (options?.setup) return <Navigate to="/register" state={location.state} replace />;
 
 	return (
-		<main className="relative flex min-h-svh items-center justify-center p-4 pt-16 sm:pt-4">
+		<main className="relative flex min-h-svh items-center justify-center bg-muted/30 px-4 pt-20 pb-12">
 			<div className="absolute top-4 right-4 flex gap-2"><LanguageSwitch /><ThemeSwitch /></div>
-			<Card className="w-full max-w-sm">
-				<CardHeader className="items-center text-center">
-					<Logo className="mb-2 h-6 w-auto" />
-					<CardTitle><h1>{t("auth.loginTitle")}</h1></CardTitle>
-					<CardDescription>{t("auth.loginDescription")}</CardDescription>
+			<Card className="w-full min-w-0 max-w-md rounded-xl shadow-sm [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(7)]">
+				<CardHeader className="gap-2">
+					<Logo className="mb-3 h-7 w-auto" />
+					<CardTitle className="text-xl tracking-tight"><h1>{t("auth.loginTitle")}</h1></CardTitle>
+					<CardDescription>{t(needsCode ? "onboarding.codeHint" : invited ? "onboarding.invitedLogin" : "auth.loginDescription")}</CardDescription>
 				</CardHeader>
 				<CardContent>
 					<form id="login" onSubmit={onSubmit} noValidate>
 						<FieldGroup>
 							<Field>
 								<FieldLabel htmlFor="login-email">{t("auth.email")}</FieldLabel>
-								<Input id="login-email" type="email" autoComplete="email" aria-invalid={Boolean(form.formState.errors.email)} {...form.register("email")} />
+								<Input id="login-email" className="h-10" type="email" autoComplete="email" aria-invalid={Boolean(form.formState.errors.email)} {...form.register("email", {
+									onChange: () => {
+										if (needsCode) {
+											setNeedsCode(false);
+											form.unregister("code");
+										}
+									},
+								})} />
 								{form.formState.errors.email && <FieldError>{t("auth.invalidEmail")}</FieldError>}
 							</Field>
 							<Field>
 								<FieldLabel htmlFor="login-password">{t("auth.password")}</FieldLabel>
 								<Input
 									id="login-password"
+									className="h-10"
 									type="password"
 									autoComplete="current-password"
 									aria-invalid={Boolean(form.formState.errors.password)} {...form.register("password")}
@@ -91,22 +110,22 @@ export function LoginPage() {
 							{needsCode && (
 								<Field>
 									<FieldLabel htmlFor="login-code">{t("security.code")}</FieldLabel>
-									<Input id="login-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...form.register("code")} />
+									<Input id="login-code" autoFocus className="h-10 font-mono tracking-widest" aria-invalid={Boolean(form.formState.errors.code)} inputMode="numeric" autoComplete="one-time-code" maxLength={6} {...form.register("code")} />
+									{form.formState.errors.code && <FieldError>{form.formState.errors.code.message}</FieldError>}
 								</Field>
 							)}
 						</FieldGroup>
-						<div className="mt-4">
-							<ErrorAlert error={error} title={error instanceof ApiError && error.code === "invalid_code" ? t("security.invalidCode") : undefined} />
-						</div>
 					</form>
+					{error != null && <div className="mt-4"><ErrorAlert error={error} /></div>}
 				</CardContent>
 				<CardFooter className="flex-col gap-3">
-					<Button type="submit" form="login" className="w-full" disabled={form.formState.isSubmitting}>
-						{t("auth.login")}
+					<Button type="submit" form="login" className="h-10 w-full" disabled={form.formState.isSubmitting}>
+						{form.formState.isSubmitting && <Spinner aria-label={t("common.loading")} />}
+						{t(needsCode ? "onboarding.verify" : "auth.login")}
 					</Button>
 					{options?.recovery && <Link className="text-sm underline" to="/reset-password">{t("security.forgot")}</Link>}
 					{(invited || options?.registration) && <p className="text-sm text-muted-foreground">
-						{t("auth.noAccount")} <Link className="underline" to="/register" state={location.state}>{t("auth.register")}</Link>
+						{t("auth.noAccount")} <Link className="font-medium text-foreground underline underline-offset-4" to="/register" state={location.state}>{t("auth.register")}</Link>
 					</p>}
 				</CardFooter>
 			</Card>

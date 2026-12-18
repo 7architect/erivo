@@ -17,6 +17,8 @@ import { Field, FieldLabel } from "@/shared/ui/field";
 import { Input } from "@/shared/ui/input";
 import { Skeleton } from "@/shared/ui/skeleton";
 
+import { ReleaseHealth } from "./release-health";
+
 type Row = ReleaseFile & { id: number };
 
 export function ReleaseDetailPage() {
@@ -99,6 +101,7 @@ export function ReleaseDetailPage() {
 							<CardContent>{data.projects.map((project) => project.name).join(", ") || "—"}</CardContent>
 						</Card>
 					</div>
+					<ReleaseHealth org={org} release={data} />
 				</>
 			)}
 			<ErrorAlert error={markReleased.error} />

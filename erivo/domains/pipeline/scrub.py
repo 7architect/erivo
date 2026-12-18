@@ -20,6 +20,8 @@ class Scrubber:
         self._scrub_email = bool(settings.get("email", False))
 
     def scrub(self, value: Any, key: str | None = None) -> Any:
+        if self._scrub_ip and key == "ip_address":
+            return FILTERED
         if isinstance(value, dict):
             return {
                 item_key: FILTERED
@@ -33,8 +35,6 @@ class Scrubber:
             return [self.scrub(item) for item in value]
         if isinstance(value, str):
             if key and key.lower() == "email" and self._scrub_email:
-                return FILTERED
-            if key == "ip_address" and self._scrub_ip:
                 return FILTERED
             if self._scrub_email:
                 return EMAIL.sub(FILTERED, value)

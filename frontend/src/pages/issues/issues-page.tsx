@@ -1,4 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RefreshIcon } from "@solar-icons/react/linear/refresh";
+import { EmptyState } from "@/components/empty-state";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -71,6 +73,7 @@ function IssueList({ org }: { org: string }) {
 		statsPeriod: period === "all" ? undefined : period,
 		sort,
 	};
+	const [searchRevision, setSearchRevision] = useState(0);
 	const [viewOpen, setViewOpen] = useState(false);
 
 	const list = useQuery(issuesQuery(org, filters, cursor));
@@ -91,6 +94,7 @@ function IssueList({ org }: { org: string }) {
 	const applyView = (id: string) => {
 		const view = views.find((item) => String(item.id) === id);
 		if (!view) return;
+		setSearchRevision((value) => value + 1);
 		apply({
 			view: id,
 			query: view.query,
@@ -107,20 +111,24 @@ function IssueList({ org }: { org: string }) {
 			apply({ view: null });
 		},
 	});
-	const reset = () => apply({ query: null, project: null, environment: null, period: null, sort: null, view: null });
+	const allTime = !query && !projects.length && !environments.length && period === "all";
+	const quiet = query === defaultQuery && !projects.length && !environments.length && period === "24h";
+	function reset() {
+		setSearchRevision((value) => value + 1);
+		apply({ query: null, project: null, environment: null, period: null, sort: null, view: null });
+	}
 	return (
-		<div className="space-y-6">
+		<div className="min-w-0 space-y-3 sm:space-y-4">
 			<PageHeader
 				title={t("issues.title")}
-				description={t("issues.description")}
 				actions={
 					<Button variant="outline" onClick={() => setViewOpen(true)}>
 						{t("issues.views.save")}
 					</Button>
 				}
 			/>
-			<section className="space-y-3">
-				<div className="flex flex-wrap items-center gap-2">
+			<section aria-label={t("issues.search")} className="space-y-2 [&_button]:max-w-full">
+				<div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_auto] items-center gap-1.5 max-sm:[&>button]:min-w-0 max-sm:[&>button]:gap-1 max-sm:[&>button]:px-1.5 max-sm:[&>button]:text-xs sm:flex sm:flex-wrap sm:gap-2">
 					<OptionPicker
 						label={t("projects.select")}
 						placeholder={t("projects.all")}
@@ -138,7 +146,7 @@ function IssueList({ org }: { org: string }) {
 						multiple
 					/>
 					<PeriodSelect value={period} options={[...statsPeriods, "all"] as const} onValueChange={(period) => apply({ period, view: null })} />
-					<div className="ml-auto flex flex-wrap items-center gap-2">
+					<div className="col-span-full ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2 empty:hidden">
 						{views.length > 0 && <OptionPicker
 							label={t("issues.views.title")}
 							placeholder={t("issues.views.title")}
@@ -157,9 +165,11 @@ function IssueList({ org }: { org: string }) {
 					</div>
 				</div>
 				<IssueSearch
+					revision={searchRevision}
 					org={org}
 					projects={projects}
 					query={query}
+					isPreset={presets.some((preset) => preset.query === query)}
 					onApply={(next) => apply({ query: next, view: null })}
 					invalid={invalid}
 					tags={tags}
@@ -169,15 +179,22 @@ function IssueList({ org }: { org: string }) {
 				/>
 				<div className="flex flex-wrap items-center gap-1">
 					{presets.map((preset) => (
-						<Button key={preset.query} type="button" variant={query === preset.query ? "secondary" : "ghost"} size="xs" aria-pressed={query === preset.query} onClick={() => apply({ query: preset.query, view: null })}>
+						<Button key={preset.query} type="button" variant={query === preset.query ? "secondary" : "ghost"} size="sm" aria-pressed={query === preset.query} onClick={() => {
+							setSearchRevision((value) => value + 1);
+							apply({ query: preset.query, view: null });
+						}}>
 							{t(preset.label)}
 						</Button>
 					))}
-					<Button type="button" variant="ghost" size="xs" className="ml-auto" onClick={reset}>{t("common.resetFilters")}</Button>
+					<Button type="button" variant="ghost" size="sm" className="ml-auto text-muted-foreground" onClick={reset}>{t("common.resetFilters")}</Button>
 				</div>
 			</section>
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<h2 className="text-sm font-semibold">{t("issues.results")}</h2>
+			<div className="flex flex-wrap items-center gap-2">
+				<h2 className="mr-auto text-sm font-semibold">{t("issues.results")}</h2>
+				<span className="sr-only" role="status">{list.isFetching ? t("common.loading") : data && t("common.pageRows", { count: rows.length })}</span>
+				<Button variant="ghost" size="icon" aria-label={t("common.refresh")} title={t("common.refresh")} disabled={list.isFetching} onClick={() => void list.refetch()}>
+					<RefreshIcon className={list.isFetching ? "motion-safe:animate-spin" : undefined} />
+				</Button>
 				<Select value={sort} onValueChange={(value) => apply({ sort: value, view: null })}>
 					<SelectTrigger aria-label={t("common.sort")} className="w-auto"><SelectValue /></SelectTrigger>
 					<SelectContent>
@@ -186,17 +203,28 @@ function IssueList({ org }: { org: string }) {
 				</Select>
 			</div>
 
-			{!invalid && (
+			{!invalid && (!isPending && !error && !rows.length ? (
+				<EmptyState
+					title={cursor ? t("issues.empty") : allTime ? t("issues.emptyTitle") : quiet ? t("issues.inbox.quiet") : t("issues.empty")}
+					description={cursor || quiet ? undefined : allTime ? t("issues.emptyDescription") : t("issues.inbox.noMatches")}
+					action={cursor ? (
+						<Button variant="outline" onClick={() => apply({})}>{t("issues.inbox.firstPage")}</Button>
+					) : !allTime && (
+						<Button variant="outline" onClick={() => apply({ query: "", project: null, environment: null, period: "all", view: null })}>{t("issues.inbox.showAll")}</Button>
+					)}
+				/>
+			) : (
 				<IssueTable
+					key={params.toString()}
 					org={org}
 					rows={rows}
 					members={members}
+					userId={user?.id}
 					isLoading={isPending}
 					error={error}
 					onRetry={() => void list.refetch()}
-					onClear={() => apply({ query: "", project: null, environment: null, period: "all", view: null })}
 				/>
-			)}
+			))}
 			<CursorPagination previous={data?.previous} next={data?.next} count={data?.items.length} href={cursorHref} />
 			<SaveViewDialog
 				open={viewOpen}
@@ -260,7 +288,7 @@ function SaveViewDialog({
 			<DialogContent>
 				<DialogHeader>
 					<DialogTitle>{t("issues.views.save")}</DialogTitle>
-					<DialogDescription>{[query || t("issues.allStatuses"), projects.join(", "), environments.join(", "), t(`periods.${period}`)].filter(Boolean).join(" · ")}</DialogDescription>
+					<DialogDescription className="wrap-anywhere">{[query || t("issues.allStatuses"), projects.join(", "), environments.join(", "), t(`periods.${period}`)].filter(Boolean).join(" · ")}</DialogDescription>
 				</DialogHeader>
 				<form id="save-view" className="space-y-4" onSubmit={form.handleSubmit((values) => save.mutate(values))}>
 					<FieldGroup>

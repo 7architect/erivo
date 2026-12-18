@@ -1,0 +1,236 @@
+import re
+from collections import Counter, defaultdict
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from itertools import groupby, pairwise
+from typing import Literal, cast
+
+from pydantic import BaseModel, Field
+
+# Same starting thresholds as Sentry's transaction detectors. Count and total time
+# together avoid reporting short batches or noise from sub-millisecond queries.
+_N_PLUS_ONE_COUNT = 5
+_N_PLUS_ONE_US = 50_000
+_SLOW_SQL_US = 1_000_000
+_MAX_SQL_LENGTH = 8192
+_MAX_INSIGHTS = 20
+_SQL_COMMANDS = frozenset({"select", "insert", "update", "delete", "replace", "merge", "with"})
+
+_WORD = re.compile(r"[^\W\d][\w$]*")
+_LITERAL = re.compile(
+    r"(?:[bBeEnNxX]|[uU]&)?'(?:[^'\\]|''|\\.)*'"
+    r"|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(?!\w)"
+    r"|\$[0-9]+|\?[0-9]*|%s|%\(\w+\)s|:[^\W\d]\w*|@[A-Za-z_]\w*",
+    re.DOTALL,
+)
+_IDENTIFIER = re.compile(r'"(?:[^"\\]|""|\\.)*"|`(?:[^`\\]|``|\\.)*`')
+_DOLLAR_QUOTE = re.compile(r"\$(?:[^\W\d]\w*)?\$")
+_COMMENT_EDGE = re.compile(r"/\*|\*/")
+_OPERATOR = re.compile(r"::|:=|->>|->|#>>|#>|<=|>=|<>|!=|\|\||&&|[-+*/%<>=!|&^~#@.,();:]")
+
+
+class PerformanceInsight(BaseModel):
+    type: Literal["n_plus_one", "slow_sql"]
+    query: str
+    span_ids: list[str] = Field(serialization_alias="spanIds")
+    duration_ms: float = Field(serialization_alias="durationMs")
+
+
+@dataclass(frozen=True, slots=True)
+class _QuerySpan:
+    id: str
+    parent_id: str | None
+    query: str
+    start: int
+    end: int
+
+    @property
+    def duration(self) -> int:
+        return self.end - self.start
+
+
+def detect_performance_insights(spans: Sequence[object]) -> list[PerformanceInsight]:
+    ids: Counter[str] = Counter()
+    queries: list[_QuerySpan] = []
+    for item in spans:
+        if not isinstance(item, dict):
+            continue
+        span = cast(dict[str, object], item)
+        span_id = span.get("span_id")
+        if not isinstance(span_id, str) or not span_id:
+            continue
+        ids[span_id] += 1
+        if query := _query_span(span, span_id):
+            queries.append(query)
+
+    insights: list[PerformanceInsight] = []
+    siblings: dict[str, list[_QuerySpan]] = defaultdict(list)
+    for span in queries:
+        if ids[span.id] != 1:
+            continue  # Evidence IDs must refer to an unambiguous stored span.
+        if span.duration >= _SLOW_SQL_US:
+            insights.append(
+                PerformanceInsight(
+                    type="slow_sql",
+                    query=span.query,
+                    span_ids=[span.id],
+                    duration_ms=span.duration / 1000,
+                )
+            )
+        if span.parent_id:
+            siblings[span.parent_id].append(span)
+
+    for group in siblings.values():
+        insights.extend(_n_plus_one(group))
+    insights.sort(key=lambda hint: (-hint.duration_ms, hint.type, hint.span_ids[0]))
+    return insights[:_MAX_INSIGHTS]
+
+
+def _n_plus_one(spans: list[_QuerySpan]) -> Iterator[PerformanceInsight]:
+    ordered = sorted(spans, key=lambda span: (span.start, span.end, span.id))
+    overlapping: set[str] = set()
+    latest_end = ordered[0].end
+    for previous, current in pairwise(ordered):
+        if current.start < latest_end:
+            overlapping.update((previous.id, current.id))
+        latest_end = max(latest_end, current.end)
+
+    source: _QuerySpan | None = None
+    for query, matching in groupby(ordered, key=lambda span: span.query):
+        run = list(matching)
+        duration = sum(span.duration for span in run)
+        # A distinct preceding SELECT with the same parent is the "1". The "N"
+        # must form a contiguous serial run among the parent's observed SQL spans.
+        if (
+            source is not None
+            and source.query.startswith("select ")
+            and source.id not in overlapping
+            and query.startswith("select ")
+            and len(run) >= _N_PLUS_ONE_COUNT
+            and duration >= _N_PLUS_ONE_US
+            and not any(span.id in overlapping for span in run)
+        ):
+            yield PerformanceInsight(
+                type="n_plus_one",
+                query=query,
+                span_ids=[span.id for span in run],
+                duration_ms=duration / 1000,
+            )
+        source = run[-1]
+
+
+def _query_span(span: dict[str, object], span_id: str) -> _QuerySpan | None:
+    op = span.get("op")
+    if not isinstance(op, str) or (op != "db" and not op.startswith("db.")):
+        return None
+    if op.startswith(("db.connection", "db.cursor", "db.redis")) or _is_cached(span):
+        return None
+    start = _timestamp_us(span.get("start_timestamp"))
+    end = _timestamp_us(span.get("timestamp"))
+    if start is None or end is None or end <= start:
+        return None
+    data = span.get("data")
+    statement = span.get("description")
+    if isinstance(data, dict):
+        fields = cast(dict[str, object], data)
+        for key in ("db.query.text", "db.statement"):
+            candidate = fields.get(key)
+            if isinstance(candidate, str) and candidate:
+                statement = candidate
+                break
+    if not isinstance(statement, str) or (query := _normalize_sql(statement)) is None:
+        return None
+    parent = span.get("parent_span_id")
+    return _QuerySpan(span_id, parent if isinstance(parent, str) else None, query, start, end)
+
+
+def _is_cached(span: dict[str, object]) -> bool:
+    for key in ("data", "tags"):
+        values = span.get(key)
+        if isinstance(values, dict):
+            cached = cast(dict[str, object], values).get("cached")
+            if cached is True or (isinstance(cached, str) and cached.lower() == "true"):
+                return True
+    return False
+
+
+def _timestamp_us(value: object) -> int | None:
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=UTC)
+            value = parsed.timestamp()
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    # Stay within the datetime range; this also rejects NaN, infinity and absurd integers.
+    if not -62_135_596_800 <= value <= 253_402_300_799:
+        return None
+    return round(value * 1_000_000)
+
+
+def _comment_end(sql: str, offset: int) -> int:
+    depth = 1
+    for edge in _COMMENT_EDGE.finditer(sql, offset + 2):
+        depth += 1 if edge[0] == "/*" else -1
+        if depth == 0:
+            return edge.end()
+    raise ValueError("unclosed SQL comment")
+
+
+def _sql_tokens(sql: str) -> Iterator[str]:
+    offset = 0
+    while offset < len(sql):
+        if sql[offset].isspace():
+            offset += 1
+        elif sql.startswith("--", offset):
+            newline = sql.find("\n", offset + 2)
+            offset = len(sql) if newline == -1 else newline + 1
+        elif sql.startswith("/*", offset):
+            if sql.startswith(("/*!", "/*M!", "/*+"), offset):
+                raise ValueError("SQL comment contains executable text or a hint")
+            offset = _comment_end(sql, offset)
+        elif delimiter := _DOLLAR_QUOTE.match(sql, offset):
+            end = sql.find(delimiter[0], delimiter.end())
+            if end == -1:
+                raise ValueError("unclosed dollar-quoted SQL string")
+            offset = end + len(delimiter[0])
+            yield "?"
+        else:
+            token, offset = _sql_token(sql, offset)
+            yield token
+
+
+def _sql_token(sql: str, offset: int) -> tuple[str, int]:
+    if match := _LITERAL.match(sql, offset):
+        return "?", match.end()
+    if match := _WORD.match(sql, offset):
+        word = match[0].lower()
+        return ("?" if word in {"true", "false"} else word), match.end()
+    if match := _IDENTIFIER.match(sql, offset):
+        return match[0], match.end()
+    if match := _OPERATOR.match(sql, offset):
+        return match[0], match.end()
+    raise ValueError("unsupported SQL token")
+
+
+def _normalize_sql(sql: str) -> str | None:
+    if len(sql) > _MAX_SQL_LENGTH or sql.rstrip().endswith(("...", "…")):
+        return None
+    try:
+        tokens = list(_sql_tokens(sql))
+    except ValueError:
+        return None
+    if tokens and tokens[-1] == ";":
+        tokens.pop()
+    if len(tokens) < 2 or tokens[0] not in _SQL_COMMANDS or tokens[-1] == "." or ";" in tokens:
+        return None
+    parts = [tokens[0]]
+    for previous, token in pairwise(tokens):
+        if previous not in {"(", "."} and token not in {")", ".", ","}:
+            parts.append(" ")
+        parts.append(token)
+    return "".join(parts)

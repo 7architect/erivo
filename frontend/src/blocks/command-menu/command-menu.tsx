@@ -13,12 +13,11 @@ import { SunIcon } from "@solar-icons/react/linear/sun";
 import { MapPointWaveIcon } from "@solar-icons/react/linear/map-point-wave";
 import { organizationsQuery } from "@/entities/organization";
 import { projectsQuery } from "@/entities/project";
-import type { SidebarNavGroup } from "@/components/app-shared";
+import { modifierKey, type SidebarNavGroup } from "@/components/app-shared";
 import { EntityAvatar } from "@/components/entity-avatar";
 import { ProjectAvatar } from "@/components/project-avatar";
 import {
 	Command,
-	CommandDialog,
 	CommandEmpty,
 	CommandGroup,
 	CommandInput,
@@ -26,19 +25,9 @@ import {
 	CommandList,
 	CommandShortcut,
 } from "@/shared/ui/command";
+import { Button } from "@/shared/ui/button";
 import { Kbd, KbdGroup } from "@/shared/ui/kbd";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
-
-/** Two-key "g x" jumps; the target is the nav item whose path ends with the segment. */
-export const jumpKeys: { key: string; segment: string; label: string }[] = [
-	{ key: "o", segment: "overview", label: "nav.overview" },
-	{ key: "i", segment: "issues", label: "nav.issues" },
-	{ key: "l", segment: "logs", label: "nav.logs" },
-	{ key: "d", segment: "dashboards", label: "nav.dashboards" },
-	{ key: "p", segment: "transactions", label: "nav.performance" },
-	{ key: "r", segment: "releases", label: "nav.releases" },
-	{ key: "s", segment: "settings", label: "nav.settings" },
-];
 
 function isTyping(target: EventTarget | null) {
 	const element = target as HTMLElement | null;
@@ -49,20 +38,23 @@ export function useCommandMenuHotkeys(navGroups: SidebarNavGroup[], onOpen: () =
 	const navigate = useNavigate();
 	useEffect(() => {
 		let pendingG = 0;
-		const paths = navGroups.flatMap((group) => group.items.map((item) => item.path ?? ""));
+		const items = navGroups.flatMap((group) => group.items);
 		function onKeyDown(event: KeyboardEvent) {
-			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+			if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey) return;
+			const target = event.target instanceof Element ? event.target : null;
+			if (target?.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') && !target.closest("[data-command-menu]")) return;
+			const key = event.code.startsWith("Key") ? event.code.slice(3).toLowerCase() : event.key;
+			if ((event.metaKey || event.ctrlKey) && !event.shiftKey && key === "k") {
 				event.preventDefault();
 				onOpen();
 				return;
 			}
-			if (event.metaKey || event.ctrlKey || event.altKey || isTyping(event.target)) return;
+			if (event.metaKey || event.ctrlKey || target?.closest("[data-command-menu]") || isTyping(event.target)) return;
 			if (event.key === "/") {
 				const search = document.querySelector<HTMLElement>("[data-page-search] input, input[data-page-search]");
-				if (search) {
-					event.preventDefault();
-					search.focus();
-				}
+				event.preventDefault();
+				if (search) search.focus();
+				else onOpen();
 				return;
 			}
 			if (event.key === "?") {
@@ -70,14 +62,13 @@ export function useCommandMenuHotkeys(navGroups: SidebarNavGroup[], onOpen: () =
 				onHelp();
 				return;
 			}
-			if (event.key === "g") {
+			if (key === "g") {
 				pendingG = Date.now();
 				return;
 			}
 			if (Date.now() - pendingG < 1200) {
 				pendingG = 0;
-				const jump = jumpKeys.find((item) => item.key === event.key);
-				const path = jump && paths.find((candidate) => candidate.split("?")[0].endsWith(`/${jump.segment}`));
+				const path = items.find((item) => item.jump === key)?.path;
 				if (path) {
 					event.preventDefault();
 					navigate(path);
@@ -102,9 +93,10 @@ export function CommandMenu({ org, navGroups, open, onOpenChange, onHelp }: {
 	const [search, setSearch] = useState("");
 	const { data: projects = [] } = useQuery({ ...projectsQuery(org ?? ""), enabled: Boolean(org && open) });
 	const { data: organizations = [] } = useQuery({ ...organizationsQuery(), enabled: open });
+	const otherOrganizations = organizations.filter((item) => item.slug !== org);
 	const term = search.trim();
 	const traceId = /^[0-9a-f]{32}$/i.test(term.replaceAll("-", "")) ? term.replaceAll("-", "").toLowerCase() : undefined;
-	const issueId = /^#?\d+$/.test(term) ? term.replace("#", "") : undefined;
+	const issueId = !traceId && /^#?\d+$/.test(term) ? term.replace("#", "") : undefined;
 
 	useEffect(() => { if (!open) setSearch(""); }, [open]);
 
@@ -114,100 +106,111 @@ export function CommandMenu({ org, navGroups, open, onOpenChange, onHelp }: {
 	}
 
 	return (
-		<CommandDialog open={open} onOpenChange={onOpenChange} title={t("nav.search")} description={t("nav.searchHint")} className="sm:max-w-xl">
-			<Command loop>
-				<CommandInput placeholder={t("nav.searchPlaceholder")} value={search} onValueChange={setSearch} />
-				<CommandList className="max-h-[min(28rem,60vh)]">
-					<CommandEmpty>{t("common.noResults")}</CommandEmpty>
-					{org && term && (
-						<CommandGroup heading={t("nav.searchFor", { term })}>
-							{issueId && (
-								<CommandItem value={`issue ${term}`} onSelect={() => go(`/o/${org}/issues/${issueId}`)}>
-									<BugIcon />{t("nav.openIssue", { id: issueId })}
-								</CommandItem>
-							)}
-							{traceId && (
-								<CommandItem value={`trace ${term}`} onSelect={() => go(`/o/${org}/logs?trace=${traceId}`)}>
-									<MapPointWaveIcon />{t("nav.traceLogs")}
-								</CommandItem>
-							)}
-							<CommandItem value={`issues ${term}`} onSelect={() => go(`/o/${org}/issues?query=${encodeURIComponent(term)}`)}>
-								<BugIcon />{t("nav.searchIssues")}
-							</CommandItem>
-							<CommandItem value={`logs ${term}`} onSelect={() => go(`/o/${org}/logs?query=${encodeURIComponent(term)}`)}>
-								<DocumentTextIcon />{t("nav.searchLogs")}
-							</CommandItem>
-						</CommandGroup>
-					)}
-					{navGroups.map((group, index) => (
-						<CommandGroup key={group.label || index} heading={group.label || t("nav.navigation")}>
-							{group.items.map((item) => {
-								const jump = jumpKeys.find((candidate) => item.path?.split("?")[0].endsWith(`/${candidate.segment}`));
-								return (
-									<CommandItem key={item.title} value={`${group.label} ${item.title}`} onSelect={() => go(item.path ?? "/")}>
-										{item.icon}{item.title}
-										{jump && <CommandShortcut>G {jump.key.toUpperCase()}</CommandShortcut>}
+		<Dialog open={open} onOpenChange={onOpenChange}>
+			<DialogContent data-command-menu showCloseButton={false} className="top-[5dvh] flex max-h-[90dvh] min-w-0 translate-y-0 flex-col gap-0 overflow-hidden p-0 sm:top-[12dvh] sm:max-h-[76dvh] sm:max-w-xl">
+				<DialogHeader className="sr-only">
+					<DialogTitle>{t("nav.search")}</DialogTitle>
+					<DialogDescription>{t("nav.searchHint")}</DialogDescription>
+				</DialogHeader>
+				<Command loop label={t("nav.search")} className="h-auto min-h-0 [&_[data-slot=command-item]]:min-h-9 [&_[data-slot=input-group]]:h-10! [&_[cmdk-group-heading]]:truncate">
+					<CommandInput className="min-w-0 max-sm:text-base" placeholder={t(org ? "nav.searchPlaceholder" : "shell.globalPlaceholder")} value={search} onValueChange={setSearch} />
+					<CommandList className="mt-1 max-h-[min(28rem,55dvh)] overscroll-contain">
+						<CommandEmpty>{t("common.noResults")}</CommandEmpty>
+						{org && term && (
+							<CommandGroup heading={t("nav.searchFor", { term })}>
+								{issueId && (
+									<CommandItem value={`issue ${term}`} onSelect={() => go(`/o/${org}/issues/${issueId}`)}>
+										<BugIcon />{t("nav.openIssue", { id: issueId })}
 									</CommandItem>
-								);
-							})}
-						</CommandGroup>
-					))}
-					{projects.length > 0 && (
-						<CommandGroup heading={t("nav.projects")}>
-							{projects.map((project) => (
-								<CommandItem key={project.slug} value={`project ${project.name} ${project.slug}`} onSelect={() => go(`/o/${org}/p/${project.slug}`)}>
-									<ProjectAvatar name={project.name} slug={project.slug} platform={project.platform} size="sm" />{project.name}
-									<span className="ml-auto font-mono text-xs text-muted-foreground">{project.slug}</span>
+								)}
+								{traceId && (
+									<CommandItem value={`trace ${term}`} onSelect={() => go(`/o/${org}/logs?trace=${traceId}`)}>
+										<MapPointWaveIcon />{t("nav.traceLogs")}
+									</CommandItem>
+								)}
+								<CommandItem value={`issues ${term}`} onSelect={() => go(`/o/${org}/issues?query=${encodeURIComponent(term)}`)}>
+									<BugIcon />{t("nav.searchIssues")}
 								</CommandItem>
-							))}
-						</CommandGroup>
-					)}
-					{organizations.length > 1 && (
-						<CommandGroup heading={t("orgs.title")}>
-							{organizations.filter((item) => item.slug !== org).map((item) => (
-								<CommandItem key={item.slug} value={`organization ${item.name} ${item.slug}`} onSelect={() => go(`/o/${item.slug}/overview`)}>
-									<EntityAvatar name={item.name} seed={item.slug} size="sm" />{item.name}
+								<CommandItem value={`logs ${term}`} onSelect={() => go(`/o/${org}/logs?query=${encodeURIComponent(term)}`)}>
+									<DocumentTextIcon />{t("nav.searchLogs")}
 								</CommandItem>
-							))}
-						</CommandGroup>
-					)}
-					<CommandGroup heading={t("nav.preferences")}>
-						<CommandItem value="theme toggle" onSelect={() => { setTheme(resolvedTheme === "dark" ? "light" : "dark"); onOpenChange(false); }}>
-							{resolvedTheme === "dark" ? <SunIcon /> : <MoonIcon />}
-							{t(resolvedTheme === "dark" ? "nav.themeLight" : "nav.themeDark")}
-						</CommandItem>
-						{supportedLanguages.filter((code) => code !== i18n.resolvedLanguage).map((code) => (
-							<CommandItem key={code} value={`language ${code} ${languageNames[code]}`} onSelect={() => {
-								void i18n.changeLanguage(code);
-								onOpenChange(false);
-							}}>
-								<GlobalIcon /><span lang={code}>{languageNames[code]}</span>
-							</CommandItem>
+							</CommandGroup>
+						)}
+						{navGroups.map((group) => (
+							<CommandGroup key={group.label} heading={group.project ? `${group.label} · ${group.project}` : group.label || t("nav.navigation")}>
+								{group.items.map((item) => (
+									<CommandItem key={item.title} value={item.title} keywords={[group.label, item.path.split("/").at(-1) ?? ""]} onSelect={() => go(item.path)}>
+										{item.icon}{item.title}
+										{item.jump && <CommandShortcut>G {item.jump.toUpperCase()}</CommandShortcut>}
+									</CommandItem>
+								))}
+							</CommandGroup>
 						))}
-						<CommandItem value="shortcuts help" onSelect={() => { onOpenChange(false); onHelp(); }}>
-							<KeyboardIcon />{t("nav.shortcuts")}<CommandShortcut>?</CommandShortcut>
-						</CommandItem>
-					</CommandGroup>
-				</CommandList>
-			</Command>
-		</CommandDialog>
+						{projects.length > 0 && (
+							<CommandGroup heading={t("nav.projects")}>
+								{projects.map((project) => (
+									<CommandItem key={project.slug} value={`project ${project.name} ${project.slug}`} onSelect={() => go(`/o/${org}/p/${project.slug}`)}>
+										<ProjectAvatar name={project.name} slug={project.slug} platform={project.platform} size="sm" /><span className="truncate">{project.name}</span>
+										<span className="ml-auto max-w-[42%] truncate font-mono text-xs text-muted-foreground">{project.slug}</span>
+									</CommandItem>
+								))}
+							</CommandGroup>
+						)}
+						{otherOrganizations.length > 0 && (
+							<CommandGroup heading={t("orgs.title")}>
+								{otherOrganizations.map((item) => (
+									<CommandItem key={item.slug} value={`organization ${item.name} ${item.slug}`} onSelect={() => go(`/o/${item.slug}/overview`)}>
+										<EntityAvatar name={item.name} seed={item.slug} size="sm" /><span className="truncate">{item.name}</span>
+									</CommandItem>
+								))}
+							</CommandGroup>
+						)}
+						<CommandGroup heading={t("nav.preferences")}>
+							<CommandItem value="theme toggle" keywords={[t("nav.theme"), t(resolvedTheme === "dark" ? "nav.themeLight" : "nav.themeDark")]} onSelect={() => { setTheme(resolvedTheme === "dark" ? "light" : "dark"); onOpenChange(false); }}>
+								{resolvedTheme === "dark" ? <SunIcon /> : <MoonIcon />}
+								{t(resolvedTheme === "dark" ? "nav.themeLight" : "nav.themeDark")}
+							</CommandItem>
+							{supportedLanguages.filter((code) => code !== i18n.resolvedLanguage).map((code) => (
+								<CommandItem key={code} value={`language ${code} ${languageNames[code]}`} keywords={[t("account.language")]} onSelect={() => {
+									void i18n.changeLanguage(code);
+									onOpenChange(false);
+								}}>
+									<GlobalIcon /><span lang={code}>{languageNames[code]}</span>
+								</CommandItem>
+							))}
+							<CommandItem value="shortcuts help" keywords={[t("nav.shortcuts")]} onSelect={() => { onOpenChange(false); onHelp(); }}>
+								<KeyboardIcon />{t("nav.shortcuts")}<CommandShortcut>?</CommandShortcut>
+							</CommandItem>
+						</CommandGroup>
+					</CommandList>
+				</Command>
+				<div className="flex shrink-0 items-center justify-between gap-2 border-t bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
+					<span className="hidden items-center gap-1.5 sm:flex"><Kbd>↑</Kbd><Kbd>↓</Kbd>{t("shell.move")}<Kbd className="ml-2">Enter</Kbd>{t("shell.select")}</span>
+					<Button size="sm" variant="ghost" onClick={() => { onOpenChange(false); onHelp(); }}><KeyboardIcon />{t("nav.shortcuts")}<Kbd>?</Kbd></Button>
+					<Button size="sm" variant="ghost" className="sm:hidden" onClick={() => onOpenChange(false)}>{t("common.close")}</Button>
+				</div>
+			</DialogContent>
+		</Dialog>
 	);
 }
 
-export function ShortcutsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function ShortcutsDialog({ navGroups, open, onOpenChange }: { navGroups: SidebarNavGroup[]; open: boolean; onOpenChange: (open: boolean) => void }) {
 	const { t } = useTranslation();
 	const rows: [string[], string][] = [
-		[["⌘", "K"], t("nav.search")],
+		[[modifierKey, "K"], t("nav.search")],
+		[[modifierKey, "B"], t("nav.toggleSidebar")],
 		[["/"], t("nav.shortcutSearch")],
 		[["J"], t("nav.shortcutNext")],
 		[["K"], t("nav.shortcutPrevious")],
 		[["Enter"], t("nav.shortcutOpen")],
 		[["Esc"], t("nav.shortcutClose")],
-		...jumpKeys.map((item): [string[], string] => [["G", item.key.toUpperCase()], t(item.label)]),
 	];
+	for (const item of navGroups.flatMap((group) => group.items)) {
+		if (item.jump) rows.push([["G", item.jump.toUpperCase()], item.title]);
+	}
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>
-			<DialogContent className="sm:max-w-md">
+			<DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
 				<DialogHeader>
 					<DialogTitle>{t("nav.shortcuts")}</DialogTitle>
 					<DialogDescription>{t("nav.shortcutsHint")}</DialogDescription>

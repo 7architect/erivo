@@ -4,11 +4,15 @@ from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
-from sqlalchemy import ColumnElement, and_, exists, func, not_, or_, select
+from sqlalchemy import ColumnElement, SQLColumnExpression, and_, exists, func, not_, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.sql import type_coerce
 
 from erivo.api.errors import DomainError
-from erivo.domains.issues.models import Issue, IssueTagValue
+from erivo.domains.events.models import Event
+from erivo.domains.issues.models import Issue, IssueOccurrence, IssueTagValue
+from erivo.domains.projects.repository import legacy_event_fallback_allowed
 
 
 class IssueFilters(BaseModel):
@@ -62,7 +66,7 @@ def parse(query: str) -> tuple[Term, ...]:
 
 
 def match(
-    column: InstrumentedAttribute[Any],
+    column: SQLColumnExpression[Any],
     value: str,
     *,
     contains: bool = False,
@@ -75,14 +79,17 @@ def match(
     return column == value
 
 
-def compile_terms(terms: tuple[Term, ...], user_id: int) -> ColumnElement[bool]:
+def compile_terms(
+    terms: tuple[Term, ...],
+    user_id: int,
+    *,
+    environment: list[str] | None = None,
+    since: datetime | None = None,
+    sqlite: bool = False,
+) -> ColumnElement[bool]:
     conditions: list[ColumnElement[bool]] = []
-    fields: dict[str, InstrumentedAttribute[Any]] = {
-        "is": Issue.status,
-        "level": Issue.level,
-        "platform": Issue.platform,
-        "release": Issue.last_release,
-    }
+    event_terms: list[Term] = []
+    tag_terms: list[Term] = []
 
     for term in terms:
         key = term.key
@@ -93,33 +100,112 @@ def compile_terms(terms: tuple[Term, ...], user_id: int) -> ColumnElement[bool]:
                 match(Issue.title, value, contains=True),
                 match(Issue.culprit, value, contains=True),
             )
-        elif key in fields:
-            condition = match(fields[key], value)
+        elif key == "is":
+            condition = match(Issue.status, value)
         elif key == "assigned":
             condition = _assignee_condition(value, user_id)
-        elif key == "has":
-            condition = exists(
-                select(1)
-                .select_from(IssueTagValue)
-                .where(
-                    IssueTagValue.issue_id == Issue.id,
-                    IssueTagValue.key == value,
-                )
-            )
+        elif key in ("level", "platform", "release", "environment"):
+            event_terms.append(term)
+            continue
         else:
-            condition = exists(
-                select(1)
-                .select_from(IssueTagValue)
-                .where(
-                    IssueTagValue.issue_id == Issue.id,
-                    IssueTagValue.key == key,
-                    match(IssueTagValue.value, value),
-                )
-            )
+            tag_terms.append(term)
+            continue
+        conditions.append(_apply_negation(condition, term))
 
-        conditions.append(not_(func.coalesce(condition, False)) if term.negated else condition)
+    if event_terms or tag_terms or environment:
+        conditions.append(_matching_event(event_terms, tag_terms, environment, since, sqlite))
+    elif since is not None:
+        # With no other event filters, last_seen also covers legacy sampled-out events.
+        conditions.append(Issue.last_seen >= since)
 
     return and_(True, *conditions)
+
+
+def _apply_negation(condition: ColumnElement[bool], term: Term) -> ColumnElement[bool]:
+    return not_(func.coalesce(condition, False)) if term.negated else condition
+
+
+def _event_conditions(
+    model: type[IssueOccurrence] | type[Event],
+    terms: list[Term],
+    environment: list[str] | None,
+    since: datetime | None,
+) -> list[ColumnElement[bool]]:
+    fields = {
+        "level": model.level,
+        "platform": model.platform,
+        "release": model.release,
+        "environment": model.environment,
+    }
+    conditions = [
+        _apply_negation(match(fields[term.key or ""], term.value), term) for term in terms
+    ]
+    if environment:
+        conditions.append(or_(*(match(model.environment, value) for value in environment)))
+    if since is not None:
+        conditions.append(model.timestamp >= since)
+    return conditions
+
+
+def _matching_event(
+    event_terms: list[Term],
+    tag_terms: list[Term],
+    environment: list[str] | None,
+    since: datetime | None,
+    sqlite: bool,
+) -> ColumnElement[bool]:
+    occurrences = select(1).where(
+        IssueOccurrence.issue_id == Issue.id,
+        IssueOccurrence.project_id == Issue.project_id,
+    )
+    matching = occurrences.where(
+        *_event_conditions(IssueOccurrence, event_terms, environment, since),
+        *(_apply_negation(_tag_condition(term, sqlite), term) for term in tag_terms),
+    ).exists()
+
+    if not tag_terms:
+        has_occurrence = exists().where(
+            IssueOccurrence.project_id == Event.project_id,
+            IssueOccurrence.event_id == Event.event_id,
+        )
+        legacy = exists().where(
+            Event.issue_id == Issue.id,
+            Event.project_id == Issue.project_id,
+            *_event_conditions(Event, event_terms, environment, since),
+            ~has_occurrence,
+        )
+        return or_(matching, and_(legacy_event_fallback_allowed(Issue.project_id), legacy))
+
+    # Legacy payloads are compressed. An aggregate can only prove a single positive
+    # tag predicate on its own, never co-occurrence or absence on an event.
+    if len(tag_terms) == 1 and not (event_terms or environment or since or tag_terms[0].negated):
+        term = tag_terms[0]
+        legacy = exists().where(
+            IssueTagValue.issue_id == Issue.id,
+            IssueTagValue.key == (term.value if term.key == "has" else term.key),
+        )
+        if term.key != "has":
+            legacy = legacy.where(match(IssueTagValue.value, term.value))
+        return or_(
+            matching,
+            and_(legacy_event_fallback_allowed(Issue.project_id), ~occurrences.exists(), legacy),
+        )
+    return matching
+
+
+def _tag_condition(term: Term, sqlite: bool) -> ColumnElement[bool]:
+    has = term.key == "has"
+    key = term.value if has else term.key or ""
+    if sqlite:
+        # json_each compares literal keys, including quotes and dots in SDK tags.
+        tags = func.json_each(IssueOccurrence.tags).table_valued("key", "value")
+        tag = exists().where(tags.c.key == key)
+        return tag if has else tag.where(match(tags.c.value, term.value))
+
+    tags_jsonb = type_coerce(IssueOccurrence.tags, JSONB)
+    if has:
+        return tags_jsonb.has_key(key)
+    return match(tags_jsonb[key].astext, term.value)
 
 
 def _assignee_condition(value: str, user_id: int) -> ColumnElement[bool]:

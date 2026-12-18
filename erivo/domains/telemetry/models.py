@@ -166,6 +166,28 @@ class Session(Base):
     )
 
 
+class SessionAggregate(Base):
+    __tablename__ = "session_aggregates"
+    __table_args__ = (
+        Index("session_aggregates_project_release", "project_id", "release"),
+        Index("session_aggregates_project_received", "project_id", "received_at"),
+    )
+
+    id: Mapped[int] = mapped_column(bigint_pk_type(), primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", ondelete="CASCADE")
+    )
+    release: Mapped[str] = mapped_column(Text)
+    environment: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    exited: Mapped[int] = mapped_column(BigInteger)
+    errored: Mapped[int] = mapped_column(BigInteger)
+    abnormal: Mapped[int] = mapped_column(BigInteger)
+    unhandled: Mapped[int] = mapped_column(BigInteger)
+    crashed: Mapped[int] = mapped_column(BigInteger)
+
+
 class ReplaySegment(Base):
     __tablename__ = "replay_segments"
     __table_args__ = (Index("replay_segments_replay", "project_id", "replay_id"),)

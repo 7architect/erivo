@@ -8,13 +8,13 @@ import { CheckReadIcon } from "@solar-icons/react/linear/check-read";
 import { MapPointWaveIcon } from "@solar-icons/react/linear/map-point-wave";
 import { FilterIcon } from "@solar-icons/react/linear/filter";
 import type { LogRecord } from "@/entities/log";
-import { AttributeTable, flattenAttributes } from "@/components/attribute-table";
+import { AttributeTable } from "@/components/attribute-table";
 import { HighlightedCode } from "@/components/highlighted-code";
 import { AnsiText, LevelLabel, stripAnsi } from "@/components/log-table";
 import { useFormatters } from "@/shared/hooks/use-formatters";
 import { parseApiDate } from "@/shared/lib/format";
 import { Button } from "@/shared/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/shared/ui/tooltip";
+import { logAttributes } from "./log-attributes";
 
 function asJson(body: string) {
 	if (!/^\s*[{[]/.test(body) || body.length > 50_000) return undefined;
@@ -25,11 +25,12 @@ function asJson(body: string) {
 	}
 }
 
-export function LogDetail({ record, org, project, onTrace, onClose }: {
+export function LogDetail({ record, org, project, onTrace, onLevel, onClose }: {
 	record: LogRecord;
 	org: string;
 	project?: { name: string; slug: string };
 	onTrace: (trace: string) => void;
+	onLevel: (level: string) => void;
 	onClose: () => void;
 }) {
 	const { t, i18n } = useTranslation();
@@ -40,30 +41,24 @@ export function LogDetail({ record, org, project, onTrace, onClose }: {
 	const precise = Number.isFinite(time)
 		? new Intl.DateTimeFormat(i18n.language, { dateStyle: "medium", timeStyle: "medium", hourCycle: "h23" }).format(time) + `.${String(new Date(time).getMilliseconds()).padStart(3, "0")}`
 		: record.timestamp;
-	const attributes = useMemo(() => flattenAttributes(record.attributes), [record.attributes]);
+	const attributes = useMemo(() => logAttributes(record.attributes), [record.attributes]);
+	const traceId = record.traceId;
+	const traceHref = project && traceId && `/o/${org}/p/${project.slug}/traces/${encodeURIComponent(traceId)}`;
 	const identifiers = [
 		{ key: "log.id", value: record.id },
-		...(record.traceId ? [{
-			key: "trace_id",
-			value: record.traceId,
-			action: (
-				<Tooltip>
-					<TooltipTrigger asChild>
-						<Button variant="ghost" size="icon-xs" className="text-muted-foreground hover:text-foreground" aria-label={t("logs.onlyTrace")} onClick={() => onTrace(record.traceId!)}><FilterIcon /></Button>
-					</TooltipTrigger>
-					<TooltipContent>{t("logs.onlyTrace")}</TooltipContent>
-				</Tooltip>
-			),
-		}] : []),
+		...(traceId ? [{ key: "trace_id", value: traceId }] : []),
 		...(record.spanId ? [{ key: "span_id", value: record.spanId }] : []),
 	];
 
 	return (
-		<aside className="flex h-full min-h-0 flex-col bg-card" aria-label={t("logs.detail")}>
+		<aside className="flex h-full min-h-0 min-w-0 flex-col bg-card wrap-anywhere" aria-label={t("logs.detail")}>
 			<div className="flex items-start gap-3 border-b px-4 py-3">
 				<div className="min-w-0 flex-1 space-y-1">
 					<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-						<LogLabel level={record.level} />
+						<Button variant="outline" size="xs" onClick={() => onLevel(record.level)}
+							aria-label={t("logs.filterLevel", { level: record.level })} title={t("logs.filterLevel", { level: record.level })}>
+							<LevelLabel level={record.level} /><FilterIcon />
+						</Button>
 						<span className="font-mono text-xs text-foreground tabular-nums">{precise}</span>
 					</div>
 					<p className="text-xs text-muted-foreground">
@@ -72,7 +67,7 @@ export function LogDetail({ record, org, project, onTrace, onClose }: {
 				</div>
 				<Button variant="ghost" size="icon-sm" onClick={onClose} aria-label={t("common.close")}><CloseSquareIcon /></Button>
 			</div>
-			<div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
+			<div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4 [&_dt]:whitespace-normal [@media(hover:none)]:[&_dd>span]:opacity-100">
 				<section className="space-y-2">
 					<div className="flex items-center justify-between gap-2">
 						<h2 className="text-xs font-medium text-muted-foreground">{t("logs.message")}</h2>
@@ -82,16 +77,18 @@ export function LogDetail({ record, org, project, onTrace, onClose }: {
 					</div>
 					{json
 						? <HighlightedCode code={json} language="json" />
-						: <pre className="max-h-80 overflow-auto rounded-md border bg-background px-3 py-2.5 font-mono text-xs leading-5 break-words whitespace-pre-wrap"><AnsiText value={record.body} /></pre>}
+						: <pre tabIndex={0} aria-label={t("logs.message")} className="max-h-80 overflow-auto rounded-md border bg-background px-3 py-2.5 font-mono text-xs leading-5 break-words whitespace-pre-wrap"><AnsiText value={record.body} /></pre>}
 				</section>
-				{(record.traceId || project) && (
-					<div className="flex flex-wrap gap-2">
-						{project && record.traceId && (
+				{traceId && (
+					<div className="flex flex-wrap gap-2 [&_button]:h-auto [&_button]:min-h-8 [&_button]:whitespace-normal">
+						{traceHref && (
 							<Button variant="outline" size="sm" asChild>
-								<Link to={`/o/${org}/p/${project.slug}/traces/${record.traceId}`}><MapPointWaveIcon />{t("transactions.viewTrace")}</Link>
+								<Link to={record.spanId ? `${traceHref}?span=${encodeURIComponent(record.spanId)}` : traceHref}>
+									<MapPointWaveIcon />{t(record.spanId ? "logs.openSpan" : "transactions.viewTrace")}
+								</Link>
 							</Button>
 						)}
-						{record.traceId && <Button variant="outline" size="sm" onClick={() => onTrace(record.traceId!)}><FilterIcon />{t("logs.onlyTrace")}</Button>}
+						<Button variant="outline" size="sm" onClick={() => onTrace(traceId)}><FilterIcon />{t("logs.onlyTrace")}</Button>
 					</div>
 				)}
 				<section className="space-y-2">
@@ -105,8 +102,4 @@ export function LogDetail({ record, org, project, onTrace, onClose }: {
 			</div>
 		</aside>
 	);
-}
-
-function LogLabel({ level }: { level: string }) {
-	return <LevelLabel level={level} className="rounded border border-current/25 px-1.5 py-0.5" />;
 }

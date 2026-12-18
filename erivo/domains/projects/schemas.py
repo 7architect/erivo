@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ProjectCreate(BaseModel):
@@ -20,6 +20,16 @@ class ProjectUpdate(BaseModel):
     settings: dict[str, Any] | None = None
     is_active: bool | None = None
     retention_days: int | None = Field(default=None, ge=1, le=3650)
+
+    @field_validator("settings")
+    @classmethod
+    def validate_grouping(cls, settings: dict[str, Any] | None) -> dict[str, Any] | None:
+        if settings is not None and settings.get("grouping", "default") not in (
+            "default",
+            "stack_message",
+        ):
+            raise ValueError('settings.grouping must be "default" or "stack_message"')
+        return settings
 
 
 class KeyInput(BaseModel):

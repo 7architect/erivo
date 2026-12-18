@@ -42,6 +42,20 @@ class ReleaseOut(BaseModel):
     projects: list[ProjectRefOut]
 
 
+class ReleaseHealthOut(BaseModel):
+    sessions: int
+    users: int
+    errors: int
+    aggregate_sessions: int = Field(alias="aggregateSessions")
+    aggregate_crashed: int = Field(alias="aggregateCrashed")
+    crash_free_sessions: float | None = Field(alias="crashFreeSessions")
+    crash_free_users: float | None = Field(alias="crashFreeUsers")
+
+
+class ReleaseDetailOut(ReleaseOut):
+    health: ReleaseHealthOut | None
+
+
 class ReleaseFileOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

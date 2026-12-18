@@ -18,13 +18,13 @@ export const releasesQuery = (org: string) =>
 			),
 	});
 
-export const releaseQuery = (org: string, version: string) =>
+export const releaseQuery = (org: string, version: string, project?: string) =>
 	queryOptions({
-		queryKey: releaseKeys.detail(org, version),
+		queryKey: [...releaseKeys.detail(org, version), { project }],
 		queryFn: () =>
 			unwrap(
 				apiClient.GET("/api/0/organizations/{org}/releases/{version}/", {
-					params: { path: { org, version } },
+					params: { path: { org, version }, query: { project } },
 				})
 			),
 	});

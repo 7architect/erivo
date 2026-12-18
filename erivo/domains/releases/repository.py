@@ -1,10 +1,10 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, literal, or_, select, update
+from sqlalchemy import delete, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from erivo.core.sql import insert_for
+from erivo.core.sql import insert_for, is_sqlite
 from erivo.domains.projects.models import Project
 from erivo.domains.releases.models import (
     ArtifactBundle,
@@ -14,6 +14,7 @@ from erivo.domains.releases.models import (
     ReleaseFile,
     ReleaseProject,
 )
+from erivo.domains.telemetry.models import Session, SessionAggregate
 
 
 class ReleaseRepository:
@@ -125,6 +126,48 @@ class ReleaseRepository:
             .order_by(Project.id)
         )
         return list((await self._session.scalars(statement)).all())
+
+    async def session_counts(self, project_id: int, version: str) -> tuple[int, int, int, int, int]:
+        from erivo.domains.pipeline.scrub import FILTERED
+
+        crashed = Session.status == "crashed"
+        known_user = func.nullif(func.nullif(Session.did, ""), FILTERED).distinct()
+        # SQLite's integer SUM can overflow even with individually valid SDK counters.
+        sqlite = is_sqlite(self._session)
+        errors = func.total(Session.errors) if sqlite else func.sum(Session.errors)
+        sid_type = (
+            func.json_type(Session.payload, "$.sid")
+            if sqlite
+            else func.jsonb_typeof(Session.payload["sid"])
+        )
+        statement = select(
+            func.count(),
+            func.count().filter(crashed),
+            func.count(known_user),
+            func.count(known_user).filter(crashed),
+            func.coalesce(errors.filter(Session.errors > 0), 0),
+        ).where(
+            Session.project_id == project_id,
+            Session.release == version,
+            Session.status.in_(("ok", "exited", "crashed", "abnormal")),
+            # Older ingestion could generate a SID for payloads that had none.
+            sid_type == ("text" if sqlite else "string"),
+            Session.payload["sid"].as_string() == Session.sid,
+        )
+        sessions, crashed_sessions, users, crashed_users, error_count = (
+            await self._session.execute(statement)
+        ).one()
+        return sessions, crashed_sessions, users, crashed_users, int(error_count)
+
+    async def aggregate_session_counts(self, project_id: int, version: str) -> tuple[int, int]:
+        row = SessionAggregate
+        total = row.exited + row.errored + row.abnormal + row.unhandled + row.crashed
+        statement = select(
+            func.coalesce(func.sum(total), 0),
+            func.coalesce(func.sum(row.crashed), 0),
+        ).where(row.project_id == project_id, row.release == version)
+        sessions, crashed = (await self._session.execute(statement)).one()
+        return int(sessions), int(crashed)
 
     async def set_projects(
         self,

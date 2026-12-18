@@ -17,7 +17,7 @@ from erivo.domains.organizations.access import OrganizationAccess
 from erivo.domains.projects.models import Project
 from erivo.domains.releases.models import Release, ReleaseFile
 from erivo.domains.releases.repository import ReleaseRepository
-from erivo.domains.releases.schemas import AssembleInput
+from erivo.domains.releases.schemas import AssembleInput, ReleaseHealthOut
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
 MAX_BUNDLE_BYTES = 128 * 1024 * 1024
@@ -128,21 +128,54 @@ class ReleaseService:
             )
             return release
 
-    async def get(
+    async def get_detail(
         self,
         user: AuthenticatedUser,
         organization_ref: str,
         version: str,
-    ) -> Release:
+        project_slug: str | None,
+    ) -> tuple[Release, list[Project], ReleaseHealthOut | None]:
         async with self._database.session() as session:
             organization = await OrganizationAccess(session).require(user, organization_ref)
-            release = await ReleaseRepository(session).find(
-                organization.organization.id,
-                version,
-            )
+            organization_id = organization.organization.id
+            repository = ReleaseRepository(session)
+            release = await repository.find(organization_id, version)
             if release is None:
                 raise not_found()
-            return release
+            projects = await repository.projects(release.id)
+            if project_slug is None:
+                return release, projects, None
+
+            project = next(
+                (
+                    p
+                    for p in projects
+                    if p.organization_id == organization_id and p.slug == project_slug
+                ),
+                None,
+            )
+            if project is None:
+                raise not_found()
+            counts = await repository.session_counts(project.id, release.version)
+            aggregate_sessions, aggregate_crashed = await repository.aggregate_session_counts(
+                project.id, release.version
+            )
+            sessions, crashed_sessions, users, crashed_users, errors = counts
+            return (
+                release,
+                projects,
+                ReleaseHealthOut(
+                    sessions=sessions,
+                    users=users,
+                    errors=errors,
+                    aggregateSessions=aggregate_sessions,
+                    aggregateCrashed=aggregate_crashed,
+                    crashFreeSessions=(
+                        100 * (sessions - crashed_sessions) / sessions if sessions else None
+                    ),
+                    crashFreeUsers=100 * (users - crashed_users) / users if users else None,
+                ),
+            )
 
     async def release_files(
         self,

@@ -1,13 +1,15 @@
+import json
 import os
 import secrets
 import socket
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 from uuid import UUID
 
 import httpx
@@ -15,6 +17,7 @@ import httpx
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 BIN = EXAMPLES / "node_modules" / ".bin"
 RELEASE = "checkout@1"
+PROJECT = "/api/0/projects/test/app"
 
 
 @contextmanager
@@ -120,19 +123,114 @@ def upload(client: httpx.Client, directory: Path) -> None:
     assert release["dateReleased"] and release["projects"][0]["slug"] == "app"
 
 
-def event(client: httpx.Client, event_id: str) -> dict:
-    key = UUID(event_id).hex
-    for _ in range(100):
-        response = client.get(f"/api/0/projects/test/app/events/{key}/")
+def wait_for_json(
+    client: httpx.Client,
+    path: str,
+    *,
+    params: dict[str, str] | None = None,
+    ready: Callable[[Any], bool] = bool,
+) -> Any:
+    deadline = time.monotonic() + 15
+    while True:
+        response = client.get(path, params=params)
         if response.status_code != 404:
             payload = response.raise_for_status().json()
-            assert payload["eventID"] == key
-            assert payload["environment"] == "testing"
-            assert payload["exception"]["values"][0]["stacktrace"]["frames"]
-            print(payload["sdk"]["name"], payload["sdk"]["version"], payload["title"])
-            return payload
+            if ready(payload):
+                return payload
+        if time.monotonic() >= deadline:
+            raise TimeoutError(
+                f"No matching SDK data at {response.request.url}: {response.text[:600]}"
+            )
         time.sleep(0.1)
-    raise TimeoutError(f"Event {key} never reached the project API")
+
+
+def event(client: httpx.Client, event_id: str, message: str, sdk: str) -> dict[str, Any]:
+    key = UUID(event_id).hex
+    payload = wait_for_json(client, f"{PROJECT}/events/{key}/")
+    assert payload["eventID"] == key
+    assert payload["environment"] == "testing"
+    exception = payload["exception"]["values"][0]
+    assert exception["value"] == message, exception
+    assert exception["stacktrace"]["frames"], exception
+    assert payload["sdk"]["name"] == sdk, payload["sdk"]
+    assert payload["sdk"]["version"]
+    print(sdk, payload["sdk"]["version"], payload["title"])
+    return payload
+
+
+def logs(client: httpx.Client, runtime: str, ids: dict[str, str]) -> None:
+    expected = {
+        f"{runtime} checkout started": ("info", 1),
+        f"{runtime} checkout failed": ("warn", 2),
+    }
+    params = {"query": f"{runtime} checkout", "trace_id": ids["trace_id"]}
+    rows = wait_for_json(
+        client,
+        f"{PROJECT}/logs/",
+        params=params,
+        ready=lambda rows: expected.keys() <= {row["body"] for row in rows},
+    )
+    assert len(rows) == len(expected), rows
+    for row in rows:
+        level, attempt = expected[row["body"]]
+        assert row["level"] == level, row
+        assert row["attributes"]["attempt"] == {"type": "integer", "value": attempt}, row
+        assert UUID(row["traceId"]) == UUID(ids["trace_id"]), row
+        if runtime == "Express":
+            # The JS SDK carries the active span ID as an envelope log attribute.
+            span_id = row["attributes"]["sentry.trace.parent_span_id"]["value"]
+        else:
+            span_id = row["spanId"]
+        assert span_id == ids["child_span_id"], row
+
+
+def transaction(client: httpx.Client, ids: dict[str, str]) -> None:
+    key = UUID(ids["transaction_id"])
+    row = wait_for_json(client, f"{PROJECT}/transactions/{key}/")
+    assert UUID(row["id"]) == key, row
+    assert row["environment"] == "testing", row
+    checkout_spans(row, ids, "express.checkout")
+
+
+def streamed_spans(client: httpx.Client, ids: dict[str, str]) -> None:
+    trace_id = UUID(ids["trace_id"])
+    payload = wait_for_json(
+        client,
+        f"{PROJECT}/traces/{trace_id}/",
+        ready=lambda trace: any(
+            row["span_id"] == ids["root_span_id"]
+            and any(span["span_id"] == ids["child_span_id"] for span in row["spans"])
+            for row in trace["transactions"]
+        ),
+    )
+    assert UUID(payload["trace_id"]) == trace_id, payload
+    root = next(row for row in payload["transactions"] if row["span_id"] == ids["root_span_id"])
+    checkout_spans(root, ids, "fastapi.checkout")
+
+
+def checkout_spans(row: dict[str, Any], ids: dict[str, str], name: str) -> None:
+    assert row["name"] == name and row["op"] == "checkout", row
+    assert UUID(row["trace_id"]) == UUID(ids["trace_id"]), row
+    assert row["span_id"] == ids["root_span_id"], row
+    spans = {span["span_id"]: span for span in row["spans"]}
+    assert ids["child_span_id"] in spans, row
+    child = spans[ids["child_span_id"]]
+    assert child["description"] == "submit order" and child["op"] == "checkout.submit", child
+    assert child["parent_span_id"] == row["span_id"], child
+    assert UUID(child["trace_id"]) == UUID(row["trace_id"]), child
+
+
+def check_in(client: httpx.Client, slug: str, check_in_id: str) -> None:
+    key = UUID(check_in_id)
+    rows = wait_for_json(
+        client,
+        f"/api/0/organizations/test/monitors/{slug}/checks/",
+        params={"project": "app", "kind": "cron"},
+        ready=lambda rows: any(UUID(row["id"]) == key for row in rows),
+    )
+    row = next(row for row in rows if UUID(row["id"]) == key)
+    assert row["monitorSlug"] == slug and row["status"] == "ok", row
+    assert row["durationMs"] == 1250, row
 
 
 def main() -> None:
@@ -142,7 +240,12 @@ def main() -> None:
         sources = Path(tmp) / "react"
         app = browser_bundle(sources, "react/app.tsx")
         upload(client, sources)
-        error = event(client, run("node", "real-browser.mjs", app, env=env))
+        error = event(
+            client,
+            run("node", "real-browser.mjs", app, env=env),
+            "Order failed",
+            "sentry.javascript.react",
+        )
         assert error["release"] == RELEASE
         frames = error["exception"]["values"][0]["stacktrace"]["frames"]
         assert any(
@@ -151,9 +254,23 @@ def main() -> None:
             for frame in frames
         ), [frame["filename"] for frame in frames]
         browser = browser_bundle(Path(tmp) / "browser", "javascript-browser/app.js")
-        event(client, run("node", "real-browser.mjs", browser, env=env))
-        event(client, run("node", "node-express/app.mjs", env=env))
-        event(client, run(sys.executable, "python-fastapi/app.py", env=env))
+        event(
+            client,
+            run("node", "real-browser.mjs", browser, env=env),
+            "Browser example",
+            "sentry.javascript.browser",
+        )
+        node = json.loads(run("node", "node-express/app.mjs", env=env))
+        event(client, node["event_id"], "Express example", "sentry.javascript.node")
+        transaction(client, node)
+        logs(client, "Express", node)
+        check_in(client, "express-checkout", node["check_in_id"])
+
+        python = json.loads(run(sys.executable, "python-fastapi/app.py", env=env))
+        event(client, python["event_id"], "FastAPI example", "sentry.python.fastapi")
+        streamed_spans(client, python)
+        logs(client, "FastAPI", python)
+        check_in(client, "fastapi-checkout", python["check_in_id"])
 
 
 if __name__ == "__main__":

@@ -3993,6 +3993,22 @@
               "type": "string",
               "title": "Version"
             }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project"
+            }
           }
         ],
         "responses": {
@@ -4001,7 +4017,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ReleaseOut"
+                  "$ref": "#/components/schemas/ReleaseDetailOut"
                 }
               }
             }
@@ -5295,6 +5311,20 @@
               "type": "string",
               "format": "uuid",
               "title": "Trace Id"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "project",
+                "organization"
+              ],
+              "type": "string",
+              "default": "project",
+              "title": "Scope"
             }
           }
         ],
@@ -8188,6 +8218,22 @@
               }
             ],
             "title": "Assignedto"
+          },
+          "resolveInNextRelease": {
+            "type": "boolean",
+            "title": "Resolveinnextrelease"
+          },
+          "ignoreUntil": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ignoreuntil"
           }
         },
         "additionalProperties": false,
@@ -8839,6 +8885,41 @@
         ],
         "title": "PasswordReset"
       },
+      "PerformanceInsight": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "n_plus_one",
+              "slow_sql"
+            ],
+            "title": "Type"
+          },
+          "query": {
+            "type": "string",
+            "title": "Query"
+          },
+          "spanIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Spanids"
+          },
+          "durationMs": {
+            "type": "number",
+            "title": "Durationms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "query",
+          "spanIds",
+          "durationMs"
+        ],
+        "title": "PerformanceInsight"
+      },
       "ProfileOut": {
         "properties": {
           "id": {
@@ -9333,6 +9414,69 @@
         ],
         "title": "ReleaseCreate"
       },
+      "ReleaseDetailOut": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ref"
+          },
+          "dateCreated": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Datecreated"
+          },
+          "dateReleased": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datereleased"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/erivo__domains__releases__schemas__ProjectRefOut"
+            },
+            "type": "array",
+            "title": "Projects"
+          },
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReleaseHealthOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "ref",
+          "dateCreated",
+          "dateReleased",
+          "projects",
+          "health"
+        ],
+        "title": "ReleaseDetailOut"
+      },
       "ReleaseFileOut": {
         "properties": {
           "id": {
@@ -9366,6 +9510,63 @@
           "dist"
         ],
         "title": "ReleaseFileOut"
+      },
+      "ReleaseHealthOut": {
+        "properties": {
+          "sessions": {
+            "type": "integer",
+            "title": "Sessions"
+          },
+          "users": {
+            "type": "integer",
+            "title": "Users"
+          },
+          "errors": {
+            "type": "integer",
+            "title": "Errors"
+          },
+          "aggregateSessions": {
+            "type": "integer",
+            "title": "Aggregatesessions"
+          },
+          "aggregateCrashed": {
+            "type": "integer",
+            "title": "Aggregatecrashed"
+          },
+          "crashFreeSessions": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crashfreesessions"
+          },
+          "crashFreeUsers": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crashfreeusers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sessions",
+          "users",
+          "errors",
+          "aggregateSessions",
+          "aggregateCrashed",
+          "crashFreeSessions",
+          "crashFreeUsers"
+        ],
+        "title": "ReleaseHealthOut"
       },
       "ReleaseOut": {
         "properties": {
@@ -9545,7 +9746,8 @@
               "new_issue",
               "regression",
               "event_frequency",
-              "metric"
+              "metric",
+              "uptime"
             ],
             "title": "Kind"
           },
@@ -9982,6 +10184,14 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Tags"
+          },
+          "project_slug": {
+            "type": "string",
+            "title": "Project Slug"
+          },
+          "project_name": {
+            "type": "string",
+            "title": "Project Name"
           }
         },
         "type": "object",
@@ -9996,7 +10206,9 @@
           "startedAt",
           "durationMs",
           "spans",
-          "tags"
+          "tags",
+          "project_slug",
+          "project_name"
         ],
         "title": "TraceTransactionOut"
       },
@@ -10142,6 +10354,13 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Payload"
+          },
+          "insights": {
+            "items": {
+              "$ref": "#/components/schemas/PerformanceInsight"
+            },
+            "type": "array",
+            "title": "Insights"
           }
         },
         "type": "object",

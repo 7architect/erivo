@@ -30,7 +30,7 @@ class Group:
         self.metadata = metadata
 
 
-def fingerprint(event: dict[str, Any]) -> Group:
+def fingerprint(event: dict[str, Any], *, grouping: str = "default") -> Group:
     exceptions = (event.get("exception") or {}).get("values") or []
     exception = exceptions[-1] if exceptions else {}
     exception_type = str(exception.get("type") or "Error")
@@ -58,7 +58,9 @@ def fingerprint(event: dict[str, Any]) -> Group:
     ]
     chosen = [frame for frame in eligible if frame.get("in_app") is True] or eligible
 
+    strategy = "message"
     if exception and chosen:
+        strategy = "stack"
         parts = [exception_type]
         for frame in chosen:
             filename = BUILD_HASH.sub(
@@ -80,9 +82,14 @@ def fingerprint(event: dict[str, Any]) -> Group:
 
     custom = event.get("fingerprint") or []
     if custom:
+        strategy = "sdk"
+        # Preserve the legacy expansion of explicit SDK fingerprints, including {{ default }}.
         parts = [
             part for item in custom for part in (parts if item == "{{ default }}" else [str(item)])
         ]
+    elif strategy == "stack" and grouping == "stack_message":
+        strategy = "stack_message"
+        parts.append(normalize_message(value))
 
     last = chosen[-1] if chosen else {}
     metadata = (
@@ -95,6 +102,7 @@ def fingerprint(event: dict[str, Any]) -> Group:
         if exception
         else {"value": message}
     )
+    metadata["groupingStrategy"] = strategy
     title = (f"{exception_type}: {value}" if exception else message)[:512]
     culprit = str(
         event.get("transaction")

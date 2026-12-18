@@ -1,25 +1,31 @@
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Select, String, cast, delete, func, inspect, or_, select, tuple_, update
+from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import SQLColumnExpression
 
 from erivo.api.pagination import Cursor
-from erivo.core.sql import insert_for
+from erivo.core.sql import for_update, insert_for
 from erivo.domains.events.models import Event
-from erivo.domains.telemetry.ingest import TelemetryRecord
+from erivo.domains.projects.models import Project
+from erivo.domains.telemetry.ingest import TelemetryRecord, merge_session
 from erivo.domains.telemetry.models import (
     CheckIn,
     LogRecord,
     MetricPoint,
     ProfileRecord,
     ReplaySegment,
+    Session,
+    SessionAggregate,
     Transaction,
     UptimeMonitor,
     UserReport,
 )
+from erivo.domains.telemetry.spans import StreamedSpanRepository
 
 
 class TelemetryRepository:
@@ -65,6 +71,9 @@ class TelemetryRepository:
         )
 
     async def record_monitor_check(self, monitor: UptimeMonitor, check: CheckIn) -> None:
+        from erivo.domains.alerts.repository import AlertRepository
+
+        previous_status = monitor.last_status
         statement = (
             update(UptimeMonitor)
             .where(
@@ -74,21 +83,93 @@ class TelemetryRepository:
                 UptimeMonitor.timeout_seconds == monitor.timeout_seconds,
                 UptimeMonitor.expected_status == monitor.expected_status,
                 UptimeMonitor.last_checked_at == monitor.last_checked_at,
+                UptimeMonitor.last_status == previous_status,
+                or_(
+                    UptimeMonitor.last_checked_at.is_(None),
+                    UptimeMonitor.last_checked_at < check.timestamp,
+                ),
             )
             .values(last_checked_at=check.timestamp, last_status=check.status)
-            .returning(UptimeMonitor.id)
+            .returning(UptimeMonitor.name)
         )
-        if await self._session.scalar(statement) is not None:
-            self._session.add(check)
+        name = await self._session.scalar(statement)
+        if name is None:
+            return
+        self._session.add(check)
+        if check.status == "error" and previous_status != "error":
+            status = "down"
+        elif check.status == "ok" and previous_status == "error":
+            status = "recovered"
+        else:
+            return
+        await AlertRepository(self._session).queue_uptime_transition(
+            monitor.project_id, monitor.id, monitor.slug, name, status
+        )
 
     async def save(self, records: list[TelemetryRecord]) -> None:
         grouped: dict[type[TelemetryRecord], list[TelemetryRecord]] = {}
+        check_ins: list[CheckIn] = []
+        sessions: list[Session] = []
         for record in records:
-            grouped.setdefault(type(record), []).append(record)
+            if isinstance(record, CheckIn):
+                check_ins.append(record)
+            elif isinstance(record, Session):
+                sessions.append(record)
+            else:
+                grouped.setdefault(type(record), []).append(record)
         for model, items in grouped.items():
             rows = [_values(item) for item in items]
-            statement = insert_for(self._session, model).values(rows).on_conflict_do_nothing()
-            await self._session.execute(statement)
+            if model is Transaction:
+                await StreamedSpanRepository(self._session).save_transactions(rows)
+                continue
+            statement = insert_for(self._session, model)
+            if model is LogRecord or model is SessionAggregate:
+                # A batch of envelopes can expand past the database's bind parameter limit.
+                await self._session.execute(statement.on_conflict_do_nothing(), rows)
+            else:
+                await self._session.execute(statement.values(rows).on_conflict_do_nothing())
+        # Lock identities in the same order across batches, retaining delivery order per key.
+        for check in sorted(check_ins, key=lambda row: row.id):
+            statement = insert_for(self._session, CheckIn).values(_values(check))
+            incoming = statement.excluded
+            await self._session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=[CheckIn.id],
+                    set_={
+                        "status": incoming.status,
+                        "duration_ms": incoming.duration_ms,
+                        "timestamp": incoming.timestamp,
+                        "payload": incoming.payload,
+                        "received_at": incoming.received_at,
+                    },
+                    where=(
+                        (CheckIn.project_id == incoming.project_id)
+                        & (CheckIn.monitor_slug == incoming.monitor_slug)
+                        & (CheckIn.status == "in_progress")
+                        & incoming.status.in_(("ok", "error"))
+                    ),
+                )
+            )
+        for incoming_session in sorted(sessions, key=lambda row: (row.project_id, row.sid)):
+            await self._save_session(incoming_session)
+
+    async def _save_session(self, incoming: Session) -> None:
+        statement = (
+            insert_for(self._session, Session)
+            .values(_values(incoming))
+            .on_conflict_do_nothing()
+            .returning(Session.sid)
+        )
+        if await self._session.scalar(statement) is not None:
+            return
+        statement = select(Session).where(
+            Session.project_id == incoming.project_id, Session.sid == incoming.sid
+        )
+        current = await self._session.scalar(for_update(statement, self._session))
+        if current is None:
+            return
+
+        merge_session(current, incoming)
 
     async def save_metrics(self, rows: list[MetricPoint]) -> None:
         if not rows:
@@ -161,16 +242,33 @@ class TelemetryRepository:
         statement = _chronological(statement, Transaction.started_at, Transaction.id, cursor, limit)
         return list((await self._session.scalars(statement)).all())
 
-    async def trace(self, project_id: int, trace_id: UUID) -> list[Transaction]:
+    async def trace(
+        self, organization_id: int, trace_id: UUID, *, project_id: int | None
+    ) -> Sequence[RowMapping]:
         statement = (
-            select(Transaction)
-            .where(
-                Transaction.project_id == project_id,
-                Transaction.trace_id == trace_id,
+            select(
+                Transaction.id,
+                Transaction.trace_id,
+                Transaction.span_id,
+                Transaction.parent_span_id,
+                Transaction.name,
+                Transaction.op,
+                Transaction.status,
+                Transaction.started_at,
+                Transaction.finished_at,
+                Transaction.duration_ms,
+                Transaction.spans,
+                Transaction.tags,
+                Project.slug.label("project_slug"),
+                Project.name.label("project_name"),
             )
-            .order_by(Transaction.started_at)
+            .join(Project, Project.id == Transaction.project_id)
+            .where(Project.organization_id == organization_id, Transaction.trace_id == trace_id)
+            .order_by(Transaction.started_at, Transaction.id)
         )
-        return list((await self._session.scalars(statement)).all())
+        if project_id is not None:
+            statement = statement.where(Transaction.project_id == project_id)
+        return (await self._session.execute(statement)).mappings().all()
 
     async def transaction(self, project_id: int, transaction_id: UUID) -> Transaction | None:
         statement = select(Transaction).where(

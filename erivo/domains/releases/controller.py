@@ -16,6 +16,7 @@ from erivo.domains.releases.schemas import (
     DebugFileOut,
     ProjectRefOut,
     ReleaseCreate,
+    ReleaseDetailOut,
     ReleaseFileOut,
     ReleaseOut,
     ReleaseUpdate,
@@ -192,17 +193,20 @@ async def upload_release_file(
 
 @router.get(
     "/organizations/{org}/releases/{version:path}/",
-    response_model=ReleaseOut,
+    response_model=ReleaseDetailOut,
 )
 async def get_release(
     org: str,
     version: str,
     user: FromDishka[AuthenticatedUser],
     service: FromDishka[ReleaseService],
-) -> ReleaseOut:
+    project: str | None = None,
+) -> ReleaseDetailOut:
     require_release_scope(user)
-    release = await service.get(user, org, version)
-    return release_out(release, await service.release_projects(release))
+    release, projects, health = await service.get_detail(user, org, version, project)
+    return ReleaseDetailOut(
+        **release_out(release, projects).model_dump(by_alias=True), health=health
+    )
 
 
 @router.put(

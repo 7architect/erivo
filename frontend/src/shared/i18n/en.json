@@ -215,7 +215,23 @@
     "noRecentIssues": "No unresolved issues in this period",
     "showIssues": "View Issues",
     "showLogs": "View Logs",
-    "showStats": "Ingestion stats"
+    "showStats": "Ingestion stats",
+    "queue": {
+      "freq": "Most frequent",
+      "fatal": "Fatal",
+      "user": "Most users",
+      "date": "Latest"
+    },
+    "queueScope": "Active in this period. Event and user counts are lifetime totals.",
+    "projectQueueScope": "Active in this period, ranked by lifetime event count. User counts are also lifetime totals.",
+    "noFatal": "No unresolved fatal issues in this period.",
+    "fatalOnly": "Fatal only",
+    "savedEvents": "Stored events",
+    "startTitle": "Create your first project",
+    "startHint": "Open Projects, create a project for your application, then connect the SDK and send a test error.",
+    "quietTitle": "No activity in this period",
+    "quietHint": "Try a longer period or check the SDK connection and send a test error.",
+    "openProject": "Open project"
   },
   "outcomes": {
     "byHour": "Hourly ingestion",
@@ -348,7 +364,15 @@
       "deleteDescription": "The project and all its events will be deleted permanently.",
       "delete": "Delete project",
       "deleteTitle": "Delete project “{{name}}”?",
-      "retentionHint": "Leave blank to use the instance retention period."
+      "retentionHint": "Leave blank to use the instance retention period.",
+      "grouping": {
+        "title": "Issue grouping",
+        "sdk": "A custom fingerprint from the SDK takes priority in both modes.",
+        "default": "Error type and stack trace (default)",
+        "stack_message": "Error type, stack trace and normalized message",
+        "example": "For example, ValueError: Invalid email and ValueError: Missing name with the same stack trace form one issue by default. Including the message creates two issues.",
+        "notice": "Changes apply only to future events. Existing events won’t be regrouped."
+      }
     },
     "search": "Find a project",
     "setup": "Set up the SDK",
@@ -442,7 +466,21 @@
       "newerEvent": "Newer event",
       "olderEvent": "Older event",
       "selectedEvent": "Event",
-      "noStoredEvents": "Sampling or retention may have removed the event payload."
+      "noStoredEvents": "Sampling or retention may have removed the event payload.",
+      "eventId": "Event ID",
+      "systemFrame": "System",
+      "stackCopy": "Copy stack trace",
+      "eventFailed": "Could not load the event",
+      "eventsFailed": "Could not load stored events",
+      "eventPosition": "Stored event {{index}} of {{count}}",
+      "showOtherFrames": "Show other frames",
+      "hideOtherFrames": "Hide other frames",
+      "grouping": {
+        "sdk": "Grouped by the custom fingerprint sent by the SDK",
+        "stack": "Grouped by error type and stack trace",
+        "stack_message": "Grouped by error type, stack trace and normalized message",
+        "message": "Grouped by normalized message"
+      }
     },
     "tags": {
       "empty": "The issue has no tags",
@@ -487,6 +525,41 @@
       "release": "Release",
       "platform": "Platform",
       "has": "Has tag"
+    },
+    "inbox": {
+      "resolve": "Resolve",
+      "ignore": "Ignore",
+      "reopen": "Reopen",
+      "assign": "Assign to…",
+      "assignMe": "Assign to me",
+      "unassign": "Remove assignee",
+      "actions": "Actions for {{id}}",
+      "deselect": "Clear selection",
+      "mergeInto": "Merge the other selected issues into {{id}}. This cannot be undone.",
+      "sameProject": "Select issues from one project to merge them.",
+      "noMatches": "Try a longer time range or remove a filter.",
+      "quiet": "No unresolved issues in the last 24 hours",
+      "showAll": "Show all issues for all time",
+      "firstPage": "Back to first page",
+      "draft": "Search changes not applied yet",
+      "discard": "Discard changes",
+      "status": {
+        "unresolved": "Unresolved",
+        "resolved": "Resolved",
+        "ignored": "Ignored"
+      }
+    },
+    "triage": {
+      "resolveNow": "Resolve now",
+      "resolveOptions": "More resolution options",
+      "nextRelease": "In the next release",
+      "releaseHint": "Only events from releases first seen in this organization after resolution reopen the issue. Release names and dates don’t matter. Events without a release won’t reopen it.",
+      "indefinitely": "Indefinitely",
+      "hour": "For 1 hour",
+      "day": "For 1 day",
+      "week": "For 1 week",
+      "until": "Until {{date}}",
+      "ignoreHint": "The first new event received at or after the deadline reopens the issue without a regression. Until then it stays ignored."
     }
   },
   "live": {
@@ -695,7 +768,11 @@
     "live": "Live",
     "message": "Message",
     "noAttributes": "No attributes",
-    "identifiers": "Identifiers"
+    "identifiers": "Identifiers",
+    "openSpan": "View span in trace",
+    "filterLevel": "Show only {{level}} logs",
+    "traceEmpty": "No logs for this trace",
+    "traceEmptyHint": "Check the project and time range. The SDK may not have sent logs with this trace ID."
   },
   "releases": {
     "title": "Releases",
@@ -727,7 +804,25 @@
     "filterStatus": "Release status",
     "relatedIssues": "Release issues",
     "duplicateStatus": "Release published",
-    "projects": "Release projects"
+    "projects": "Release projects",
+    "health": {
+      "title": "Release health",
+      "project": "Project for release health",
+      "choose": "Select a project",
+      "scope": "Retained sessions for this project and release across all environments.",
+      "noProject": "No linked project selected. Release health is unavailable.",
+      "empty": "No session data for this project and release.",
+      "sessions": "Crash-free sessions",
+      "sessionCount": "Total sessions: {{total}}",
+      "users": "Crash-free users",
+      "userCount": "Distinct SDK user IDs (did): {{total}}",
+      "noUsers": "No SDK user IDs (did) reported",
+      "errors": "Session errors",
+      "errorSource": "Sum of SDK error counts, not issue events",
+      "individual": "Individual sessions",
+      "aggregates": "SDK aggregates",
+      "aggregateCounts": "Total sessions: {{total}} · Crashed: {{crashed}}"
+    }
   },
   "monitors": {
     "title": "Monitors",
@@ -789,7 +884,16 @@
       "started": "Started"
     },
     "recent": "Transactions in the selected range",
-    "allNames": "All operations"
+    "allNames": "All operations",
+    "insights": {
+      "title": "SQL performance",
+      "heuristic": "These are heuristic hints, not confirmed issues. A span can appear in more than one hint.",
+      "repeated": "Possible N+1 · ×{{times}}",
+      "slow": "Slow SQL",
+      "total": "{{duration}} total",
+      "normalized": "Normalized SQL",
+      "inspect": "Select a span to check its timing and context in the waterfall."
+    }
   },
   "traces": {
     "sql": "SQL query",
@@ -814,7 +918,12 @@
     "spans_one": "{{count}} span",
     "spans_few": "{{count}} spans",
     "spans_many": "{{count}} spans",
-    "spans_other": "{{count}} spans"
+    "spans_other": "{{count}} spans",
+    "scope": "Trace scope",
+    "onlyProject": "Only {{project}}",
+    "service": "Project / service",
+    "projects": "Projects in trace",
+    "projectLogs": "Trace logs in {{project}}"
   },
   "replays": {
     "title": "Replays",
@@ -918,7 +1027,8 @@
       "new_issue": "New issue",
       "regression": "Regression",
       "event_frequency": "Event frequency",
-      "metric": "Metric"
+      "metric": "Metric",
+      "uptime": "Uptime"
     },
     "channel": {
       "type": "Channel",
@@ -955,7 +1065,47 @@
       "transactions": "Transaction count"
     },
     "rules": "Rules",
-    "searchRules": "Find a rule"
+    "searchRules": "Find a rule",
+    "allMonitors": "Down and recovered · all project monitors",
+    "examples": {
+      "uptime": "Covers every uptime monitor in this project. For example, if the checkout page goes down and then recovers, both changes trigger notifications. No filters or pause apply.",
+      "new_issue": "Checks the event that creates an issue. For example, choose error and production for new production errors. A later matching event in the same issue does not count as new.",
+      "regression": "Checks the event that reopens a resolved issue. For example, choose production to catch errors that return there after a fix.",
+      "event_frequency": "Counts matching events in the last few minutes. For example, use a threshold of 10 and a window of 5 to check for at least 10 events in 5 minutes, per issue or across the project.",
+      "metric": "Checks project transactions, optionally in one environment. For example, p95 with a threshold of 800 and a window of 5 means the 95th percentile duration is at least 800 ms over 5 minutes."
+    },
+    "changeKind": "Replace the old filters with the conditions shown for this type",
+    "pauseHint": "The pause limits repeat notifications for the same issue under this rule.",
+    "periodicHint": "Checks run periodically. If the threshold is still met, notifications can repeat after the pause (at least 60 seconds).",
+    "anyEnvironment": "Any environment",
+    "matchAll": "The event must match every specified condition exactly: level, environment and tags. For example, service = checkout.",
+    "scope": "Count events",
+    "perIssue": "Per issue",
+    "perProject": "Across the project",
+    "tagKey": "Tag key",
+    "tagValue": "Tag value",
+    "addTag": "Add tag",
+    "removeTag": "Remove tag",
+    "duplicateTag": "This tag key is already in use",
+    "atLeast": "≥ {{threshold}}{{unit}} in {{minutes}} min",
+    "percentThreshold": "Threshold, %",
+    "msThreshold": "Threshold, ms",
+    "optional": "(optional)",
+    "invalidUrl": "Enter a full HTTP or HTTPS URL",
+    "testHint": "Test sends a real message to saved channels, even for inactive rules. Tests are not logged in delivery history.",
+    "testError": "Test stopped at the first error. Earlier channels may have received the message. Check the destination and credentials.",
+    "saveError": "Rule not saved. Check the conditions and channel settings.",
+    "removeHistory": "This also deletes the rule’s delivery history.",
+    "historyHint": "Latest 100 deliveries, one per channel. Sent does not mean read. If errors persist, check the rule’s channels and run a test.",
+    "errorsOnly": "With errors only",
+    "deliveryStatus": {
+      "sent": "Sent",
+      "delivered": "Delivered",
+      "failed": "Failed",
+      "pending": "Pending"
+    },
+    "recovered": "Recovered",
+    "down": "Down"
   },
   "debugFiles": {
     "title": "Debug files",
@@ -1070,5 +1220,33 @@
     "title": "Welcome to Erivo Lite",
     "description": "Create your administrator account. Only invited users can join after setup.",
     "create": "Create administrator"
+  },
+  "shell": {
+    "skip": "Skip to content",
+    "globalPlaceholder": "Find an organization, page or action…",
+    "move": "Navigate",
+    "select": "Select"
+  },
+  "onboarding": {
+    "invitedLogin": "Sign in with the email address that received the invitation.",
+    "codeHint": "Enter the six-digit code from your authenticator app.",
+    "verify": "Verify and sign in",
+    "credentials": "Check your email address and password, then try again.",
+    "rateLimit": "Too many sign-in attempts. Wait a few minutes before trying again.",
+    "registerIntro": "Create an Erivo account to set up your organization and connect your first application.",
+    "accountConflict": "If you already have an account, sign in. Otherwise, try a different email address.",
+    "invalidInvite": "Check that your email matches the invitation. If the link has expired, ask for a new one.",
+    "signInAgain": "Your account was created. Sign in to continue.",
+    "orgIntro": "An organization brings your team and projects together. Create one, then open Projects to connect an app. Joining a team? Follow its invitation link.",
+    "firstProject": "Create a project for your app. You’ll get a DSN and a code sample to send your first event.",
+    "createProject": "Name your app or service. Choose a platform for a matching SDK example.",
+    "slugHint": "Used in URLs. Use 1–63 lowercase letters (a–z), digits or hyphens. Start with a letter or digit.",
+    "slugConflict": "This slug is already in use. Try another, such as checkout-api.",
+    "chooseLater": "Choose later",
+    "projectDenied": "Ask an organization owner or manager to create the project.",
+    "sdkIntro": "Already using the Sentry SDK? Replace its DSN. To test delivery, run the example below with its unique message.",
+    "dsn": "Project DSN",
+    "run": "Run this example in your app",
+    "paused": "No test message found. Automatic checks paused."
   }
 }

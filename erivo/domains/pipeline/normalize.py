@@ -83,6 +83,8 @@ def normalize(
     entry: Entry,
     payload: bytes | None = None,
     scrubber: Scrubber | None = None,
+    *,
+    grouping: str = "default",
 ) -> Normalized:
     raw = payload if payload is not None else entry.payload
     event = msgspec.json.decode(raw, type=RawEvent)
@@ -129,7 +131,7 @@ def normalize(
         event_id=UUID(entry.event_id),
         received=received,
         timestamp=timestamp(event.timestamp, received),
-        group=fingerprint(data),
+        group=fingerprint(data, grouping=grouping),
         level=str(event.level or "error")[:32],
         platform=str(event.platform or "other")[:64],
         release=event.release,

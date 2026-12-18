@@ -1,33 +1,49 @@
-import { Fragment } from "react";
+import { useEffect, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
+import { CloseCircleIcon } from "@solar-icons/react/linear/close-circle";
 import { OrgSwitcher } from "@/blocks/org-switcher";
+import { LanguageSwitch } from "@/components/language-switch";
+import { ThemeSwitch } from "@/components/theme-switch";
 import { Logo } from "@/components/logo";
 import { NavGroup } from "@/components/nav-group";
 import type { SidebarNavGroup } from "@/components/app-shared";
-import {
-	Sidebar,
-	SidebarContent,
-	SidebarHeader,
-	SidebarSeparator,
-} from "@/shared/ui/sidebar";
+import { Button } from "@/shared/ui/button";
+import { Sidebar, SidebarContent, SidebarHeader, useSidebar } from "@/shared/ui/sidebar";
 
-export function AppSidebar({ org, pathname, navGroups }: { org?: string; pathname?: string; navGroups: SidebarNavGroup[] }) {
+export function AppSidebar({ org, pathname, navGroups, projectSwitcher }: {
+	org?: string;
+	pathname?: string;
+	navGroups: SidebarNavGroup[];
+	projectSwitcher?: ReactNode;
+}) {
+	const { t } = useTranslation();
+	const { isMobile, setOpenMobile } = useSidebar();
+	useEffect(() => { setOpenMobile(false); }, [pathname, setOpenMobile]);
+
 	return (
 		<Sidebar collapsible="icon" variant="sidebar">
-			<SidebarHeader className="gap-1 p-2">
-				<Link to={org ? `/o/${org}/overview` : "/"} className="flex h-9 items-center px-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
-					<Logo className="h-[18px] w-auto group-data-[collapsible=icon]:hidden" />
-					<img src="/brand/erivo-icon-white.svg" width={26} height={26} alt="Erivo" className="hidden invert group-data-[collapsible=icon]:block dark:invert-0" />
-				</Link>
-				{org && <OrgSwitcher org={org} pathname={pathname} />}
+			<SidebarHeader className="gap-0 px-2 pt-0 pb-2">
+				<div className="flex h-(--header-height) items-center justify-between px-2 group-data-[collapsible=icon]:justify-center">
+					<Link to={org ? `/o/${org}/overview` : "/"} onClick={() => setOpenMobile(false)}>
+						<Logo className="h-4 w-auto group-data-[collapsible=icon]:hidden" />
+						<img src="/brand/erivo-icon-white.svg" width={26} height={26} alt="Erivo" className="hidden invert group-data-[collapsible=icon]:block dark:invert-0" />
+					</Link>
+					{isMobile && <Button variant="ghost" size="icon" aria-label={t("common.close")} onClick={() => setOpenMobile(false)}><CloseCircleIcon /></Button>}
+				</div>
+				{org && <div className="rounded-lg border border-sidebar-border bg-background group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:bg-transparent"><OrgSwitcher org={org} pathname={pathname} /></div>}
 			</SidebarHeader>
-			<SidebarContent className="gap-0 pb-4">
-				{navGroups.map((group, index) => (
-					<Fragment key={group.label || index}>
-						{index > 0 && <SidebarSeparator className="mx-4 my-1 hidden group-data-[collapsible=icon]:block" />}
-						<NavGroup {...group} pathname={pathname} />
-					</Fragment>
-				))}
+			<SidebarContent className="overscroll-contain pb-3 [scrollbar-width:thin]">
+				<nav aria-label={t("nav.navigation")}>
+					{navGroups.map((group) => (
+						<NavGroup key={group.label} {...group} pathname={pathname} switcher={group.project ? projectSwitcher : null} />
+					))}
+				</nav>
+				{isMobile && <div className="mt-auto flex items-center gap-1 border-t px-4 pt-2 text-xs text-muted-foreground">
+					<span className="mr-auto">{t("nav.preferences")}</span>
+					<LanguageSwitch />
+					<ThemeSwitch />
+				</div>}
 			</SidebarContent>
 		</Sidebar>
 	);

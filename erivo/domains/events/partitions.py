@@ -1,16 +1,16 @@
 import re
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, exists, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.core.sql import is_sqlite
-from erivo.domains.alerts.models import AlertDelivery, NotificationOutbox
+from erivo.domains.alerts.models import AlertDelivery, NotificationOutbox, NotificationTrigger
 from erivo.domains.events.models import Attachment, Event, EventReceipt
 from erivo.domains.events.storage import LocalStorage, S3Storage
-from erivo.domains.issues.models import Issue, IssueStatBucket
+from erivo.domains.issues.models import Issue, IssueOccurrence, IssueStatBucket
 from erivo.domains.outcomes.models import Outcome
 from erivo.domains.projects.models import Project
 from erivo.domains.telemetry.models import (
@@ -20,6 +20,7 @@ from erivo.domains.telemetry.models import (
     ProfileRecord,
     ReplaySegment,
     Session,
+    SessionAggregate,
     Transaction,
     UserReport,
 )
@@ -102,16 +103,29 @@ class PartitionManager:
         )
         cutoff = now - timedelta(days=days)
         issue_cutoff = now - timedelta(days=max(days, self._settings.ISSUE_RETENTION_DAYS))
+        await session.execute(
+            delete(NotificationTrigger)
+            .where(
+                exists().where(
+                    NotificationOutbox.id == NotificationTrigger.outbox_id,
+                    NotificationOutbox.project_id.in_(projects),
+                    NotificationOutbox.created_at < cutoff,
+                )
+            )
+            .execution_options(synchronize_session=False)
+        )
         for model in (
             LogRecord,
             CheckIn,
             Session,
+            SessionAggregate,
             ProfileRecord,
             Transaction,
             UserReport,
             MetricPoint,
             ReplaySegment,
             EventReceipt,
+            IssueOccurrence,
             Event,
         ):
             await session.execute(
@@ -135,6 +149,9 @@ class PartitionManager:
                 Issue.project_id.in_(projects),
                 Issue.last_seen < issue_cutoff,
                 ~select(Event.issue_id).where(Event.issue_id == Issue.id).exists(),
+                ~select(IssueOccurrence.issue_id)
+                .where(IssueOccurrence.issue_id == Issue.id)
+                .exists(),
             )
         )
         stream_cutoff = f"{int(cutoff.timestamp() * 1000)}-0"

@@ -1960,6 +1960,10 @@ export interface components {
             status?: ("unresolved" | "resolved" | "ignored") | null;
             /** Assignedto */
             assignedTo?: string | null;
+            /** Resolveinnextrelease */
+            resolveInNextRelease?: boolean;
+            /** Ignoreuntil */
+            ignoreUntil?: string | null;
         };
         /** IssuedTokenOut */
         IssuedTokenOut: {
@@ -2220,6 +2224,20 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** PerformanceInsight */
+        PerformanceInsight: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "n_plus_one" | "slow_sql";
+            /** Query */
+            query: string;
+            /** Spanids */
+            spanIds: string[];
+            /** Durationms */
+            durationMs: number;
+        };
         /** ProfileOut */
         ProfileOut: {
             /**
@@ -2373,6 +2391,23 @@ export interface components {
             /** Datereleased */
             dateReleased?: string | null;
         };
+        /** ReleaseDetailOut */
+        ReleaseDetailOut: {
+            /** Version */
+            version: string;
+            /** Ref */
+            ref: string | null;
+            /**
+             * Datecreated
+             * Format: date-time
+             */
+            dateCreated: string;
+            /** Datereleased */
+            dateReleased: string | null;
+            /** Projects */
+            projects: components["schemas"]["erivo__domains__releases__schemas__ProjectRefOut"][];
+            health: components["schemas"]["ReleaseHealthOut"] | null;
+        };
         /** ReleaseFileOut */
         ReleaseFileOut: {
             /** Id */
@@ -2387,6 +2422,23 @@ export interface components {
             };
             /** Dist */
             dist: string;
+        };
+        /** ReleaseHealthOut */
+        ReleaseHealthOut: {
+            /** Sessions */
+            sessions: number;
+            /** Users */
+            users: number;
+            /** Errors */
+            errors: number;
+            /** Aggregatesessions */
+            aggregateSessions: number;
+            /** Aggregatecrashed */
+            aggregateCrashed: number;
+            /** Crashfreesessions */
+            crashFreeSessions: number | null;
+            /** Crashfreeusers */
+            crashFreeUsers: number | null;
         };
         /** ReleaseOut */
         ReleaseOut: {
@@ -2465,7 +2517,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "new_issue" | "regression" | "event_frequency" | "metric";
+            kind: "new_issue" | "regression" | "event_frequency" | "metric" | "uptime";
             /** Filters */
             filters?: {
                 [key: string]: unknown;
@@ -2632,6 +2684,10 @@ export interface components {
             tags: {
                 [key: string]: unknown;
             };
+            /** Project Slug */
+            project_slug: string;
+            /** Project Name */
+            project_name: string;
         };
         /** TransactionDetailOut */
         TransactionDetailOut: {
@@ -2683,6 +2739,8 @@ export interface components {
             payload: {
                 [key: string]: unknown;
             };
+            /** Insights */
+            insights?: components["schemas"]["PerformanceInsight"][];
         };
         /** TransactionOut */
         TransactionOut: {
@@ -5392,7 +5450,9 @@ export interface operations {
     };
     releases_get_release_3954806987: {
         parameters: {
-            query?: never;
+            query?: {
+                project?: string | null;
+            };
             header?: never;
             path: {
                 org: string;
@@ -5408,7 +5468,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReleaseOut"];
+                    "application/json": components["schemas"]["ReleaseDetailOut"];
                 };
             };
             /** @description Validation Error */
@@ -6131,7 +6191,9 @@ export interface operations {
     };
     telemetry_get_trace_2968414424: {
         parameters: {
-            query?: never;
+            query?: {
+                scope?: "project" | "organization";
+            };
             header?: never;
             path: {
                 org: string;

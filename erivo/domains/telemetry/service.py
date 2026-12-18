@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -10,6 +11,7 @@ from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.issues.access import IssueAccess
 from erivo.domains.organizations.access import OrganizationAccess
 from erivo.domains.projects.access import ProjectAccess
+from erivo.domains.telemetry.detectors import detect_performance_insights
 from erivo.domains.telemetry.models import (
     CheckIn,
     LogRecord,
@@ -25,6 +27,10 @@ from erivo.domains.telemetry.schemas import (
     ReplayDetailOut,
     ReplaySegmentOut,
     ReplaySummaryOut,
+    TraceDetailOut,
+    TraceScope,
+    TraceTransactionOut,
+    TransactionDetailOut,
 )
 from erivo.domains.telemetry.statistics import StatisticsRepository
 
@@ -69,14 +75,19 @@ class TelemetryService:
         organization_ref: str,
         project_ref: str,
         transaction_id: UUID,
-    ) -> Transaction | None:
+    ) -> TransactionDetailOut | None:
         async with self._database.session() as session:
             project = await ProjectAccess(session).require(
                 user,
                 organization_ref,
                 project_ref,
             )
-            return await TelemetryRepository(session).transaction(project.id, transaction_id)
+            row = await TelemetryRepository(session).transaction(project.id, transaction_id)
+        if row is None:
+            return None
+        detail = TransactionDetailOut.model_validate(row)
+        detail.insights = await asyncio.to_thread(detect_performance_insights, row.spans)
+        return detail
 
     async def trace(
         self,
@@ -84,24 +95,40 @@ class TelemetryService:
         organization_ref: str,
         project_ref: str,
         trace_id: UUID,
-    ) -> dict[str, object]:
+        scope: TraceScope = "project",
+    ) -> TraceDetailOut:
         async with self._database.session() as session:
             project = await ProjectAccess(session).require(
                 user,
                 organization_ref,
                 project_ref,
             )
-            rows = await TelemetryRepository(session).trace(project.id, trace_id)
+            # Erivo grants project read access through organization membership.
+            rows = await TelemetryRepository(session).trace(
+                project.organization_id,
+                trace_id,
+                project_id=None if scope == "organization" else project.id,
+            )
         if not rows:
             raise not_found()
-        starts = [row.started_at for row in rows]
-        ends = [row.started_at + timedelta(milliseconds=row.duration_ms or 0) for row in rows]
-        return {
-            "trace_id": trace_id,
-            "transaction_count": len(rows),
-            "total_duration_ms": int((max(ends) - min(starts)).total_seconds() * 1000),
-            "transactions": rows,
-        }
+
+        transactions: list[TraceTransactionOut] = []
+        earliest: datetime = rows[0]["started_at"]
+        latest = earliest
+        for row in rows:
+            transaction = TraceTransactionOut.model_validate(row)
+            transactions.append(transaction)
+            started = transaction.started_at
+            finished: datetime | None = row["finished_at"]
+            if finished is None:
+                finished = started + timedelta(milliseconds=transaction.duration_ms or 0)
+            latest = max(latest, started, finished)
+        return TraceDetailOut(
+            trace_id=trace_id,
+            transaction_count=len(transactions),
+            total_duration_ms=(latest - earliest) // timedelta(milliseconds=1),
+            transactions=transactions,
+        )
 
     async def transaction_summary(
         self,

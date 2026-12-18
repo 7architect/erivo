@@ -1,8 +1,10 @@
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from erivo.domains.telemetry.detectors import PerformanceInsight
 
 
 class TransactionOut(BaseModel):
@@ -28,6 +30,7 @@ class TransactionDetailOut(TransactionOut):
     parent_span_id: str | None = Field(alias="parentSpanId")
     spans: list[dict[str, Any]]
     payload: dict[str, Any]
+    insights: list[PerformanceInsight] = Field(default_factory=list[PerformanceInsight])
 
 
 class LogOut(BaseModel):
@@ -66,6 +69,9 @@ class UserReportOut(BaseModel):
     timestamp: datetime
 
 
+type TraceScope = Literal["project", "organization"]
+
+
 class TraceTransactionOut(BaseModel):
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
@@ -80,6 +86,8 @@ class TraceTransactionOut(BaseModel):
     duration_ms: int | None = Field(alias="durationMs")
     spans: list[dict[str, Any]]
     tags: dict[str, Any]
+    project_slug: str
+    project_name: str
 
 
 class TraceDetailOut(BaseModel):

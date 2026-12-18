@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useParams } from "react-router";
 import { transactionQuery } from "@/entities/transaction";
@@ -14,11 +15,16 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { useFormatters } from "@/shared/hooks/use-formatters";
 
+import { SqlInsights } from "./sql-insights";
+
 export function TransactionDetailPage() {
 	const { org = "", project = "", transactionId = "" } = useParams();
 	const { t } = useTranslation();
 	const format = useFormatters();
 	const { params, apply } = useUrlFilters();
+	const waterfall = useRef<HTMLDivElement>(null);
+	const selected = params.get("span");
+	const selectSpan = (span: string | null) => apply({ span }, true);
 	const { data, isPending, error } = useQuery(transactionQuery(org, project, transactionId));
 
 	return (
@@ -49,7 +55,7 @@ export function TransactionDetailPage() {
 						</Card>
 						<Card size="sm">
 							<CardHeader><CardTitle className="text-sm text-muted-foreground">{t("transactions.release")}</CardTitle></CardHeader>
-							<CardContent>{data.release ? <Link className="hover:underline" to={`/o/${org}/releases/${encodeURIComponent(data.release)}`}>{data.release}</Link> : "—"}</CardContent>
+							<CardContent>{data.release ? <Link className="hover:underline" to={`/o/${org}/releases/${encodeURIComponent(data.release)}?${new URLSearchParams({ project })}`}>{data.release}</Link> : "—"}</CardContent>
 						</Card>
 					</div>
 					<Tabs defaultValue="spans">
@@ -58,7 +64,17 @@ export function TransactionDetailPage() {
 							<TabsTrigger value="tags">{t("transactions.tags")}</TabsTrigger>
 							<TabsTrigger value="raw">{t("transactions.payload")}</TabsTrigger>
 						</TabsList>
-						<TabsContent value="spans"><TraceViewer transactions={[data]} service={project} selected={params.get("span")} onSelect={(span) => apply({ span }, true)} /></TabsContent>
+						<TabsContent value="spans" className="min-w-0 space-y-4">
+							{!!data.insights?.length && (
+								<SqlInsights insights={data.insights} selected={selected} onInspect={(span) => {
+									selectSpan(span);
+									waterfall.current?.scrollIntoView({ block: "start" });
+								}} />
+							)}
+							<div ref={waterfall} className="scroll-mt-16">
+								<TraceViewer transactions={[data]} service={project} selected={selected} onSelect={selectSpan} />
+							</div>
+						</TabsContent>
 						<TabsContent value="tags"><JsonView value={data.tags} /></TabsContent>
 						<TabsContent value="raw"><JsonView value={data.payload} /></TabsContent>
 					</Tabs>
