@@ -1,0 +1,21 @@
+services:
+  edge:
+    image: ${TRAEFIK_IMAGE:?Set TRAEFIK_IMAGE to the Traefik 3 release image}
+    command: [--configFile=/etc/traefik/traefik.yaml]
+    restart: unless-stopped
+    ports:
+      - '${EDGE_BIND_IP:-0.0.0.0}:${EDGE_PORT:-443}:8443'
+    volumes:
+      - ./traefik.yaml:/etc/traefik/traefik.yaml:ro
+      - type: bind
+        source: ${EDGE_CONFIG_DIR:?Set EDGE_CONFIG_DIR to the dynamic configuration directory}
+        target: /etc/traefik/dynamic
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${EDGE_CERTS_DIR:?Set EDGE_CERTS_DIR to the TLS certificate directory}
+        target: /etc/traefik/tls
+        read_only: true
+        bind:
+          create_host_path: false

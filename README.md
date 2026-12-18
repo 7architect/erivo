@@ -83,11 +83,12 @@ The OpenAPI reference is at `http://localhost:8000/docs`.
 
 ## What you can do
 
-- Triage issues as they arrive. Erivo groups events by fingerprint and reopens resolved issues on regression. Inspect stack frames, source, breadcrumbs, and user reports. Save searches, assign issues, or update them in bulk. Live updates use `/api/stream/{org}/`.
-- Follow a request through a trace waterfall and look up its logs by trace or span ID. Track p50, p95, p99, and error rates. Explore counters, gauges, and distributions on personal or shared dashboards.
-- Watch session recordings in the rrweb player, inspect sampled profiles in a flame graph, and schedule HTTP uptime checks with check-in history.
-- Route new issues, regressions, and threshold alerts to email, Slack, Telegram, or signed webhooks. Ownership rules can assign new issues automatically. Delivery history includes retries and errors.
-- Upload source maps and native debug files. Releases can show suspect commits from GitHub and GitLab. Configure organization roles, project keys, and scoped API tokens for teams and automation.
+- Triage incoming errors individually or in bulk. Set priority, assign a person or team, snooze by time or impact, and resolve in a release or commit. Inspect grouping rules, fingerprints and sample events; split merged groups when their history is attributable.
+- Open **Analysis** for affected users, changes over time, similar issues, and GitHub or GitLab suspect commits. [Local investigations](docs/ai.md) work without an external model. Import a supported subset of CODEOWNERS after reviewing the proposed assignments.
+- Follow a trace across accessible projects, including errors, logs, transactions and spans. Query errors, logs, transactions or metrics in **Discover**, compare time windows and save queries. Track performance issues and p95 regressions.
+- Watch masked rrweb recordings, explore sampled profiles and profile chunks, compare release health and record deployments. Upload source maps and native debug files.
+- Monitor scheduled jobs and uptime. Configure alert conditions, escalation and recovery, and deliver notifications through email, Slack, Telegram, webhooks, Jira Cloud, Linear or PagerDuty.
+- Restrict private projects to teams, review administrative changes in the audit log and configure [OIDC, SAML and SCIM](docs/sso.md). Live updates use `/api/stream/{org}/`.
 
 Issue search supports terms such as these, alongside project, environment, and time filters.
 
@@ -166,10 +167,10 @@ In this profile comparison, `pg_duckdb` sped up the heavy `GROUP BY` by about 1.
 
 ## Compatibility and deployment
 
-- The Sentry management API is partial. Teams API and session or release health screens are missing, and `stats_v2` is incomplete. Replay and profiling cover recordings and sampled profiles. Continuous profiling is unavailable.
+- The Sentry management API is partial. Teams, Discover and release health use Erivo contracts. `stats_v2` is incomplete. Profile chunks are supported, not all native trace formats.
 - The repo has Python and JavaScript examples and envelope fixtures. Go and Java SDKs still need CI coverage with real SDKs. Native symbolication has been tested with ELF. PDB, PE, and Breakpad still need tests with real files.
 - Project retention affects cleanup. Test policy changes on a backup. Inspect orphaned attachments with `python -m erivo.domains.events.garbage` before using its deletion mode.
-- SSO, SAML, SCIM, audit logs, marketplace integrations, and a verified high-availability setup are unavailable. MCP uses a single token. OAuth and hosted multi-tenant MCP are pending.
+- The [multi-node deployment](deploy/ha/README.md) and [scale check](docs/scale.md) cover application replicas, not automatic failover of PostgreSQL or Valkey. MCP uses a single token. OAuth and hosted multi-tenant MCP are pending.
 - Before a public deployment, put Erivo behind a TLS reverse proxy, rotate secrets, restrict egress, verify SSRF protections, and load-test your setup.
 
 [Verification and open limitations](docs/architecture.md#проверка-и-открытые-ограничения)
