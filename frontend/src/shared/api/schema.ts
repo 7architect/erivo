@@ -2121,6 +2121,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/0/projects/{org}/{project}/autofix/kubernetes/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Autofix Cluster */
+        get: operations["autofix_autofix_cluster_1267831315"];
+        /** Connect Autofix Cluster */
+        put: operations["autofix_connect_autofix_cluster_1267831315"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/0/organizations/{org}/issues/{issue_id}/investigations/": {
         parameters: {
             query?: never;
@@ -3869,6 +3887,38 @@ export interface components {
             count: number;
             /** Window */
             window: number;
+        };
+        /** KubernetesIn */
+        KubernetesIn: {
+            /** Namespace */
+            namespace: string;
+            /**
+             * Kubeconfig
+             * Format: password
+             */
+            kubeconfig: string;
+        };
+        /** KubernetesOut */
+        KubernetesOut: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unconfigured" | "checking" | "ready" | "failed";
+            /**
+             * Namespace
+             * @default
+             */
+            namespace: string;
+            /**
+             * Service Account
+             * @default
+             */
+            service_account: string;
+            /** Reason */
+            reason?: string | null;
+            /** Can Manage */
+            can_manage: boolean;
         };
         /** LinkInput */
         LinkInput: {
@@ -10756,6 +10806,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AutoFixRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    autofix_autofix_cluster_1267831315: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KubernetesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    autofix_connect_autofix_cluster_1267831315: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KubernetesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KubernetesOut"];
                 };
             };
             /** @description Validation Error */

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { canEnable, initialSettings, settingsPayload } from "../src/pages/project-settings/autofix-form.ts";
 import { isActiveRun, pullRequestLink } from "../src/pages/issue-detail/autofix-run.ts";
+import { connectionReason, readConfig, responseReason, validConfigSize, validNamespace } from "../src/pages/project-settings/kubernetes-form.ts";
 
 const settings = {
 	version: 4, provider: "openai", model: "model-name", mode: "analyze", consent: true,
@@ -41,5 +42,43 @@ test("only direct HTTPS links to GitHub pull requests are rendered", () => {
 		"https://github.com/owner/../pull/1", "https://github.com.evil/owner/repo/pull/1",
 		"https://github.com/org/repo/issues/1", "http://github.com/org/repo/pull/1", href + "?redirect=1"]) {
 		assert.equal(pullRequestLink(link), null);
+	}
+});
+
+test("Kubernetes jobs require a dedicated DNS namespace", () => {
+	for (const ns of ["erivo-autofix", "jobs-1", "a", "x".repeat(63)]) {
+		assert.equal(validNamespace(ns), true);
+	}
+	for (const ns of ["", "default", "kube-system", "A", "a_b", "a.b", "a b", "-x", "x-", "x".repeat(64)]) {
+		assert.equal(validNamespace(ns), false);
+	}
+});
+
+test("reject empty and oversized Kubernetes files before reading their content", async () => {
+	assert.equal(validConfigSize(64 * 1024), true);
+	for (const size of [0, 64 * 1024 + 1]) {
+		let read = false;
+		const file = { size, arrayBuffer() { read = true; } };
+		assert.equal(await readConfig(file), null);
+		assert.equal(read, false);
+	}
+});
+
+test("read UTF-8 YAML and JSON verbatim and discard binary or unreadable files", async () => {
+	for (const text of ["kind: Config\n", '{"kind":"Config"}', "x".repeat(64 * 1024)]) {
+		assert.equal(await readConfig(new File([text], "test.yaml")), text);
+	}
+	for (const value of ["  \n", "binary\0data", Uint8Array.of(0xff)]) {
+		assert.equal(await readConfig(new File([value], "test.yaml")), null);
+	}
+	assert.equal(await readConfig({ size: 32, arrayBuffer() { throw new Error("private"); } }), null);
+});
+
+test("Kubernetes errors expose only known public reason codes", () => {
+	assert.equal(responseReason({ code: "invalid_kubeconfig", detail: "sensitive data" }), "invalid_kubeconfig");
+	assert.equal(connectionReason("kubernetes_owner_conflict"), "kubernetes_owner_conflict");
+	for (const value of [null, 404, "invalid_kubeconfig: credentials", "__proto__", { code: "untrusted message" }]) {
+		assert.equal(connectionReason(value), "unknown");
+		assert.equal(responseReason(value), "unknown");
 	}
 });

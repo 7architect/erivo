@@ -17,6 +17,7 @@ from erivo.core.settings import Settings
 from erivo.core.valkey import create_valkey
 from erivo.domains.alerts.service import AlertService
 from erivo.domains.audit.service import AuditService
+from erivo.domains.autofix.clusters import AutoFixClusters
 from erivo.domains.autofix.gateway import Gateway
 from erivo.domains.autofix.github import GitHubApp
 from erivo.domains.autofix.queue import AutoFixQueue
@@ -132,6 +133,7 @@ class AppProvider(Provider):
             settings.AUTOFIX_GITHUB_BINDINGS,
         )
 
+    autofix_clusters = provide(AutoFixClusters)
     autofix_queue = provide(AutoFixQueue)
     autofix_gateway = provide(Gateway)
     autofix_service = provide(AutoFixService)

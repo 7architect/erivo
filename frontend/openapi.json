@@ -9987,6 +9987,116 @@
         }
       }
     },
+    "/api/0/projects/{org}/{project}/autofix/kubernetes/": {
+      "get": {
+        "tags": [
+          "autofix"
+        ],
+        "summary": "Autofix Cluster",
+        "operationId": "autofix_autofix_cluster_1267831315",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KubernetesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "autofix"
+        ],
+        "summary": "Connect Autofix Cluster",
+        "operationId": "autofix_connect_autofix_cluster_1267831315",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Org"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KubernetesIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KubernetesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/0/organizations/{org}/issues/{issue_id}/investigations/": {
       "get": {
         "tags": [
@@ -16048,6 +16158,77 @@
           "window"
         ],
         "title": "KeyRateLimitOut"
+      },
+      "KubernetesIn": {
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+            "title": "Namespace"
+          },
+          "kubeconfig": {
+            "type": "string",
+            "maxLength": 65536,
+            "minLength": 1,
+            "format": "password",
+            "title": "Kubeconfig",
+            "writeOnly": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "namespace",
+          "kubeconfig"
+        ],
+        "title": "KubernetesIn"
+      },
+      "KubernetesOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "unconfigured",
+              "checking",
+              "ready",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "namespace": {
+            "type": "string",
+            "title": "Namespace",
+            "default": ""
+          },
+          "service_account": {
+            "type": "string",
+            "title": "Service Account",
+            "default": ""
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "can_manage": {
+            "type": "boolean",
+            "title": "Can Manage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "can_manage"
+        ],
+        "title": "KubernetesOut"
       },
       "LinkInput": {
         "properties": {

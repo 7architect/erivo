@@ -2,7 +2,8 @@
 
 import asyncio
 import hashlib
-from contextlib import suppress
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager, suppress
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -28,6 +29,7 @@ from erivo.domains.autofix.runtime import (
 )
 from erivo.domains.autofix.settings import AutoFixSettingsService, RuntimeConfig
 
+type BackendFactory = Callable[[int], AbstractAsyncContextManager[ExecutionBackend]]
 type Phase = Literal["agent", "checks"]
 POLL_SECONDS = 3
 PHASE_TIMEOUT = timedelta(minutes=10)
@@ -58,7 +60,7 @@ class AutoFixService:
         self._box = box
         self._github = github
 
-    async def batch(self, backend: ExecutionBackend) -> None:
+    async def batch(self, backend_for: BackendFactory) -> None:
         remaining = self._settings.AUTOFIX_BATCH_LIMIT
         while remaining > 0:
             # Claim only work we can start immediately. Waiting for another wave can
@@ -69,7 +71,14 @@ class AutoFixService:
             remaining -= len(runs)
             async with asyncio.TaskGroup() as group:
                 for run in runs:
-                    group.create_task(self.process(run, backend))
+                    group.create_task(self._project_run(run, backend_for))
+
+    async def _project_run(self, run: AutoFixRun, backend_for: BackendFactory) -> None:
+        try:
+            async with backend_for(run.project_id) as backend:
+                await self.process(run, backend)
+        except ExecutionError as exc:
+            await self._queue.finish(run, "failed", reason=exc.reason, retryable=exc.retryable)
 
     async def process(self, run: AutoFixRun, backend: ExecutionBackend) -> None:
         # Cancellation of the scheduler leaves the checkpoint and Job intact for reclaim.

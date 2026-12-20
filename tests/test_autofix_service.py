@@ -1,6 +1,7 @@
 """Real queue, event, configuration and gateway. Only the jobs and GitHub are simulated."""
 
 import asyncio
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from unittest.mock import create_autospec
 from uuid import uuid4
@@ -129,7 +130,7 @@ async def test_full_service(resources, scenario):
                     await session.execute(
                         update(AutoFixRun).values(due_at=now - timedelta(seconds=1))
                     )
-            await service.batch(jobs)
+            await service.batch(lambda _: nullcontext(jobs))
     finally:
         await container.close()
     run = await queue.current(run_id)
@@ -146,7 +147,7 @@ async def test_full_service(resources, scenario):
         github.publish.assert_not_awaited()
 
 
-async def test_scheduler_uses_selected_backend_and_stops(monkeypatch):
+async def test_scheduler_uses_selected_backend_and_stops():
     from contextlib import asynccontextmanager
 
     from erivo.core.settings import Settings
@@ -166,20 +167,28 @@ async def test_scheduler_uses_selected_backend_and_stops(monkeypatch):
     )
     stop = asyncio.Event()
     backend = object()
+    from types import SimpleNamespace
 
     @asynccontextmanager
-    async def fake_backend(config, ca_file):
+    async def fake_backend(project, config):
         assert config.namespace == "erivo-autofix"
         assert config.gateway_url == settings.AUTOFIX_GATEWAY_URL
-        assert ca_file == settings.AUTOFIX_CA_FILE
+        assert project == 42
         yield backend
 
     service = create_autospec(AutoFixService, instance=True)
-    service.batch.side_effect = lambda _: stop.set()
-    monkeypatch.setattr(autofix, "kubernetes_backend", fake_backend)
+
+    async def batch(backend_for):
+        async with backend_for(42) as current:
+            assert current is backend
+            stop.set()
+
+    service.batch.side_effect = batch
     async with asyncio.timeout(2):
-        await autofix.schedule_autofix(service, settings, stop)
-    service.batch.assert_awaited_once_with(backend)
+        await autofix.schedule_autofix(
+            service, settings, stop, SimpleNamespace(backend=fake_backend)
+        )
+    service.batch.assert_awaited_once()
 
 
 def test_scheduler_rejects_unsafe_default_secret():

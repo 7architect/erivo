@@ -4,7 +4,8 @@ import asyncio
 import hashlib
 import math
 import ssl
-from collections.abc import AsyncGenerator
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from erivo.adapters.autofix.identity import verify_service_account
 from erivo.domains.autofix.runtime import (
     ExecutionError,
     ExecutionRef,
@@ -233,10 +235,36 @@ def _parse(response: httpx.Response, namespace: str, name: str, digest: str) -> 
 
 
 class KubernetesBackend:
-    def __init__(self, config: KubernetesConfig, client: httpx.AsyncClient) -> None:
+    def __init__(
+        self,
+        config: KubernetesConfig,
+        client: httpx.AsyncClient,
+        *,
+        issue_token: Callable[[], Awaitable[str]] | None = None,
+    ) -> None:
+        self._issue_token = issue_token
+        self._credential = ""
+        self._refresh_at = 0.0
         self._config = config
         self._client = client
         self._jobs = f"{config.api_url}/apis/batch/v1/namespaces/{config.namespace}/jobs"
+
+    async def _service_token(self) -> str:
+        if self._issue_token is not None:
+            # The issuer checks the namespace owner and authenticates the new
+            # worker token before returning it. Renew before its 10 minute expiry.
+            if time.monotonic() >= self._refresh_at:
+                self._credential = await self._issue_token()
+                self._refresh_at = time.monotonic() + 480
+            return self._credential
+        try:
+            token = (await asyncio.to_thread(Path(self._config.token_file).read_text)).strip()
+        except (OSError, UnicodeError):
+            raise ExecutionError("kubernetes_credentials") from None
+        if not token or token != self._credential:
+            await verify_service_account(self._client, token, api_url=self._config.api_url)
+            self._credential = token
+        return token
 
     async def _request(
         self,
@@ -244,13 +272,7 @@ class KubernetesBackend:
         name: str = "",
         body: dict[str, Any] | None = None,
     ) -> httpx.Response:
-        # Read on every call to pick up projected service account token rotation.
-        try:
-            token = (await asyncio.to_thread(Path(self._config.token_file).read_text)).strip()
-        except (OSError, UnicodeError):
-            raise ExecutionError("kubernetes_credentials") from None
-        if not token or not token.isascii() or not token.isprintable():
-            raise ExecutionError("kubernetes_credentials")
+        token = await self._service_token()
         try:
             response = await self._client.request(
                 method,

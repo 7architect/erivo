@@ -1,0 +1,49 @@
+# Optional RBAC example for a dedicated sandbox cluster only.
+# Erivo never loads this file. An existing authorized ServiceAccount needs no setup.
+# Replace erivo-autofix-sandbox with the exact generated target namespace.
+# This ClusterRole deliberately has no binding. Do NOT grant in a shared cluster
+# without independent admission controls and careful administrator review.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: erivo-autofix-bootstrap-example
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    resourceNames: ["erivo-autofix-sandbox"]
+    verbs: ["get"]
+  # Kubernetes RBAC cannot restrict ordinary create requests by object name.
+  - apiGroups: [""]
+    resources: ["namespaces", "serviceaccounts", "resourcequotas", "limitranges"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    resourceNames: ["erivo-autofix-runner", "erivo-autofix-worker"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["resourcequotas", "limitranges"]
+    resourceNames: ["erivo-autofix"]
+    verbs: ["get"]
+  # TokenRequest is a named subresource, unlike general create requests.
+  - apiGroups: [""]
+    resources: ["serviceaccounts/token"]
+    resourceNames: ["erivo-autofix-worker"]
+    verbs: ["create"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    resourceNames: ["erivo-autofix-worker"]
+    verbs: ["get"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["create"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    resourceNames: ["erivo-autofix-runner"]
+    verbs: ["get"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["create"]
+  # Required to grant the namespaced worker role without bind or escalate.
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "create", "delete"]

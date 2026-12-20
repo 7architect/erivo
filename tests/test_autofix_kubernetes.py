@@ -24,6 +24,34 @@ AGENT = "registry.local:5000/images/agent@sha256:" + "a" * 64
 CHECKS = "checks@sha256:" + "b" * 64
 
 
+def reviewed(handle):
+    def wrapped(request):
+        if request.url.path.endswith("/selfsubjectreviews"):
+            assert request.headers["authorization"] in {
+                "Bearer worker-credential",
+                "Bearer rotated",
+            }
+            return httpx.Response(
+                201,
+                json={
+                    "status": {
+                        "userInfo": {
+                            "username": "system:serviceaccount:default:worker",
+                            "uid": "id",
+                            "groups": [
+                                "system:authenticated",
+                                "system:serviceaccounts",
+                                "system:serviceaccounts:default",
+                            ],
+                        }
+                    }
+                },
+            )
+        return handle(request)
+
+    return httpx.MockTransport(wrapped)
+
+
 @pytest.fixture
 def config(tmp_path: Path) -> KubernetesConfig:
     path = tmp_path / "auth"
@@ -70,7 +98,7 @@ async def test_create_and_recover_after_timeout(config, spec, phase, image):
         assert request.url.path == f"{path}/{name}"
         return httpx.Response(200, json=job)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+    async with httpx.AsyncClient(transport=reviewed(handle)) as client:
         backend = KubernetesBackend(config, client)
         ref = await backend.ensure(spec)
         assert ref == await backend.ensure(spec)
@@ -132,7 +160,7 @@ async def test_observe_lifecycle_and_delete_by_uid(config, spec):
             return httpx.Response(202)
         return httpx.Response(200, json=job)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+    async with httpx.AsyncClient(transport=reviewed(handle)) as client:
         backend = KubernetesBackend(config, client)
         ref = await backend.ensure(spec)
         await asyncio.to_thread(Path(config.token_file).write_text, "rotated")
@@ -171,9 +199,7 @@ async def test_errors_do_not_disclose_credentials_or_create_duplicate_jobs(confi
         assert request.url.host == "kubernetes.default.svc"
         return httpx.Response(code, headers={"Location": "https://elsewhere"}, text="secret")
 
-    async with httpx.AsyncClient(
-        transport=httpx.MockTransport(handle), follow_redirects=True
-    ) as client:
+    async with httpx.AsyncClient(transport=reviewed(handle), follow_redirects=True) as client:
         backend = KubernetesBackend(config, client)
         with pytest.raises(ExecutionError) as err:
             await backend.ensure(spec)
@@ -226,5 +252,26 @@ async def test_operator_profile_limits(config, spec):
         data["metadata"]["uid"] = "created"
         return httpx.Response(201, json=data)
 
-    async with httpx.AsyncClient(transport=httpx.MockTransport(create)) as client:
+    async with httpx.AsyncClient(transport=reviewed(create)) as client:
         await KubernetesBackend(config, client).ensure(spec)
+
+
+async def test_no_job_with_personal_token(config, spec):
+    def personal(request):
+        assert request.url.path.endswith("/selfsubjectreviews")
+        return httpx.Response(
+            201,
+            json={
+                "status": {
+                    "userInfo": {
+                        "username": "admin",
+                        "uid": "id",
+                        "groups": ["system:masters", "system:authenticated"],
+                    }
+                }
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(personal)) as client:
+        with pytest.raises(ExecutionError, match="service_account_required"):
+            await KubernetesBackend(config, client).ensure(spec)

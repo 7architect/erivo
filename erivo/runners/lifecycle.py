@@ -12,6 +12,7 @@ from erivo.core.db import Database
 from erivo.core.health import report_health
 from erivo.core.settings import Settings
 from erivo.domains.alerts.service import AlertService
+from erivo.domains.autofix.clusters import AutoFixClusters
 from erivo.domains.autofix.service import AutoFixService
 from erivo.domains.cron.service import CronService
 from erivo.domains.events.partitions import PartitionManager
@@ -90,10 +91,18 @@ async def _start_autofix(
 ) -> None:
     role = settings.SERVER_ROLE
     lite = settings.lite
+    if role in ("api", "all"):
+        supervisor.start((await container.get(AutoFixClusters)).watch(stop), "autofix-smoke")
     if settings.AUTOFIX_GATEWAY_URL and (role in ("beat", "all") or (lite and role == "api")):
         runtime_config(settings)
         supervisor.start(
-            schedule_autofix(await container.get(AutoFixService), settings, stop), "autofix"
+            schedule_autofix(
+                await container.get(AutoFixService),
+                settings,
+                stop,
+                await container.get(AutoFixClusters),
+            ),
+            "autofix",
         )
 
 

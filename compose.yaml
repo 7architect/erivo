@@ -95,6 +95,7 @@ services:
     environment:
       <<: *env
       SERVER_ROLE: api
+      AUTOFIX_GATEWAY_URL:
       AUTOFIX_GITHUB_BINDINGS:
       AUTOFIX_PROFILES:
     ports:

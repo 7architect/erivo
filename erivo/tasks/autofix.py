@@ -3,8 +3,9 @@
 import asyncio
 import logging
 
-from erivo.adapters.autofix.kubernetes import ContainerProfile, KubernetesConfig, kubernetes_backend
+from erivo.adapters.autofix.kubernetes import ContainerProfile, KubernetesConfig
 from erivo.core.settings import Settings
+from erivo.domains.autofix.clusters import AutoFixClusters
 from erivo.domains.autofix.service import AutoFixService
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,7 @@ def runtime_config(settings: Settings) -> KubernetesConfig:
 
 
 async def schedule_autofix(
-    service: AutoFixService, settings: Settings, stop: asyncio.Event
+    service: AutoFixService, settings: Settings, stop: asyncio.Event, clusters: AutoFixClusters
 ) -> None:
     config = runtime_config(settings)
     interval = settings.AUTOFIX_INTERVAL_MINUTES * 60
@@ -36,8 +37,7 @@ async def schedule_autofix(
     while not stop.is_set():
         next_tick = loop.time() + interval
         try:
-            async with kubernetes_backend(config, settings.AUTOFIX_CA_FILE) as backend:
-                await service.batch(backend)
+            await service.batch(lambda project_id: clusters.backend(project_id, config))
         except Exception as exc:
             logger.error("autofix_batch_failed type=%s", type(exc).__name__)
         try:

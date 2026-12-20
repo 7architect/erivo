@@ -1720,6 +1720,39 @@
     "busy": "Atualizando o agrupamento. Tente novamente em alguns segundos."
   },
   "autofix": {
+    "cluster": {
+      "title": "Conexão com o Kubernetes",
+      "status": {
+        "unconfigured": "Sem conexão",
+        "checking": "Verificando conexão…",
+        "ready": "Pronto",
+        "failed": "Falha na verificação"
+      },
+      "namespace": "Namespace",
+      "account": "Conta de serviço",
+      "file": "Arquivo kubeconfig",
+      "format": "YAML ou JSON de até 64 KiB com um token de conta de serviço incorporado.",
+      "dedicated": "Escolha um namespace exclusivo. O Erivo vai prepará-lo e executar uma tarefa de teste.",
+      "warning": "A conexão cancelará as tarefas do AutoFix na fila e em execução e recarregará as configurações do AutoFix do projeto. Salve suas alterações primeiro.",
+      "invalidSize": "Escolha um arquivo não vazio de até 64 KiB.",
+      "connect": "Conectar",
+      "reconnect": "Reconectar",
+      "reason": {
+        "invalid_kubeconfig": "Verifique o arquivo kubeconfig, o contexto atual e as configurações de TLS.",
+        "service_account_required": "Use um kubeconfig com um token de conta de serviço do Kubernetes.",
+        "kubernetes_denied": "O Kubernetes negou o acesso. Verifique as permissões da conta de serviço e as políticas de admissão.",
+        "kubernetes_unavailable": "O Kubernetes está indisponível. Verifique o endereço da API e tente novamente.",
+        "kubernetes_owner_conflict": "O namespace ou um de seus recursos pertence a outra instalação. Escolha um nome disponível.",
+        "kubernetes_config_drift": "Os recursos existentes diferem da configuração esperada. Revise-os antes de reconectar.",
+        "kubernetes_invalid_namespace": "Use até 63 letras minúsculas, dígitos ou hifens internos. O nome default e o prefixo kube- não são permitidos.",
+        "autofix_unavailable": "O AutoFix está indisponível. Verifique a configuração do servidor.",
+        "kubernetes_rejected": "O Kubernetes rejeitou a configuração. Verifique as políticas do cluster.",
+        "smoke_failed": "A tarefa de teste falhou. Verifique os eventos da tarefa e do pod no namespace.",
+        "smoke_timeout": "O tempo limite da tarefa de teste expirou. Verifique a capacidade do cluster e o acesso à imagem.",
+        "kubernetes_worker_identity": "O Kubernetes retornou uma identidade inesperada para o worker. Verifique a conta de serviço.",
+        "unknown": "Não foi possível verificar a conexão. Confira as configurações e tente novamente."
+      }
+    },
     "title": "AutoFix",
     "revokes": "Ao salvar as configurações do AutoFix, as tarefas deste projeto na fila ou em execução serão canceladas.",
     "repository": "Repositório do GitHub ou GitLab",

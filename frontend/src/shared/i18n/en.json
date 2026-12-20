@@ -1720,6 +1720,39 @@
     "busy": "Grouping is being updated. Try again in a few seconds."
   },
   "autofix": {
+    "cluster": {
+      "title": "Kubernetes connection",
+      "status": {
+        "unconfigured": "Not connected",
+        "checking": "Checking connection…",
+        "ready": "Ready",
+        "failed": "Check failed"
+      },
+      "namespace": "Namespace",
+      "account": "Service account",
+      "file": "Kubeconfig file",
+      "format": "YAML or JSON up to 64 KiB with an embedded service account token.",
+      "dedicated": "Choose a dedicated namespace. Erivo will provision it and run a test job.",
+      "warning": "Connecting cancels queued and running AutoFix jobs and reloads the project’s AutoFix settings. Save your edits first.",
+      "invalidSize": "Choose a nonempty file up to 64 KiB.",
+      "connect": "Connect",
+      "reconnect": "Reconnect",
+      "reason": {
+        "invalid_kubeconfig": "Check the kubeconfig file, current context and TLS settings.",
+        "service_account_required": "Use a kubeconfig with a Kubernetes service account token.",
+        "kubernetes_denied": "Kubernetes denied access. Check the service account permissions and admission policies.",
+        "kubernetes_unavailable": "Kubernetes is unavailable. Check the API endpoint and try again.",
+        "kubernetes_owner_conflict": "This namespace or one of its resources belongs to another deployment. Choose an unused name.",
+        "kubernetes_config_drift": "The existing resources differ from the expected configuration. Review them before reconnecting.",
+        "kubernetes_invalid_namespace": "Use up to 63 lowercase letters, digits or internal hyphens. Avoid default and names starting with kube-.",
+        "autofix_unavailable": "AutoFix is unavailable. Check the server configuration.",
+        "kubernetes_rejected": "Kubernetes rejected the setup. Check the cluster policies.",
+        "smoke_failed": "The test job failed. Check the job and pod events in the namespace.",
+        "smoke_timeout": "The test job timed out. Check cluster capacity and image access.",
+        "kubernetes_worker_identity": "Kubernetes returned an unexpected worker identity. Check the service account.",
+        "unknown": "Could not verify the connection. Check the configuration and try again."
+      }
+    },
     "title": "AutoFix",
     "revokes": "Saving AutoFix settings cancels queued and running jobs for this project.",
     "repository": "GitHub or GitLab repository",

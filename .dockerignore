@@ -19,6 +19,8 @@ design
 landing
 docs
 deploy
+!deploy/autofix/
+!deploy/autofix/*.yaml
 frontend/.env*
 **/node_modules
 **/.env.*

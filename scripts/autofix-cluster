@@ -30,6 +30,11 @@ if (("${#tls[@]}")); then
     fi
     echo 'Warning: server certificate verification disabled for this dev invocation.' >&2
 fi
+subject=$(kube auth whoami -o jsonpath='{.status.userInfo.username}')
+if [[ ! "$subject" =~ ^system:serviceaccount:[a-z0-9-]+:[a-z0-9.-]+$ ]]; then
+    echo 'AutoFix requires Kubernetes ServiceAccount credentials' >&2
+    exit 1
+fi
 if [[ "$action" != probe ]]; then
     owner=$(kube get namespace "$ns" --ignore-not-found -o 'jsonpath={.metadata.labels.app\.kubernetes\.io/managed-by}')
     if [[ "$owner" != erivo-autofix ]]; then

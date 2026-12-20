@@ -2,11 +2,34 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, Text, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from erivo.core.db import Base
 from erivo.core.types import bigint_pk_type, json_type, uuid_type
+
+
+class AutoFixCluster(Base):
+    __tablename__ = "autofix_clusters"
+    __table_args__ = (
+        CheckConstraint("status IN ('checking', 'ready', 'failed')", name="autofix_cluster_status"),
+        Index("autofix_cluster_poll", "status", "last_polled_at", "updated_at"),
+    )
+
+    project_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True
+    )
+    namespace: Mapped[str] = mapped_column(Text)
+    service_account: Mapped[str] = mapped_column(Text)
+    encrypted_credentials: Mapped[str] = mapped_column(Text)
+    smoke_id: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_polled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    def __repr__(self) -> str:
+        return f"AutoFixCluster(project_id={self.project_id}, status={self.status!r})"
 
 
 class AutoFixConfig(Base):

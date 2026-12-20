@@ -1720,6 +1720,39 @@
     "busy": "Mise à jour du regroupement en cours. Réessayez dans quelques secondes."
   },
   "autofix": {
+    "cluster": {
+      "title": "Connexion à Kubernetes",
+      "status": {
+        "unconfigured": "Non connecté",
+        "checking": "Vérification de la connexion…",
+        "ready": "Prêt",
+        "failed": "Échec de la vérification"
+      },
+      "namespace": "Espace de noms",
+      "account": "Compte de service",
+      "file": "Fichier kubeconfig",
+      "format": "YAML ou JSON de 64 Kio maximum avec un jeton de compte de service intégré.",
+      "dedicated": "Choisissez un espace de noms dédié. Erivo le préparera et lancera une tâche de test.",
+      "warning": "La connexion annulera les tâches AutoFix en attente et en cours et rechargera les paramètres AutoFix du projet. Enregistrez d’abord vos modifications.",
+      "invalidSize": "Choisissez un fichier non vide de 64 Kio maximum.",
+      "connect": "Connecter",
+      "reconnect": "Reconnecter",
+      "reason": {
+        "invalid_kubeconfig": "Vérifiez le fichier kubeconfig, le contexte actuel et les paramètres TLS.",
+        "service_account_required": "Utilisez un fichier kubeconfig contenant le jeton d’un compte de service Kubernetes.",
+        "kubernetes_denied": "Kubernetes a refusé l’accès. Vérifiez les autorisations du compte de service et les règles d’admission.",
+        "kubernetes_unavailable": "Kubernetes est indisponible. Vérifiez l’adresse de l’API et réessayez.",
+        "kubernetes_owner_conflict": "Cet espace de noms ou l’une de ses ressources appartient à une autre installation. Choisissez un nom libre.",
+        "kubernetes_config_drift": "Les ressources existantes diffèrent de la configuration prévue. Vérifiez-les avant de vous reconnecter.",
+        "kubernetes_invalid_namespace": "Utilisez jusqu’à 63 lettres minuscules, chiffres ou traits d’union internes. Le nom default et le préfixe kube- sont interdits.",
+        "autofix_unavailable": "AutoFix est indisponible. Vérifiez la configuration du serveur.",
+        "kubernetes_rejected": "Kubernetes a refusé la configuration. Vérifiez les règles du cluster.",
+        "smoke_failed": "La tâche de test a échoué. Consultez les événements de la tâche et du pod dans cet espace de noms.",
+        "smoke_timeout": "Le délai de la tâche de test a expiré. Vérifiez la capacité du cluster et l’accès à l’image.",
+        "kubernetes_worker_identity": "Kubernetes a renvoyé une identité de worker inattendue. Vérifiez le compte de service.",
+        "unknown": "Impossible de vérifier la connexion. Vérifiez la configuration et réessayez."
+      }
+    },
     "title": "AutoFix",
     "revokes": "L’enregistrement des paramètres AutoFix annule les tâches en attente et en cours de ce projet.",
     "repository": "Dépôt GitHub ou GitLab",

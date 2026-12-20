@@ -16,6 +16,7 @@ import { Input } from "@/shared/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/shared/ui/native-select";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { canEnable, initialSettings, settingsPayload } from "./autofix-form";
+import { KubernetesConnection } from "./kubernetes-connection";
 
 const endpoint = "/api/0/projects/{org}/{project}/autofix/";
 const modes = ["disabled", "analyze", "draft_pr"] as const;
@@ -44,6 +45,7 @@ export function AutoFixSettings(props: Props) {
 				{query.isPending && <Skeleton className="h-32" />}
 				<ErrorAlert error={query.error} />
 				{query.error && <Button variant="outline" onClick={() => query.refetch()}>{t("common.retry")}</Button>}
+				{query.data && !query.error && <KubernetesConnection org={props.org} project={props.data.slug} />}
 				{query.data && !query.error && (
 					<SettingsForm {...props} settings={query.data} reload={() => query.refetch()}
 						key={JSON.stringify([query.data.version, query.data.mode, props.data.settings.repository, props.data.settings.scrub])} />

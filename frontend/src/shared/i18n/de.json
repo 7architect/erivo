@@ -1720,6 +1720,39 @@
     "busy": "Die Gruppierung wird aktualisiert. Versuche es in ein paar Sekunden erneut."
   },
   "autofix": {
+    "cluster": {
+      "title": "Kubernetes-Verbindung",
+      "status": {
+        "unconfigured": "Nicht verbunden",
+        "checking": "Verbindung wird geprüft…",
+        "ready": "Bereit",
+        "failed": "Prüfung fehlgeschlagen"
+      },
+      "namespace": "Namespace",
+      "account": "Dienstkonto",
+      "file": "Kubeconfig-Datei",
+      "format": "YAML oder JSON mit eingebettetem Dienstkonto-Token, maximal 64 KiB.",
+      "dedicated": "Wähle einen eigenen Namespace. Erivo richtet ihn ein und startet einen Testjob.",
+      "warning": "Beim Verbinden werden wartende und laufende AutoFix-Jobs abgebrochen und die AutoFix-Projekteinstellungen neu geladen. Speichere zuerst deine Änderungen.",
+      "invalidSize": "Wähle eine nicht leere Datei mit maximal 64 KiB.",
+      "connect": "Verbinden",
+      "reconnect": "Erneut verbinden",
+      "reason": {
+        "invalid_kubeconfig": "Prüfe die Kubeconfig-Datei, den aktuellen Kontext und die TLS-Einstellungen.",
+        "service_account_required": "Verwende eine Kubeconfig-Datei mit dem Token eines Kubernetes-Dienstkontos.",
+        "kubernetes_denied": "Kubernetes hat den Zugriff verweigert. Prüfe die Berechtigungen des Dienstkontos und die Zulassungsrichtlinien.",
+        "kubernetes_unavailable": "Kubernetes ist nicht erreichbar. Prüfe die API-Adresse und versuche es erneut.",
+        "kubernetes_owner_conflict": "Dieser Namespace oder eine seiner Ressourcen gehört zu einer anderen Installation. Wähle einen freien Namen.",
+        "kubernetes_config_drift": "Die vorhandenen Ressourcen weichen von der erwarteten Konfiguration ab. Prüfe sie vor dem erneuten Verbinden.",
+        "kubernetes_invalid_namespace": "Verwende bis zu 63 Kleinbuchstaben, Ziffern oder innenliegende Bindestriche. Der Name default und das Präfix kube- sind unzulässig.",
+        "autofix_unavailable": "AutoFix ist nicht verfügbar. Prüfe die Serverkonfiguration.",
+        "kubernetes_rejected": "Kubernetes hat die Einrichtung abgelehnt. Prüfe die Cluster-Richtlinien.",
+        "smoke_failed": "Der Testjob ist fehlgeschlagen. Prüfe die Job- und Pod-Ereignisse im Namespace.",
+        "smoke_timeout": "Zeitüberschreitung beim Testjob. Prüfe die Cluster-Kapazität und den Zugriff auf das Image.",
+        "kubernetes_worker_identity": "Kubernetes hat eine unerwartete Worker-Identität zurückgegeben. Prüfe das Dienstkonto.",
+        "unknown": "Die Verbindung konnte nicht geprüft werden. Prüfe die Konfiguration und versuche es erneut."
+      }
+    },
     "title": "AutoFix",
     "revokes": "Beim Speichern der AutoFix-Einstellungen werden alle wartenden und laufenden Jobs dieses Projekts abgebrochen.",
     "repository": "GitHub- oder GitLab-Repository",

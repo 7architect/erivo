@@ -7,7 +7,7 @@ from sqlalchemy import and_, case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.core.sql import insert_for, is_sqlite
-from erivo.domains.autofix.models import AutoFixConfig, AutoFixRun
+from erivo.domains.autofix.models import AutoFixCluster, AutoFixConfig, AutoFixRun
 from erivo.domains.events.models import Event
 from erivo.domains.issues.models import Issue
 from erivo.domains.projects.models import Project
@@ -180,7 +180,15 @@ class AutoFixRepository:
                 AutoFixRun.id,
             ),
         )
-        due = (AutoFixRun.status.in_(ACTIVE), AutoFixRun.due_at <= now)
+        checking = (
+            select(AutoFixCluster.project_id)
+            .where(
+                AutoFixCluster.project_id == AutoFixRun.project_id,
+                AutoFixCluster.status == "checking",
+            )
+            .exists()
+        )
+        due = (AutoFixRun.status.in_(ACTIVE), AutoFixRun.due_at <= now, ~checking)
         ordered = select(AutoFixRun.id, rank.label("position")).join(Issue).where(*due).subquery()
         query = (
             self._runs()

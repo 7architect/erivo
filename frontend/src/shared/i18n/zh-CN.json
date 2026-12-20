@@ -1720,6 +1720,39 @@
     "busy": "正在更新分组，请几秒后重试。"
   },
   "autofix": {
+    "cluster": {
+      "title": "Kubernetes 连接",
+      "status": {
+        "unconfigured": "未连接",
+        "checking": "正在检查连接…",
+        "ready": "已就绪",
+        "failed": "检查失败"
+      },
+      "namespace": "命名空间",
+      "account": "服务账号",
+      "file": "kubeconfig 文件",
+      "format": "请使用内含服务账号令牌的 YAML 或 JSON 文件，大小不超过 64 KiB。",
+      "dedicated": "请选择专用命名空间。Erivo 将配置该命名空间并运行测试任务。",
+      "warning": "连接会取消排队中和运行中的 AutoFix 任务，并重新加载该项目的 AutoFix 设置。请先保存更改。",
+      "invalidSize": "请选择非空文件，大小不超过 64 KiB。",
+      "connect": "连接",
+      "reconnect": "重新连接",
+      "reason": {
+        "invalid_kubeconfig": "请检查 kubeconfig 文件、当前上下文和 TLS 设置。",
+        "service_account_required": "请使用包含 Kubernetes 服务账号令牌的 kubeconfig 文件。",
+        "kubernetes_denied": "Kubernetes 拒绝了访问。请检查服务账号权限和准入策略。",
+        "kubernetes_unavailable": "Kubernetes 不可用。请检查 API 地址后重试。",
+        "kubernetes_owner_conflict": "该命名空间或其中的资源属于其他部署。请选择未使用的名称。",
+        "kubernetes_config_drift": "现有资源与预期配置不符，请先检查再重新连接。",
+        "kubernetes_invalid_namespace": "名称最多包含 63 个小写英文字母、数字或非首尾连字符。不能使用 default 或以 kube- 开头的名称。",
+        "autofix_unavailable": "AutoFix 不可用。请检查服务器配置。",
+        "kubernetes_rejected": "Kubernetes 拒绝了配置。请检查集群策略。",
+        "smoke_failed": "测试任务失败。请检查命名空间中的任务和 Pod 事件。",
+        "smoke_timeout": "测试任务超时。请检查集群容量和镜像访问权限。",
+        "kubernetes_worker_identity": "Kubernetes 返回的工作进程身份与预期不符。请检查服务账号。",
+        "unknown": "无法验证连接。请检查配置后重试。"
+      }
+    },
     "title": "AutoFix",
     "revokes": "保存 AutoFix 设置会取消此项目中正在排队和运行的任务。",
     "repository": "GitHub 或 GitLab 仓库",

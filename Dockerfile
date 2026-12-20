@@ -20,6 +20,7 @@ RUN groupadd -g 10001 app && useradd -u 10001 -g app -m app && mkdir -p /data /a
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY --chown=app:app erivo erivo
+COPY --chown=app:app deploy/autofix/*.yaml deploy/autofix/
 COPY --chown=app:app migrations migrations
 COPY --chown=app:app scripts scripts
 COPY --from=frontend /src/frontend/dist /app/erivo/static
