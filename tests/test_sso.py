@@ -81,8 +81,8 @@ def other_signing_material():
 def signed_saml(signing_material, request_id, *, sign_response=False, **override):
     key, cert = signing_material
     now = datetime.now(UTC)
-    at = now.isoformat(timespec="seconds")
-    expiry = override.get("expiry", (now + timedelta(minutes=3)).isoformat())
+    at = now.isoformat(timespec="seconds").replace("+00:00", "Z")
+    expiry = override.get("expiry", (now + timedelta(minutes=3)).isoformat().replace("+00:00", "Z"))
     root = etree.fromstring(
         f"""
       <samlp:Response xmlns:samlp="{NS_PROTOCOL}" xmlns:saml="{NS_ASSERTION}"
@@ -105,13 +105,19 @@ def signed_saml(signing_material, request_id, *, sign_response=False, **override
               <saml:Audience>{override.get("audience", ACS)}</saml:Audience>
             </saml:AudienceRestriction>
           </saml:Conditions>
-          <saml:AuthnStatement AuthnInstant="{at}"/>
+          <saml:AuthnStatement AuthnInstant="{at}">
+            <saml:AuthnContext>
+              <saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef>
+            </saml:AuthnContext>
+          </saml:AuthnStatement>
         </saml:Assertion>
       </samlp:Response>
     """.encode()
     )
     assertion = root.find(f"{{{NS_ASSERTION}}}Assertion")
     target = root if sign_response else assertion
+    # XML DSig belongs immediately after the Issuer in the SAML schema.
+    target.insert(1, etree.Element(DSIG + "Signature", Id="placeholder"))
     signer = XMLSigner(c14n_algorithm="http://www.w3.org/2001/10/xml-exc-c14n#")
     signed = signer.sign(target, key=key, cert=cert, reference_uri=target.get("ID"))
     if sign_response:

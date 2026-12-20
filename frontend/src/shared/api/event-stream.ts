@@ -1,3 +1,4 @@
+import { EventSourceParserStream } from "eventsource-parser/stream";
 import { apiBaseUrl } from "@/shared/api/client";
 import { getToken } from "@/shared/api/token";
 
@@ -26,32 +27,18 @@ export async function openEventStream(
 	}
 	onOpen?.();
 
-	const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-	let buffer = "";
-	let event = "message";
-	let data: string[] = [];
-
-	while (true) {
-		const { value, done } = await reader.read();
-		if (done) {
-			return;
+	const reader = response.body
+		.pipeThrough(new TextDecoderStream())
+		.pipeThrough(new EventSourceParserStream())
+		.getReader();
+	try {
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) return;
+			onEvent({ event: value.event || "message", data: value.data });
 		}
-		buffer += value;
-		const lines = buffer.split("\n");
-		buffer = lines.pop() ?? "";
-		for (const raw of lines) {
-			const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-			if (line === "") {
-				if (data.length > 0) {
-					onEvent({ event, data: data.join("\n") });
-				}
-				event = "message";
-				data = [];
-			} else if (line.startsWith("event:")) {
-				event = line.slice(6).trim();
-			} else if (line.startsWith("data:")) {
-				data.push(line.slice(5).trimStart());
-			}
-		}
+	} finally {
+		await reader.cancel().catch(() => undefined);
+		reader.releaseLock();
 	}
 }

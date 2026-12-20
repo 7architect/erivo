@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next";
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { UIEvent } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 
 import {
   Select,
@@ -434,17 +435,21 @@ const LogsBody = ({
   onLineSelect?: (id: string) => void;
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [scrollTop, setScrollTop] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
   const previousCount = useRef(visible.length);
 
-  const totalHeight = visible.length * rowHeight;
-  const startIndex = Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN);
-  const endIndex = Math.min(
-    visible.length,
-    Math.ceil((scrollTop + viewportHeight) / rowHeight) + OVERSCAN
-  );
-  const rows = visible.slice(startIndex, endIndex);
+  const virtualizer = useVirtualizer({
+    count: visible.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => rowHeight,
+    getItemKey: (index) => visible[index].id,
+    overscan: OVERSCAN,
+    initialRect: { width: 0, height: viewportHeight },
+  });
+  useLayoutEffect(() => {
+    virtualizer.measure();
+  }, [rowHeight, virtualizer]);
+  const rows = virtualizer.getVirtualItems();
 
   const scrollToBottom = useCallback(() => {
     const node = scrollRef.current;
@@ -452,7 +457,6 @@ const LogsBody = ({
       return;
     }
     node.scrollTop = node.scrollHeight;
-    setScrollTop(node.scrollTop);
     setPendingCount(0);
   }, []);
 
@@ -472,7 +476,6 @@ const LogsBody = ({
 
   const handleScroll = (event: UIEvent<HTMLDivElement>) => {
     const node = event.currentTarget;
-    setScrollTop(node.scrollTop);
     const atBottom =
       node.scrollHeight - node.scrollTop - node.clientHeight < rowHeight;
     if (atBottom) {
@@ -505,18 +508,19 @@ const LogsBody = ({
         {visible.length === 0 ? (
           <LogsEmpty filtered={Boolean(query) || levelsFiltered} />
         ) : (
-          <div style={{ height: totalHeight, position: "relative" }}>
+          <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
             <div
               style={{
                 left: 0,
                 position: "absolute",
                 right: 0,
-                top: startIndex * rowHeight,
+                top: rows[0]?.start ?? 0,
               }}
             >
-              {rows.map((line) => (
-                <LogRow key={line.id} line={line} rowHeight={rowHeight} onSelect={onLineSelect ? () => onLineSelect(line.id) : undefined} />
-              ))}
+              {rows.map(({ index, key }) => {
+                const line = visible[index];
+                return <LogRow key={key} line={line} rowHeight={rowHeight} onSelect={onLineSelect ? () => onLineSelect(line.id) : undefined} />;
+              })}
             </div>
           </div>
         )}
