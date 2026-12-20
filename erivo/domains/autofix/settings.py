@@ -175,10 +175,7 @@ class AutoFixSettingsService:
         async with self._database.transaction() as session:
             project = await ProjectAccess(session).require(user, org, project_ref, write=True)
             repository = AutoFixRepository(session)
-            config = await repository.config(project.id, lock=True)
-            if config is None:
-                config = AutoFixConfig(project_id=project.id, version=0, options={})
-                session.add(config)
+            config = await repository.config_for_update(project.id)
             result = self._save(project, config, body)
             await repository.revoke(project.id)
             AuditRepository(session).record(

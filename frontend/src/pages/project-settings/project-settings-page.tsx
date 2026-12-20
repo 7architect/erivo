@@ -20,18 +20,13 @@ import { Label } from "@/shared/ui/label";
 import { asRecord } from "@/shared/lib/records";
 import { AutoFixSettings } from "./autofix-settings";
 import { rulesSchema } from "./grouping-rules";
+import { repositoryFields, repositoryPayload } from "./repository-form";
 import { RuleList } from "./rule-list";
 
 const schema = rulesSchema.extend({
 	name: z.string().trim().min(1),
 	platform: z.string().trim(),
-	repositoryUrl: z.string().trim().refine(url => !url || (
-		/^https:\/\/(github\.com\/[\w.-]+|gitlab\.com(?:\/[\w.-]+)+)\/[\w.-]+\/?$/i.test(url)
-		&& !url.split("/").some(part => part === "." || part === "..")
-	)),
-	branch: z.string().trim().max(200).refine(value => !value || (
-		/^[\w.-]+(?:\/[\w.-]+)*$/.test(value) && !value.includes("..") && value !== "."
-	)),
+	...repositoryFields,
 	retention_days: z.number().int().min(1).max(3650).nullable(),
 	is_active: z.boolean(),
 	grouping: z.enum(["default", "stack_message"]),
@@ -86,6 +81,9 @@ function ProjectSettingsForm({ org, data }: { org: string; data: Project }) {
 	const { dirtyFields, isDirty, errors } = form.formState;
 
 	const repoChanged = dirtyFields.repositoryUrl || dirtyFields.branch;
+	const rulesChanged = rulesAvailable && (
+		dirtyFields.grouping || dirtyFields.stacktrace_rules || dirtyFields.fingerprint_rules
+	);
 	const save = useMutation({
 		mutationFn: (values: FormValues) =>
 			projectApi.update(org, project, {
@@ -93,13 +91,10 @@ function ProjectSettingsForm({ org, data }: { org: string; data: Project }) {
 				platform: dirtyFields.platform ? values.platform || null : undefined,
 				retention_days: dirtyFields.retention_days ? values.retention_days : undefined,
 				is_active: dirtyFields.is_active ? values.is_active : undefined,
-				settings: repoChanged || (rulesAvailable && (dirtyFields.grouping || dirtyFields.stacktrace_rules || dirtyFields.fingerprint_rules)) ? {
+				settings: repoChanged || rulesChanged ? {
 					...data.settings,
 					...(repoChanged && {
-						repository: values.repositoryUrl ? {
-							provider: new URL(values.repositoryUrl).hostname === "github.com" ? "github" : "gitlab",
-							url: values.repositoryUrl, branch: values.branch || "main",
-						} : undefined,
+						repository: repositoryPayload(values.repositoryUrl, values.branch),
 					}),
 					...(dirtyFields.grouping && { grouping: values.grouping }),
 					...(dirtyFields.stacktrace_rules && { stacktrace_rules: values.stacktrace_rules }),

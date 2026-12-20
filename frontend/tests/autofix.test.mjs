@@ -1,18 +1,44 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canEnable, initialSettings, settingsPayload } from "../src/pages/project-settings/autofix-form.ts";
+import {
+	repositoryFields,
+	repositoryPayload,
+} from "../src/pages/project-settings/repository-form.ts";
+import {
+	canEnable,
+	initialSettings,
+	settingsPayload,
+} from "../src/pages/project-settings/autofix-form.ts";
 import { isActiveRun, pullRequestLink } from "../src/pages/issue-detail/autofix-run.ts";
-import { connectionReason, readConfig, responseReason, validConfigSize, validNamespace } from "../src/pages/project-settings/kubernetes-form.ts";
+import {
+	connectionReason,
+	readConfig,
+	responseReason,
+	validConfigSize,
+	validNamespace,
+} from "../src/pages/project-settings/kubernetes-form.ts";
 
 const settings = {
-	version: 4, provider: "openai", model: "model-name", mode: "analyze", consent: true,
-	profile: "python-313", profiles: ["python-313"], github_bound: true, has_api_key: true,
+	version: 4,
+	provider: "openai",
+	model: "model-name",
+	mode: "analyze",
+	consent: true,
+	profile: "python-313",
+	profiles: ["python-313"],
+	github_bound: true,
+	has_api_key: true,
 };
 const values = initialSettings(settings);
 
 test("settings preserve version and distinguish keeping, rotating and removing a key", () => {
 	assert.deepEqual(settingsPayload(values, "", false), {
-		version: 4, provider: "openai", model: "model-name", mode: "analyze", consent: true, profile: "python-313",
+		version: 4,
+		provider: "openai",
+		model: "model-name",
+		mode: "analyze",
+		consent: true,
+		profile: "python-313",
 	});
 	assert.equal(settingsPayload(values, "  replacement ", false).api_key, "replacement");
 	const remove = settingsPayload({ ...values, mode: "disabled" }, "", true);
@@ -32,15 +58,23 @@ test("activation requires a ready project, binding, explicit consent, key and a 
 
 test("poll only for live attempts", () => {
 	for (const status of ["queued", "running"]) assert.equal(isActiveRun({ status }), true);
-	for (const status of ["succeeded", "failed", "cancelled"]) assert.equal(isActiveRun({ status }), false);
+	for (const status of ["succeeded", "failed", "cancelled"])
+		assert.equal(isActiveRun({ status }), false);
 });
 
 test("only direct HTTPS links to GitHub pull requests are rendered", () => {
 	const href = "https://github.com/octo-org/sample.repo/pull/42";
 	assert.deepEqual(pullRequestLink(href), { href, number: "42" });
-	for (const link of [null, "javascript:alert(1)", "https://github.com@other.site/octo/repo/pull/1",
-		"https://github.com/owner/../pull/1", "https://github.com.evil/owner/repo/pull/1",
-		"https://github.com/org/repo/issues/1", "http://github.com/org/repo/pull/1", href + "?redirect=1"]) {
+	for (const link of [
+		null,
+		"javascript:alert(1)",
+		"https://github.com@other.site/octo/repo/pull/1",
+		"https://github.com/owner/../pull/1",
+		"https://github.com.evil/owner/repo/pull/1",
+		"https://github.com/org/repo/issues/1",
+		"http://github.com/org/repo/pull/1",
+		href + "?redirect=1",
+	]) {
 		assert.equal(pullRequestLink(link), null);
 	}
 });
@@ -49,7 +83,18 @@ test("Kubernetes jobs require a dedicated DNS namespace", () => {
 	for (const ns of ["erivo-autofix", "jobs-1", "a", "x".repeat(63)]) {
 		assert.equal(validNamespace(ns), true);
 	}
-	for (const ns of ["", "default", "kube-system", "A", "a_b", "a.b", "a b", "-x", "x-", "x".repeat(64)]) {
+	for (const ns of [
+		"",
+		"default",
+		"kube-system",
+		"A",
+		"a_b",
+		"a.b",
+		"a b",
+		"-x",
+		"x-",
+		"x".repeat(64),
+	]) {
 		assert.equal(validNamespace(ns), false);
 	}
 });
@@ -58,7 +103,12 @@ test("reject empty and oversized Kubernetes files before reading their content",
 	assert.equal(validConfigSize(64 * 1024), true);
 	for (const size of [0, 64 * 1024 + 1]) {
 		let read = false;
-		const file = { size, arrayBuffer() { read = true; } };
+		const file = {
+			size,
+			arrayBuffer() {
+				read = true;
+			},
+		};
 		assert.equal(await readConfig(file), null);
 		assert.equal(read, false);
 	}
@@ -71,14 +121,53 @@ test("read UTF-8 YAML and JSON verbatim and discard binary or unreadable files",
 	for (const value of ["  \n", "binary\0data", Uint8Array.of(0xff)]) {
 		assert.equal(await readConfig(new File([value], "test.yaml")), null);
 	}
-	assert.equal(await readConfig({ size: 32, arrayBuffer() { throw new Error("private"); } }), null);
+	assert.equal(
+		await readConfig({
+			size: 32,
+			arrayBuffer() {
+				throw new Error("private");
+			},
+		}),
+		null,
+	);
 });
 
 test("Kubernetes errors expose only known public reason codes", () => {
-	assert.equal(responseReason({ code: "invalid_kubeconfig", detail: "sensitive data" }), "invalid_kubeconfig");
+	assert.equal(
+		responseReason({ code: "invalid_kubeconfig", detail: "sensitive data" }),
+		"invalid_kubeconfig",
+	);
 	assert.equal(connectionReason("kubernetes_owner_conflict"), "kubernetes_owner_conflict");
-	for (const value of [null, 404, "invalid_kubeconfig: credentials", "__proto__", { code: "untrusted message" }]) {
+	for (const value of [
+		null,
+		404,
+		"invalid_kubeconfig: credentials",
+		"__proto__",
+		{ code: "untrusted message" },
+	]) {
 		assert.equal(connectionReason(value), "unknown");
 		assert.equal(responseReason(value), "unknown");
 	}
+});
+
+test("repository form handles removal, branch defaults and nested GitLab groups", () => {
+	const github = "https://github.com/team/app";
+	const gitlab = "https://gitlab.com/team/subgroup/app";
+	assert.equal(repositoryPayload("", "main"), undefined);
+	assert.deepEqual(repositoryPayload(github, ""), {
+		provider: "github",
+		url: github,
+		branch: "main",
+	});
+	assert.deepEqual(repositoryPayload(gitlab, "release/v1"), {
+		provider: "gitlab",
+		url: gitlab,
+		branch: "release/v1",
+	});
+	assert.equal(repositoryFields.repositoryUrl.safeParse(gitlab).success, true);
+	assert.equal(
+		repositoryFields.repositoryUrl.safeParse("https://gitlab.com/team/../app").success,
+		false,
+	);
+	assert.equal(repositoryFields.branch.safeParse("../main").success, false);
 });

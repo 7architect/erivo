@@ -37,6 +37,13 @@ class AutoFixRepository:
             await ProjectRepository(self._session).lock_many([project_id])
         return await self._session.get(AutoFixConfig, project_id, populate_existing=lock)
 
+    async def config_for_update(self, project_id: int) -> AutoFixConfig:
+        config = await self.config(project_id, lock=True)
+        if config is None:
+            config = AutoFixConfig(project_id=project_id, version=0, options={})
+            self._session.add(config)
+        return config
+
     async def revoke(self, project_id: int) -> None:
         """Invalidate existing work in the transaction that changes its authorization."""
         await self._session.execute(
