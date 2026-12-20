@@ -301,6 +301,7 @@ def postgres(monkeypatch):
         monkeypatch.setenv("DATABASE_URL", url)
         config = Config("alembic.ini")
         command.upgrade(config, "head")
+        command.check(config)
         yield url
         command.downgrade(config, "e1d93ba054ca")
 
