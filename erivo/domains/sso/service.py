@@ -102,9 +102,12 @@ class SsoService:
                 self._client, flow, self._settings.OIDC_CLIENT_ID, redirect_uri, state
             )
         else:
-            flow.challenge = "_" + flow.challenge
-            url = saml.authorization_url(
-                self._settings.SAML_SSO_URL, flow.challenge, redirect_uri, state
+            url, flow.challenge = saml.authorization_url(
+                self._settings.SAML_SSO_URL,
+                flow.issuer,
+                redirect_uri,
+                state,
+                self._settings.SAML_IDP_CERT,
             )
         await self._redis.set(
             self._key(f"state:{protocol}", browser, state), flow.model_dump_json(), ex=FLOW_TTL

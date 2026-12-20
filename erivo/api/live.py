@@ -8,7 +8,7 @@ import orjson
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
 from fastapi import APIRouter, Request
 from redis.asyncio import Redis
-from starlette.responses import StreamingResponse
+from sse_starlette import EventSourceResponse, ServerSentEvent
 
 from erivo.core.db import Database
 from erivo.domains.identity.entities import AuthenticatedUser
@@ -103,32 +103,28 @@ async def stream(
     user: FromDishka[AuthenticatedUser],
     live: FromDishka[LiveService],
     organizations: FromDishka[OrganizationService],
-) -> StreamingResponse:
+) -> EventSourceResponse:
     user.require_scope("event:read", "event:write", "event:admin")
     access = await organizations.get(user, org)
     organization_id = access.organization.id
     token_hash = digest(request.headers["authorization"][7:].strip())
 
-    async def generate() -> AsyncIterator[bytes]:
+    async def generate() -> AsyncIterator[ServerSentEvent]:
         queue = live.subscribe(organization_id)
         try:
-            yield b": connected\n\n"
-            while not await request.is_disconnected():
-                try:
-                    async with asyncio.timeout(15):
-                        while True:
-                            data = await queue.get()
-                            visible = await live.visible_batch(organization_id, token_hash, data)
-                            if visible is not None:
-                                break
-                    yield b"event: batch\ndata: " + visible + b"\n\n"
-                except TimeoutError:
-                    yield b": heartbeat\n\n"
+            yield ServerSentEvent(comment="connected", sep="\n")
+            while True:
+                data = await queue.get()
+                visible = await live.visible_batch(organization_id, token_hash, data)
+                if visible is not None:
+                    yield ServerSentEvent(event="batch", data=visible.decode(), sep="\n")
         finally:
             live.unsubscribe(organization_id, queue)
 
-    return StreamingResponse(
+    return EventSourceResponse(
         generate(),
-        media_type="text/event-stream",
+        ping=15,
+        ping_message_factory=lambda: ServerSentEvent(comment="heartbeat", sep="\n"),
+        sep="\n",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

@@ -1,15 +1,17 @@
 import base64
-import zlib
 from datetime import UTC, datetime, timedelta
+from html import escape
+from urllib.parse import urlsplit
 
 import lxml.etree as etree
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import fromstring as safe_parse
-from signxml.algorithms import DigestAlgorithm, SignatureMethod
-from signxml.exceptions import SignXMLException
-from signxml.verifier import SignatureConfiguration, XMLVerifier
+from onelogin.saml2.authn_request import OneLogin_Saml2_Authn_Request
+from onelogin.saml2.errors import OneLogin_Saml2_Error, OneLogin_Saml2_ValidationError
+from onelogin.saml2.response import OneLogin_Saml2_Response
+from onelogin.saml2.settings import OneLogin_Saml2_Settings
 
 from erivo.domains.sso.protocol import invalid, subject_valid, with_query
 from erivo.domains.sso.schemas import BrowserFlow
@@ -27,30 +29,37 @@ _C14N = {
     "http://www.w3.org/TR/2001/REC-xml-c14n-20010315",
     "http://www.w3.org/2006/12/xml-c14n11",
 }
-_SIGNATURE = SignatureConfiguration(
-    location="./",
-    signature_methods=frozenset({SignatureMethod.RSA_SHA256}),
-    digest_algorithms=frozenset({DigestAlgorithm.SHA256}),
-)
 
 
-def authorization_url(url: str, request_id: str, acs: str, state: str) -> str:
-    request = etree.Element(
-        _PROTOCOL + "AuthnRequest",
-        nsmap={"samlp": _PROTOCOL[1:-1], "saml": _ASSERTION[1:-1]},
-        ID=request_id,
-        Version="2.0",
-        IssueInstant=datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
-        Destination=url,
-        AssertionConsumerServiceURL=acs,
-        ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST",
+def _settings(acs: str, issuer: str, url: str, cert: str) -> OneLogin_Saml2_Settings:
+    return OneLogin_Saml2_Settings(
+        {
+            "strict": True,
+            "sp": {
+                "entityId": acs,
+                "assertionConsumerService": {"url": acs},
+                "NameIDFormat": _PERSISTENT,
+            },
+            "idp": {
+                "entityId": issuer,
+                "singleSignOnService": {"url": url},
+                "x509cert": cert,
+            },
+            "security": {
+                "requestedAuthnContext": False,
+                "wantAttributeStatement": False,
+                "rejectDeprecatedAlgorithm": True,
+            },
+        }
     )
-    etree.SubElement(request, _ASSERTION + "Issuer").text = acs
-    etree.SubElement(request, _PROTOCOL + "NameIDPolicy", Format=_PERSISTENT, AllowCreate="true")
-    compressed = zlib.compress(etree.tostring(request), wbits=-15)
+
+
+def authorization_url(url: str, issuer: str, acs: str, state: str, cert: str) -> tuple[str, str]:
+    # The toolkit interpolates the configured destination into an XML template.
+    request = OneLogin_Saml2_Authn_Request(_settings(acs, issuer, escape(url, quote=True), cert))
     return with_query(
-        url, {"SAMLRequest": base64.b64encode(compressed).decode(), "RelayState": state}
-    )
+        url, {"SAMLRequest": request.get_request(), "RelayState": state}
+    ), request.get_id()
 
 
 def _one(node: etree._Element, tag: str) -> etree._Element:
@@ -88,14 +97,20 @@ def _window(node: etree._Element, now: datetime) -> None:
             raise invalid()
 
 
-def _verified(
-    node: etree._Element, cert: x509.Certificate, parser: etree.XMLParser
-) -> etree._Element:
+def _check_signature(node: etree._Element) -> None:
+    # Preserve Erivo's narrow signature policy before handing verification to XMLSec.
     sig = _one(node, _DS + "Signature")
     signed_info = _one(sig, _DS + "SignedInfo")
     reference = _one(signed_info, _DS + "Reference")
     reference_id = node.get("ID")
-    if not reference_id or reference.get("URI") != "#" + reference_id:
+    if (
+        not reference_id
+        or reference.get("URI") != "#" + reference_id
+        or _one(signed_info, _DS + "SignatureMethod").get("Algorithm")
+        != "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
+        or _one(reference, _DS + "DigestMethod").get("Algorithm")
+        != "http://www.w3.org/2001/04/xmlenc#sha256"
+    ):
         raise invalid()
     transforms = _one(reference, _DS + "Transforms")
     algorithms = [transform.get("Algorithm") for transform in transforms]
@@ -103,15 +118,6 @@ def _verified(
         len(algorithms) == 2 and algorithms[0] == _ENVELOPED and algorithms[1] in _C14N
     ):
         raise invalid()
-    result = XMLVerifier().verify(
-        node, x509_cert=cert, parser=parser, id_attribute="ID", expect_config=_SIGNATURE
-    )
-    if isinstance(result, list):
-        raise invalid()
-    signed = result.signed_xml
-    if signed is None or signed.tag != node.tag or signed.get("ID") != reference_id:
-        raise invalid()
-    return signed
 
 
 def _check_ids(root: etree._Element) -> None:
@@ -211,15 +217,26 @@ def verify_response(encoded: str, flow: BrowserFlow, acs: str, pinned_pem: str) 
             or key.key_size < 2048
         ):
             raise invalid()
-        if root.find(_DS + "Signature") is not None:
-            signed_root = _verified(root, cert, parser)
-            _check_response(signed_root, flow, acs, now)
-            assertion = _one(signed_root, _ASSERTION + "Assertion")
-        else:
-            assertion = _verified(assertion, cert, parser)
+        signed = [node for node in (root, assertion) if node.find(_DS + "Signature") is not None]
+        if not signed:
+            raise invalid()
+        for node in signed:
+            _check_signature(node)
+        # OneLogin validates signature references, the SAML schema and the SP-initiated
+        # response. The expected origin comes from configuration, never request headers.
+        response = OneLogin_Saml2_Response(_settings(acs, flow.issuer, acs, pinned_pem), encoded)
+        parsed = urlsplit(acs)
+        if not response.is_valid(
+            {"https": "on", "http_host": parsed.netloc, "script_name": parsed.path},
+            request_id=flow.challenge,
+        ):
+            raise invalid()
+        # The toolkit permits broader clock drift/subject confirmations than Erivo.
+        # Keep our existing stricter whitelists, exact destination and time policy.
         return _subject(assertion, flow, acs, now)
     except (
-        SignXMLException,
+        OneLogin_Saml2_Error,
+        OneLogin_Saml2_ValidationError,
         DefusedXmlException,
         SyntaxError,
         etree.LxmlError,

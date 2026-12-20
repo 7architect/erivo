@@ -4,9 +4,12 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import groupby, pairwise
-from typing import Literal, cast
+from typing import ClassVar, Literal, cast
 
 from pydantic import BaseModel, Field
+from sqlglot import TokenType
+from sqlglot.dialects.postgres import Postgres
+from sqlglot.errors import TokenError
 
 # Same starting thresholds as Sentry's transaction detectors. Count and total time
 # together avoid reporting short batches or noise from sub-millisecond queries.
@@ -17,17 +20,33 @@ _MAX_SQL_LENGTH = 8192
 _MAX_INSIGHTS = 20
 _SQL_COMMANDS = frozenset({"select", "insert", "update", "delete", "replace", "merge", "with"})
 
-_WORD = re.compile(r"[^\W\d][\w$]*")
-_LITERAL = re.compile(
-    r"(?:[bBeEnNxX]|[uU]&)?'(?:[^'\\]|''|\\.)*'"
-    r"|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(?!\w)"
-    r"|\$[0-9]+|\?[0-9]*|%s|%\(\w+\)s|:[^\W\d]\w*|@[A-Za-z_]\w*",
-    re.DOTALL,
+
+# SDKs supply mixed SQL dialects and driver placeholders rather than a DB connection.
+# PostgreSQL's lexer handles nested comments and dollar strings; also accept MySQL
+# identifier quotes. Driver bind markers are normalized only at lexer token boundaries.
+class _TelemetryTokenizer(Postgres.Tokenizer):
+    IDENTIFIERS: ClassVar[list[str | tuple[str, str]]] = ['"', "`"]
+    STRING_ESCAPES: ClassVar[list[str]] = ["'", "\\"]
+
+
+_BIND = re.compile(r"\$[0-9]+|\?[0-9]*|%s|%\(\w+\)s|:[^\W\d]\w*|@[A-Za-z_]\w*")
+_LITERAL_TYPES = frozenset(
+    {
+        TokenType.NUMBER,
+        TokenType.STRING,
+        TokenType.BIT_STRING,
+        TokenType.HEX_STRING,
+        TokenType.BYTE_STRING,
+        TokenType.NATIONAL_STRING,
+        TokenType.NATIONAL_RAW_STRING,
+        TokenType.RAW_STRING,
+        TokenType.HEREDOC_STRING,
+        TokenType.UNICODE_STRING,
+        TokenType.TRUE,
+        TokenType.FALSE,
+        TokenType.PLACEHOLDER,
+    }
 )
-_IDENTIFIER = re.compile(r'"(?:[^"\\]|""|\\.)*"|`(?:[^`\\]|``|\\.)*`')
-_DOLLAR_QUOTE = re.compile(r"\$(?:[^\W\d]\w*)?\$")
-_COMMENT_EDGE = re.compile(r"/\*|\*/")
-_OPERATOR = re.compile(r"::|:=|->>|->|#>>|#>|<=|>=|<>|!=|\|\||&&|[-+*/%<>=!|&^~#@.,();:]")
 
 
 class PerformanceInsight(BaseModel):
@@ -172,49 +191,33 @@ def _timestamp_us(value: object) -> int | None:
     return round(value * 1_000_000)
 
 
-def _comment_end(sql: str, offset: int) -> int:
-    depth = 1
-    for edge in _COMMENT_EDGE.finditer(sql, offset + 2):
-        depth += 1 if edge[0] == "/*" else -1
-        if depth == 0:
-            return edge.end()
-    raise ValueError("unclosed SQL comment")
-
-
 def _sql_tokens(sql: str) -> Iterator[str]:
-    offset = 0
-    while offset < len(sql):
-        if sql[offset].isspace():
-            offset += 1
-        elif sql.startswith("--", offset):
-            newline = sql.find("\n", offset + 2)
-            offset = len(sql) if newline == -1 else newline + 1
-        elif sql.startswith("/*", offset):
-            if sql.startswith(("/*!", "/*M!", "/*+"), offset):
-                raise ValueError("SQL comment contains executable text or a hint")
-            offset = _comment_end(sql, offset)
-        elif delimiter := _DOLLAR_QUOTE.match(sql, offset):
-            end = sql.find(delimiter[0], delimiter.end())
-            if end == -1:
-                raise ValueError("unclosed dollar-quoted SQL string")
-            offset = end + len(delimiter[0])
+    tokens = _TelemetryTokenizer().tokenize(sql)
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if token.token_type in {TokenType.UNKNOWN, TokenType.HINT} or any(
+            comment.startswith(("+", "!", "M!")) for comment in token.comments
+        ):
+            raise ValueError("Unsupported SQL token or executable comment")
+        if token.token_type in _LITERAL_TYPES and token.token_type != TokenType.PLACEHOLDER:
             yield "?"
-        else:
-            token, offset = _sql_token(sql, offset)
-            yield token
-
-
-def _sql_token(sql: str, offset: int) -> tuple[str, int]:
-    if match := _LITERAL.match(sql, offset):
-        return "?", match.end()
-    if match := _WORD.match(sql, offset):
-        word = match[0].lower()
-        return ("?" if word in {"true", "false"} else word), match.end()
-    if match := _IDENTIFIER.match(sql, offset):
-        return match[0], match.end()
-    if match := _OPERATOR.match(sql, offset):
-        return match[0], match.end()
-    raise ValueError("unsupported SQL token")
+            continue
+        if token.token_type == TokenType.IDENTIFIER:
+            yield sql[token.start : token.end + 1]
+            continue
+        # A driver parameter may consist of several adjacent SQLGlot tokens.
+        # Never inspect text inside string literals or quoted identifiers.
+        if match := _BIND.match(sql, token.start):
+            end = match.end()
+            while index < len(tokens) and tokens[index].end < end:
+                index += 1
+            if tokens[index - 1].end == end - 1:
+                yield "?"
+                continue
+            raise ValueError("Unsupported SQL parameter")
+        yield " ".join(sql[token.start : token.end + 1].lower().split())
 
 
 def _normalize_sql(sql: str) -> str | None:
@@ -222,7 +225,7 @@ def _normalize_sql(sql: str) -> str | None:
         return None
     try:
         tokens = list(_sql_tokens(sql))
-    except ValueError:
+    except (ValueError, TokenError):
         return None
     if tokens and tokens[-1] == ";":
         tokens.pop()

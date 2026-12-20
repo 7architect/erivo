@@ -1,14 +1,23 @@
-import json
-import re
 from dataclasses import dataclass
 from typing import Annotated, Literal, cast
 from uuid import UUID
 
-from pydantic import BaseModel, Field, StrictBool, StringConstraints, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+    field_validator,
+)
+from scim2_models import Group, PatchOperation, Path, ScimFilter, User
+from scim2_models.exceptions import SCIMException
+from scim2_models.path import CompareOperator, Comparison, ValuePath
+from scim2_models.resources.user import Name as ScimName
 
 URN = "urn:ietf:params:scim:schemas:"
-USER = f"{URN}core:2.0:User"
-GROUP = f"{URN}core:2.0:Group"
+USER = str(User.__schema__)
+GROUP = str(Group.__schema__)
 PATCH = "urn:ietf:params:scim:api:messages:2.0:PatchOp"
 LIST = "urn:ietf:params:scim:api:messages:2.0:ListResponse"
 ERROR = "urn:ietf:params:scim:api:messages:2.0:Error"
@@ -36,13 +45,16 @@ def invalid(detail: str, kind: str = "invalidValue") -> ScimError:
     return ScimError(400, detail, kind)
 
 
-class Name(BaseModel):
-    formatted: ShortText | None = None
-    family_name: ShortText | None = Field(default=None, alias="familyName")
-    given_name: ShortText | None = Field(default=None, alias="givenName")
-    middle_name: ShortText | None = Field(default=None, alias="middleName")
-    honorific_prefix: ShortText | None = Field(default=None, alias="honorificPrefix")
-    honorific_suffix: ShortText | None = Field(default=None, alias="honorificSuffix")
+class Name(ScimName):
+    # Reuse the standard SCIM complex attribute; retain our directory input limits.
+    model_config = ConfigDict(extra="ignore")
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def bounded_text(cls, value: object) -> str | None:
+        if value is not None and (not isinstance(value, str) or len(value) > 512):
+            raise ValueError("Expected text of at most 512 characters")
+        return value
 
 
 class Email(BaseModel):
@@ -82,7 +94,7 @@ class GroupInput(BaseModel):
 
 
 class Operation(BaseModel):
-    op: Literal["add", "remove", "replace"]
+    op: PatchOperation.Op
     path: ShortText | None = None
     value: object = None
 
@@ -106,7 +118,10 @@ def canonical_fields(fields: dict[str, object], names: tuple[str, ...]) -> dict[
 
 
 def wire_fields(model: type[BaseModel]) -> tuple[str, ...]:
-    return tuple(field.alias or name for name, field in model.model_fields.items())
+    return tuple(
+        field.serialization_alias or field.alias or name
+        for name, field in model.model_fields.items()
+    )
 
 
 def validate_schema(body: dict[str, object], schema: str) -> None:
@@ -121,48 +136,59 @@ class EqualityFilter:
     value: str | UUID | bool
 
 
-_JSON_STRING = r'"(?:[^"\\]|\\.)*"'
-_EQ = re.compile(rf"\s*([\w.]+)\s+eq\s+({_JSON_STRING}|true|false)\s*", re.IGNORECASE | re.ASCII)
-_MEMBER_PATH = re.compile(rf"members\[\s*value\s+eq\s+({_JSON_STRING})\s*\]", re.IGNORECASE)
+def _equality(node: object) -> tuple[str, str | bool]:
+    if not isinstance(node, Comparison) or node.op != CompareOperator.eq or node.attr_path.uri:
+        raise ValueError("Expected a single eq filter")
+    field = str(node.attr_path).lower()
+    value = node.value
+    if isinstance(value, str):
+        value.encode("utf-8")
+        if "\x00" in value:
+            raise ValueError("Invalid filter value")
+    elif not isinstance(value, bool):
+        raise ValueError("Unsupported filter value")
+    return field, value
 
 
 def parse_filter(resource: Resource, expression: str | None) -> EqualityFilter | None:
     if expression is None:
         return None
-    match = _EQ.fullmatch(expression) if len(expression) <= 1024 else None
-    if match is None:
-        raise invalid("Expected a single eq filter", "invalidFilter")
-    field, literal = match.groups()
-    field = field.lower()
-    expected = (
-        {"id", "username", "externalid", "active"}
-        if resource == "Users"
-        else {"id", "displayname", "externalid", "members.value"}
-    )
-    if field not in expected or literal.startswith('"') == (field == "active"):
-        raise invalid("Unsupported filter attribute or value", "invalidFilter")
     try:
-        if field == "active":
-            return EqualityFilter(field, literal.lower() == "true")
-        value: str = json.loads(literal)
-        value.encode("utf-8")
-        if "\x00" in value:
+        # Keep the existing restricted single-comparison query contract and its length cap.
+        if len(expression) > 1024:
             raise ValueError
+        field, value = _equality(ScimFilter(expression).ast)
+        expected = (
+            {"id", "username", "externalid", "active"}
+            if resource == "Users"
+            else {"id", "displayname", "externalid", "members.value"}
+        )
+        if field not in expected or isinstance(value, bool) != (field == "active"):
+            raise ValueError
+        if isinstance(value, bool):
+            return EqualityFilter(field, value)
         if field in {"id", "members.value"}:
             return EqualityFilter(field, UUID(value))
         return EqualityFilter(field, value.casefold() if field == "username" else value)
-    except (UnicodeError, ValueError) as exc:
-        raise invalid("Invalid filter value", "invalidFilter") from exc
+    except (SCIMException, UnicodeError, ValueError, RecursionError) as exc:
+        raise invalid("Invalid or unsupported eq filter", "invalidFilter") from exc
 
 
 def member_path(path: str) -> UUID:
-    match = _MEMBER_PATH.fullmatch(path)
-    if match is None:
-        raise invalid("Unsupported group path", "invalidPath")
     try:
-        return UUID(json.loads(match[1]))
-    except ValueError as exc:
-        raise invalid("Invalid member identifier", "invalidPath") from exc
+        node = Path(path).ast
+        if (
+            not isinstance(node, ValuePath)
+            or str(node.attr_path).lower() != "members"
+            or node.sub_attr is not None
+        ):
+            raise ValueError
+        field, value = _equality(node.val_filter)
+        if field != "value" or not isinstance(value, str):
+            raise ValueError
+        return UUID(value)
+    except (SCIMException, UnicodeError, ValueError, RecursionError) as exc:
+        raise invalid("Unsupported group path", "invalidPath") from exc
 
 
 def _patch_name(current: dict[str, object], path: str, operation: Operation) -> None:
