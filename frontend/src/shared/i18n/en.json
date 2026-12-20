@@ -1719,6 +1719,65 @@
     "usersNote": "Historical unique-user counts cannot be split. The new issue counts users from new deliveries.",
     "busy": "Grouping is being updated. Try again in a few seconds."
   },
+  "autofix": {
+    "title": "AutoFix",
+    "revokes": "Saving AutoFix settings cancels queued and running jobs for this project.",
+    "repository": "GitHub or GitLab repository",
+    "invalidRepository": "Enter an HTTPS repository URL on github.com or gitlab.com.",
+    "branch": "Base branch",
+    "repositoryHint": "AutoFix requires GitHub. After changing the repository or branch, save the project and enable AutoFix again.",
+    "description": "Hermes periodically analyzes new issues and regressions in a separate Kubernetes job for each issue.",
+    "modeLabel": "Mode",
+    "mode": {
+      "disabled": "Disabled",
+      "analyze": "Analysis only",
+      "draft_pr": "Analysis and draft PR"
+    },
+    "info": {
+      "disabled": "AutoFix is disabled in project settings.",
+      "analyze": "Hermes reviews the code and saves a report without making changes on GitHub.",
+      "draft_pr": "If the fix passes checks, Erivo will open a draft PR on GitHub for review."
+    },
+    "profile": "Kubernetes profile",
+    "pickProfile": "Choose a profile",
+    "projectRequired": "Activate the project and save the GitHub repository URL.",
+    "bindingRequired": "The Erivo operator must link this project to a GitHub App before runs can start.",
+    "profileRequired": "The Erivo operator has not set up any Kubernetes profiles.",
+    "provider": "AI provider",
+    "providers": {
+      "openai": "OpenAI",
+      "openrouter": "OpenRouter",
+      "anthropic": "Anthropic"
+    },
+    "model": "Model ID",
+    "key": "API key",
+    "savedKey": "A key is stored. Leave this field blank to keep it or enter a new key to replace it.",
+    "newKey": "Enter a key for this provider. Saving a different provider removes the previous key.",
+    "deleteKey": "Delete the key and disable AutoFix on save",
+    "consent": "Allow {{provider}} to receive source code excerpts and sanitized error details.",
+    "conflict": "The settings have changed. Reload them before saving.",
+    "saveError": "Could not save AutoFix. Check permissions, the GitHub link, profile, model and key.",
+    "reload": "Reload settings",
+    "save": "Save AutoFix",
+    "start": "Run AutoFix",
+    "startError": "Could not queue a run. Check permissions, the issue status and AutoFix settings.",
+    "history": "Previous runs",
+    "attempt": "Attempt #{{n}}",
+    "pr": "Open PR #{{number}}",
+    "reason": "Reason — {{reason}}",
+    "status": {
+      "queued": "Queued",
+      "running": "Running",
+      "succeeded": "Completed",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
+    "trigger": {
+      "new_issue": "New issue",
+      "regression": "Regression",
+      "manual": "Manual"
+    }
+  },
   "analysis": {
     "suspects": "Suspect commits",
     "basis": {

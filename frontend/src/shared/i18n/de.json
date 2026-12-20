@@ -1719,6 +1719,65 @@
     "usersNote": "Die bisherige Zahl eindeutiger Nutzer lässt sich nicht aufteilen. Das neue Problem zählt Nutzer aus neu eingehenden Ereignissen.",
     "busy": "Die Gruppierung wird aktualisiert. Versuche es in ein paar Sekunden erneut."
   },
+  "autofix": {
+    "title": "AutoFix",
+    "revokes": "Beim Speichern der AutoFix-Einstellungen werden alle wartenden und laufenden Jobs dieses Projekts abgebrochen.",
+    "repository": "GitHub- oder GitLab-Repository",
+    "invalidRepository": "Gib die HTTPS-URL eines Repositorys auf github.com oder gitlab.com ein.",
+    "branch": "Basis-Branch",
+    "repositoryHint": "AutoFix benötigt GitHub. Speichere das Projekt nach einem Wechsel des Repositorys oder Branches und aktiviere AutoFix erneut.",
+    "description": "Hermes analysiert regelmäßig neue Issues und Regressionen in einem eigenen Kubernetes-Job pro Issue.",
+    "modeLabel": "Modus",
+    "mode": {
+      "disabled": "Deaktiviert",
+      "analyze": "Nur Analyse",
+      "draft_pr": "Analyse und PR-Entwurf"
+    },
+    "info": {
+      "disabled": "AutoFix ist in den Projekteinstellungen deaktiviert.",
+      "analyze": "Hermes prüft den Code und speichert einen Bericht, ohne Änderungen auf GitHub vorzunehmen.",
+      "draft_pr": "Besteht die Korrektur alle Prüfungen, erstellt Erivo auf GitHub einen PR-Entwurf zur Überprüfung."
+    },
+    "profile": "Kubernetes-Profil",
+    "pickProfile": "Profil auswählen",
+    "projectRequired": "Aktiviere das Projekt und speichere die URL des GitHub-Repositorys.",
+    "bindingRequired": "Vor dem ersten Start muss der Erivo-Betreiber das Projekt mit einer GitHub-App verknüpfen.",
+    "profileRequired": "Der Erivo-Betreiber hat noch keine Kubernetes-Profile eingerichtet.",
+    "provider": "KI-Anbieter",
+    "providers": {
+      "openai": "OpenAI",
+      "openrouter": "OpenRouter",
+      "anthropic": "Anthropic"
+    },
+    "model": "Modell-ID",
+    "key": "API-Schlüssel",
+    "savedKey": "Ein Schlüssel ist gespeichert. Lass das Feld leer, um ihn zu behalten, oder gib einen neuen Schlüssel ein, um ihn zu ersetzen.",
+    "newKey": "Gib einen Schlüssel für diesen Anbieter ein. Beim Speichern eines anderen Anbieters wird der bisherige Schlüssel gelöscht.",
+    "deleteKey": "Beim Speichern den Schlüssel löschen und AutoFix deaktivieren",
+    "consent": "Ich erlaube die Übermittlung von Quellcodeauszügen und bereinigten Fehlerdetails an {{provider}}.",
+    "conflict": "Die Einstellungen haben sich geändert. Lade sie vor dem Speichern neu.",
+    "saveError": "Die AutoFix-Einstellungen konnten nicht gespeichert werden. Prüfe die Berechtigungen, die GitHub-Verknüpfung, das Profil, das Modell und den Schlüssel.",
+    "reload": "Einstellungen neu laden",
+    "save": "AutoFix speichern",
+    "start": "AutoFix starten",
+    "startError": "Der Lauf konnte nicht in die Warteschlange gestellt werden. Prüfe die Berechtigungen, den Issue-Status und die AutoFix-Einstellungen.",
+    "history": "Frühere Läufe",
+    "attempt": "Versuch {{n}}",
+    "pr": "PR #{{number}} öffnen",
+    "reason": "Grund — {{reason}}",
+    "status": {
+      "queued": "In der Warteschlange",
+      "running": "Läuft",
+      "succeeded": "Abgeschlossen",
+      "failed": "Fehlgeschlagen",
+      "cancelled": "Abgebrochen"
+    },
+    "trigger": {
+      "new_issue": "Neues Issue",
+      "regression": "Regression",
+      "manual": "Manuell"
+    }
+  },
   "analysis": {
     "suspects": "Verdächtige Commits",
     "basis": {

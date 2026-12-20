@@ -1,0 +1,53 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  namespace: erivo-autofix
+  name: erivo-autofix-smoke
+spec:
+  ttlSecondsAfterFinished: 300
+  activeDeadlineSeconds: 120
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: erivo-autofix-runner
+    spec:
+      serviceAccountName: erivo-autofix-runner
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: smoke
+          image: docker.io/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+          command:
+            - sh
+            - -ec
+            - |
+              test "$(id -u)" = 10001
+              test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token
+              test ! -w /etc
+              touch /tmp/check
+              echo erivo-autofix-smoke-ok
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: scratch
+              mountPath: /tmp
+          resources:
+            requests: {cpu: 10m, memory: 8Mi, ephemeral-storage: 8Mi}
+            limits: {cpu: 100m, memory: 32Mi, ephemeral-storage: 32Mi}
+      volumes:
+        - name: scratch
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi

@@ -8,6 +8,7 @@ from erivo.domains.alerts.models import (
     NotificationTrigger,
 )
 from erivo.domains.audit.models import AuditEntry
+from erivo.domains.autofix.models import AutoFixConfig, AutoFixRun
 from erivo.domains.cron.models import CronMonitor, CronRun
 from erivo.domains.dashboard.models import Dashboard
 from erivo.domains.discover.models import SavedDiscoverQuery
@@ -84,6 +85,8 @@ __all__ = [
     "Attachment",
     "AuditEntry",
     "Authenticator",
+    "AutoFixConfig",
+    "AutoFixRun",
     "CheckIn",
     "CronMonitor",
     "CronRun",

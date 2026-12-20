@@ -1719,6 +1719,65 @@
     "usersNote": "Não é possível dividir o histórico de contagem de usuários únicos. O novo problema conta usuários a partir dos próximos eventos recebidos.",
     "busy": "Atualizando o agrupamento. Tente novamente em alguns segundos."
   },
+  "autofix": {
+    "title": "AutoFix",
+    "revokes": "Ao salvar as configurações do AutoFix, as tarefas deste projeto na fila ou em execução serão canceladas.",
+    "repository": "Repositório do GitHub ou GitLab",
+    "invalidRepository": "Informe a URL HTTPS de um repositório em github.com ou gitlab.com.",
+    "branch": "Branch de destino",
+    "repositoryHint": "O AutoFix requer o GitHub. Depois de mudar o repositório ou a branch, salve o projeto e reative o AutoFix.",
+    "description": "O Hermes analisa periodicamente os novos problemas e as regressões em uma tarefa separada do Kubernetes para cada problema.",
+    "modeLabel": "Modo",
+    "mode": {
+      "disabled": "Desativado",
+      "analyze": "Apenas análise",
+      "draft_pr": "Análise e rascunho de PR"
+    },
+    "info": {
+      "disabled": "O AutoFix está desativado nas configurações do projeto.",
+      "analyze": "O Hermes analisa o código e salva um relatório sem fazer alterações no GitHub.",
+      "draft_pr": "Se a correção passar nas verificações, o Erivo abrirá um rascunho de PR no GitHub para revisão."
+    },
+    "profile": "Perfil do Kubernetes",
+    "pickProfile": "Escolha um perfil",
+    "projectRequired": "Ative o projeto e salve a URL do repositório do GitHub.",
+    "bindingRequired": "O administrador do Erivo precisa vincular este projeto a um aplicativo do GitHub antes de iniciar as execuções.",
+    "profileRequired": "O administrador do Erivo ainda não configurou nenhum perfil do Kubernetes.",
+    "provider": "Provedor de IA",
+    "providers": {
+      "openai": "OpenAI",
+      "openrouter": "OpenRouter",
+      "anthropic": "Anthropic"
+    },
+    "model": "ID do modelo",
+    "key": "Chave de API",
+    "savedKey": "Já existe uma chave salva. Deixe este campo em branco para mantê-la ou informe uma nova chave para substituí-la.",
+    "newKey": "Informe uma chave para este provedor. Ao salvar outro provedor, a chave anterior será removida.",
+    "deleteKey": "Excluir a chave e desativar o AutoFix ao salvar",
+    "consent": "Autorizo o envio de trechos do código-fonte e detalhes do erro sem dados sensíveis para {{provider}}.",
+    "conflict": "As configurações mudaram. Recarregue-as antes de salvar.",
+    "saveError": "Não foi possível salvar as configurações do AutoFix. Verifique as permissões, o vínculo com o GitHub, o perfil, o modelo e a chave.",
+    "reload": "Recarregar configurações",
+    "save": "Salvar AutoFix",
+    "start": "Executar AutoFix",
+    "startError": "Não foi possível colocar a tarefa na fila. Verifique as permissões, o status do problema e as configurações do AutoFix.",
+    "history": "Execuções anteriores",
+    "attempt": "Tentativa {{n}}",
+    "pr": "Abrir PR #{{number}}",
+    "reason": "Motivo — {{reason}}",
+    "status": {
+      "queued": "Na fila",
+      "running": "Em execução",
+      "succeeded": "Concluída",
+      "failed": "Falhou",
+      "cancelled": "Cancelada"
+    },
+    "trigger": {
+      "new_issue": "Novo problema",
+      "regression": "Regressão",
+      "manual": "Manual"
+    }
+  },
   "analysis": {
     "suspects": "Commits suspeitos",
     "basis": {

@@ -1719,6 +1719,65 @@
     "usersNote": "No se puede dividir el recuento histórico de usuarios únicos. La nueva incidencia cuenta los usuarios de los eventos que reciba a partir de ahora.",
     "busy": "Se está actualizando la agrupación. Inténtalo de nuevo en unos segundos."
   },
+  "autofix": {
+    "title": "AutoFix",
+    "revokes": "Al guardar los ajustes de AutoFix se cancelarán las tareas en cola y en curso de este proyecto.",
+    "repository": "Repositorio de GitHub o GitLab",
+    "invalidRepository": "Introduce una URL HTTPS de un repositorio en github.com o gitlab.com.",
+    "branch": "Rama base",
+    "repositoryHint": "AutoFix requiere GitHub. Si cambias el repositorio o la rama, guarda el proyecto y vuelve a activar AutoFix.",
+    "description": "Hermes analiza periódicamente las incidencias nuevas y las regresiones en una tarea de Kubernetes independiente para cada incidencia.",
+    "modeLabel": "Modo",
+    "mode": {
+      "disabled": "Desactivado",
+      "analyze": "Solo análisis",
+      "draft_pr": "Análisis y borrador de PR"
+    },
+    "info": {
+      "disabled": "AutoFix está desactivado en los ajustes del proyecto.",
+      "analyze": "Hermes revisa el código y guarda un informe sin modificar nada en GitHub.",
+      "draft_pr": "Si la corrección supera las comprobaciones, Erivo abrirá un borrador de PR en GitHub para su revisión."
+    },
+    "profile": "Perfil de Kubernetes",
+    "pickProfile": "Elige un perfil",
+    "projectRequired": "Activa el proyecto y guarda la URL del repositorio de GitHub.",
+    "bindingRequired": "Para iniciar una ejecución, el administrador de Erivo debe vincular el proyecto a una aplicación de GitHub.",
+    "profileRequired": "El administrador de Erivo aún no ha configurado ningún perfil de Kubernetes.",
+    "provider": "Proveedor de IA",
+    "providers": {
+      "openai": "OpenAI",
+      "openrouter": "OpenRouter",
+      "anthropic": "Anthropic"
+    },
+    "model": "ID del modelo",
+    "key": "Clave de API",
+    "savedKey": "Ya hay una clave guardada. Deja el campo vacío para conservarla o introduce otra para sustituirla.",
+    "newKey": "Introduce una clave para este proveedor. Al guardar otro proveedor se eliminará la clave anterior.",
+    "deleteKey": "Eliminar la clave y desactivar AutoFix al guardar",
+    "consent": "Permito que {{provider}} reciba fragmentos de código fuente y detalles del error sin datos sensibles.",
+    "conflict": "Los ajustes han cambiado. Vuelve a cargarlos antes de guardar.",
+    "saveError": "No se han podido guardar los ajustes de AutoFix. Comprueba los permisos, la conexión con GitHub, el perfil, el modelo y la clave.",
+    "reload": "Volver a cargar los ajustes",
+    "save": "Guardar AutoFix",
+    "start": "Ejecutar AutoFix",
+    "startError": "No se ha podido poner la tarea en cola. Comprueba los permisos, el estado de la incidencia y los ajustes de AutoFix.",
+    "history": "Ejecuciones anteriores",
+    "attempt": "Intento {{n}}",
+    "pr": "Abrir PR #{{number}}",
+    "reason": "Motivo — {{reason}}",
+    "status": {
+      "queued": "En cola",
+      "running": "En curso",
+      "succeeded": "Completada",
+      "failed": "Fallida",
+      "cancelled": "Cancelada"
+    },
+    "trigger": {
+      "new_issue": "Nueva incidencia",
+      "regression": "Regresión",
+      "manual": "Manual"
+    }
+  },
   "analysis": {
     "suspects": "Commits sospechosos",
     "basis": {

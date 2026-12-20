@@ -43,6 +43,20 @@ class Settings(BaseSettings):
     AI_MODEL: str = ""
     AI_AUTO_INVESTIGATE: bool = False
 
+    AUTOFIX_GITHUB_BINDINGS: dict[int, tuple[int, int]] = Field(default_factory=dict)
+    AUTOFIX_PROFILES: dict[str, dict[str, str]] = Field(default_factory=dict)
+    AUTOFIX_GITHUB_APP_ID: int = 0
+    AUTOFIX_GITHUB_PRIVATE_KEY: str = Field(default="", repr=False)
+    AUTOFIX_GATEWAY_URL: str = ""
+    AUTOFIX_NAMESPACE: str = "erivo-autofix"
+    AUTOFIX_KUBE_API: str = "https://kubernetes.default.svc"
+    AUTOFIX_TOKEN_FILE: str = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+    AUTOFIX_CA_FILE: str = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+    AUTOFIX_RUNTIME_CLASS: str | None = None
+    AUTOFIX_BATCH_LIMIT: int = Field(default=5, ge=1, le=25)
+    AUTOFIX_CONCURRENCY: int = Field(default=2, ge=1, le=10)
+    AUTOFIX_INTERVAL_MINUTES: int = Field(default=15, ge=1, le=1440)
+
     EMAIL_URL: str = ""
     FILE_STORAGE: Literal["local", "s3"] = "local"
     FILE_STORAGE_PATH: str = "./data"

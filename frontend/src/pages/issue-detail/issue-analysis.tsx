@@ -16,6 +16,7 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/shared/ui/native-select";
 import { Progress } from "@/shared/ui/progress";
+import { AnalysisAutoFix } from "./analysis-autofix";
 import { AnalysisInvestigations } from "./analysis-investigations";
 import { AnalysisPanel } from "./analysis-panel";
 import { AnalysisSuspects } from "./analysis-suspects";
@@ -31,6 +32,7 @@ export function IssueAnalysis({ issueId }: { issueId: number }) {
 				</div>
 				<div className="min-w-0 space-y-3">
 					<AnalysisInvestigations issueId={issueId} />
+					<AnalysisAutoFix issueId={issueId} />
 					<AnalysisSuspects issueId={issueId} />
 				</div>
 			</div>

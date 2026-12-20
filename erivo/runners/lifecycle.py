@@ -12,6 +12,7 @@ from erivo.core.db import Database
 from erivo.core.health import report_health
 from erivo.core.settings import Settings
 from erivo.domains.alerts.service import AlertService
+from erivo.domains.autofix.service import AutoFixService
 from erivo.domains.cron.service import CronService
 from erivo.domains.events.partitions import PartitionManager
 from erivo.domains.ingest.buffer import EventBuffer
@@ -21,6 +22,7 @@ from erivo.domains.outcomes.service import OutcomeService
 from erivo.domains.performance.service import PerformanceService
 from erivo.domains.pipeline.service import IngestPipelineService
 from erivo.domains.telemetry.uptime import UptimeService
+from erivo.tasks.autofix import runtime_config, schedule_autofix
 from erivo.tasks.jobs import create_jobs, outbox_loop
 
 logger = logging.getLogger(__name__)
@@ -83,6 +85,18 @@ async def lite_maintenance(
             pass
 
 
+async def _start_autofix(
+    container: AsyncContainer, settings: Settings, supervisor: TaskSupervisor, stop: asyncio.Event
+) -> None:
+    role = settings.SERVER_ROLE
+    lite = settings.lite
+    if settings.AUTOFIX_GATEWAY_URL and (role in ("beat", "all") or (lite and role == "api")):
+        runtime_config(settings)
+        supervisor.start(
+            schedule_autofix(await container.get(AutoFixService), settings, stop), "autofix"
+        )
+
+
 @asynccontextmanager
 async def running(container: AsyncContainer) -> AsyncGenerator[AsyncContainer]:
     settings = await container.get(Settings)
@@ -102,6 +116,8 @@ async def running(container: AsyncContainer) -> AsyncGenerator[AsyncContainer]:
             live = await container.get(LiveService)
             supervisor.start(live.run(stop), "pubsub")
             supervisor.start(outcomes.flush_loop(stop), "outcomes-flush")
+
+        await _start_autofix(container, settings, supervisor, stop)
 
         if role in ("worker", "beat", "all") and not lite:
             jobs, deliver_task = await create_jobs(container, role in ("beat", "all"))

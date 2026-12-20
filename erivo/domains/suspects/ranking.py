@@ -19,12 +19,15 @@ class Frame:
     line: int | None
 
 
-def stack_frames(payload: bytes) -> list[Frame]:
-    try:
-        raw = zstandard.ZstdDecompressor().decompress(payload, max_output_size=8 * 1024 * 1024)
-        event = orjson.loads(raw)
-    except (zstandard.ZstdError, ValueError):
-        return []
+def stack_frames(payload: bytes | dict[str, Any]) -> list[Frame]:
+    if isinstance(payload, bytes):
+        try:
+            raw = zstandard.ZstdDecompressor().decompress(payload, max_output_size=8 * 1024 * 1024)
+            event = orjson.loads(raw)
+        except (zstandard.ZstdError, ValueError):
+            return []
+    else:
+        event = payload
     if not isinstance(event, dict):
         return []
     frames: list[tuple[Frame, bool]] = []

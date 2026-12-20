@@ -27,6 +27,8 @@ from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.domains.alerts.controller import router as alerts
 from erivo.domains.audit.controller import router as audit
+from erivo.domains.autofix.controller import router as autofix
+from erivo.domains.autofix.gateway import router as autofix_gateway
 from erivo.domains.cron.controller import router as cron
 from erivo.domains.dashboard.controller import router as dashboard
 from erivo.domains.discover.controller import router as discover
@@ -139,6 +141,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         fingerprints,
         impact,
         suspects,
+        autofix,
         investigation,
         discover,
         audit,
@@ -146,6 +149,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         teams,
     ):
         app.include_router(router, prefix="/api/0")
+    app.include_router(autofix_gateway)
     app.include_router(live_router)
     install_errors(app)
     setup_dishka(container=container, app=app)

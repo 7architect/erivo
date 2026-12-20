@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Only ever manage the dedicated AutoFix namespace. Never copy the supplied credentials.
+set -euo pipefail
+ns=erivo-autofix
+project=$(cd "$(dirname "$0")/.." && pwd)
+manifests="$project/deploy/autofix"
+tls=()
+if [[ ${1:-} == --insecure-dev ]]; then
+    tls=(--insecure-skip-tls-verify=true)
+    shift
+fi
+case "${1:-}" in
+    probe|status|install|smoke) action=$1 ;;
+    *) echo "Usage: KUBECONFIG=/path/to/config $0 [--insecure-dev] probe|status|install|smoke" >&2; exit 2 ;;
+esac
+: "${KUBECONFIG:?Set KUBECONFIG to a single kubeconfig file}"
+[[ -r "$KUBECONFIG" ]] || { echo 'Kubeconfig is unreadable' >&2; exit 1; }
+kube() {
+    kubectl --kubeconfig="$KUBECONFIG" --namespace="$ns" --request-timeout=15s "${tls[@]}" "$@"
+}
+if (("${#tls[@]}")); then
+    # Check the endpoint without sending credentials to a proxy error page.
+    server=$(kube config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+    [[ "$server" == https://* ]] || exit 1
+    response=$(curl --connect-timeout 6 --max-time 12 --silent --show-error --insecure \
+        --write-out ' HTTP=%{http_code}' "${server%/}/version")
+    if [[ "$response" != *'"gitVersion"'* && "$response" != *'"kind":"Status"'* ]]; then
+        echo "Kubernetes preflight failed, ${response##* HTTP=}" >&2
+        exit 1
+    fi
+    echo 'Warning: server certificate verification disabled for this dev invocation.' >&2
+fi
+if [[ "$action" != probe ]]; then
+    owner=$(kube get namespace "$ns" --ignore-not-found -o 'jsonpath={.metadata.labels.app\.kubernetes\.io/managed-by}')
+    if [[ "$owner" != erivo-autofix ]]; then
+        if [[ "$action" == install && -z "$owner" ]]; then
+            # A create conflict must not lead to adoption of an existing namespace.
+            kube create -f "$manifests/namespace.yaml"
+        else
+            echo 'Expected a dedicated namespace managed by erivo-autofix' >&2
+            exit 1
+        fi
+    fi
+fi
+case "$action" in
+    probe) kube get --raw=/version ;;
+    status) kube get jobs,pods ;;
+    install)
+        kube apply -f "$manifests/namespace.yaml"
+        kube apply -f "$manifests/runtime.yaml" ;;
+    smoke)
+        kube apply -f "$manifests/smoke.yaml"
+        kube wait --for=condition=complete --timeout=180s --request-timeout=190s job/erivo-autofix-smoke ;;
+esac

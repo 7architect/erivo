@@ -48,7 +48,21 @@ services:
   app:
     image: ${ERIVO_IMAGE:-erivo:lite}
     build: .
-    environment: *app-env
+    environment:
+      <<: *app-env
+      AUTOFIX_GITHUB_BINDINGS:
+      AUTOFIX_PROFILES:
+      AUTOFIX_GATEWAY_URL:
+      AUTOFIX_NAMESPACE:
+      AUTOFIX_GITHUB_APP_ID:
+      AUTOFIX_GITHUB_PRIVATE_KEY:
+      AUTOFIX_KUBE_API:
+      AUTOFIX_CA_FILE:
+      AUTOFIX_TOKEN_FILE:
+      AUTOFIX_RUNTIME_CLASS:
+      AUTOFIX_BATCH_LIMIT:
+      AUTOFIX_CONCURRENCY:
+      AUTOFIX_INTERVAL_MINUTES:
     volumes:
       - data:/data
     ports:

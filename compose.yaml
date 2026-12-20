@@ -95,6 +95,8 @@ services:
     environment:
       <<: *env
       SERVER_ROLE: api
+      AUTOFIX_GITHUB_BINDINGS:
+      AUTOFIX_PROFILES:
     ports:
       - '127.0.0.1:${APP_PORT:-8000}:8000'
     depends_on:
@@ -124,6 +126,19 @@ services:
     environment:
       <<: *env
       SERVER_ROLE: beat
+      AUTOFIX_GITHUB_BINDINGS:
+      AUTOFIX_PROFILES:
+      AUTOFIX_GATEWAY_URL:
+      AUTOFIX_NAMESPACE:
+      AUTOFIX_GITHUB_APP_ID:
+      AUTOFIX_GITHUB_PRIVATE_KEY:
+      AUTOFIX_KUBE_API:
+      AUTOFIX_CA_FILE:
+      AUTOFIX_TOKEN_FILE:
+      AUTOFIX_RUNTIME_CLASS:
+      AUTOFIX_BATCH_LIMIT:
+      AUTOFIX_CONCURRENCY:
+      AUTOFIX_INTERVAL_MINUTES:
     depends_on:
       <<: *deps
       migrate:
@@ -163,6 +178,19 @@ services:
     environment:
       <<: *env
       SERVER_ROLE: all
+      AUTOFIX_GITHUB_BINDINGS:
+      AUTOFIX_PROFILES:
+      AUTOFIX_GATEWAY_URL:
+      AUTOFIX_NAMESPACE:
+      AUTOFIX_GITHUB_APP_ID:
+      AUTOFIX_GITHUB_PRIVATE_KEY:
+      AUTOFIX_KUBE_API:
+      AUTOFIX_CA_FILE:
+      AUTOFIX_TOKEN_FILE:
+      AUTOFIX_RUNTIME_CLASS:
+      AUTOFIX_BATCH_LIMIT:
+      AUTOFIX_CONCURRENCY:
+      AUTOFIX_INTERVAL_MINUTES:
     ports:
       - '127.0.0.1:${APP_PORT:-8000}:8000'
     depends_on:

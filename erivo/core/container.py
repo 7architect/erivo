@@ -17,6 +17,11 @@ from erivo.core.settings import Settings
 from erivo.core.valkey import create_valkey
 from erivo.domains.alerts.service import AlertService
 from erivo.domains.audit.service import AuditService
+from erivo.domains.autofix.gateway import Gateway
+from erivo.domains.autofix.github import GitHubApp
+from erivo.domains.autofix.queue import AutoFixQueue
+from erivo.domains.autofix.service import AutoFixService
+from erivo.domains.autofix.settings import AutoFixSettingsService
 from erivo.domains.cron.service import CronService
 from erivo.domains.dashboard.service import DashboardService
 from erivo.domains.discover.service import DiscoverService
@@ -117,6 +122,20 @@ class AppProvider(Provider):
     fingerprints = provide(FingerprintsService)
     impact = provide(ImpactService)
     suspects = provide(SuspectsService)
+
+    @provide
+    def github_app(self, settings: Settings, client: httpx.AsyncClient) -> GitHubApp:
+        return GitHubApp(
+            client,
+            settings.AUTOFIX_GITHUB_APP_ID,
+            settings.AUTOFIX_GITHUB_PRIVATE_KEY,
+            settings.AUTOFIX_GITHUB_BINDINGS,
+        )
+
+    autofix_queue = provide(AutoFixQueue)
+    autofix_gateway = provide(Gateway)
+    autofix_service = provide(AutoFixService)
+    autofix_settings = provide(AutoFixSettingsService)
     investigation = provide(InvestigationService)
     discover = provide(DiscoverService)
     audit = provide(AuditService)

@@ -17,12 +17,21 @@ import { RadioGroup, RadioGroupItem } from "@/shared/ui/radio-group";
 import { Skeleton } from "@/shared/ui/skeleton";
 import { Switch } from "@/shared/ui/switch";
 import { Label } from "@/shared/ui/label";
+import { asRecord } from "@/shared/lib/records";
+import { AutoFixSettings } from "./autofix-settings";
 import { rulesSchema } from "./grouping-rules";
 import { RuleList } from "./rule-list";
 
 const schema = rulesSchema.extend({
 	name: z.string().trim().min(1),
 	platform: z.string().trim(),
+	repositoryUrl: z.string().trim().refine(url => !url || (
+		/^https:\/\/(github\.com\/[\w.-]+|gitlab\.com(?:\/[\w.-]+)+)\/[\w.-]+\/?$/i.test(url)
+		&& !url.split("/").some(part => part === "." || part === "..")
+	)),
+	branch: z.string().trim().max(200).refine(value => !value || (
+		/^[\w.-]+(?:\/[\w.-]+)*$/.test(value) && !value.includes("..") && value !== "."
+	)),
 	retention_days: z.number().int().min(1).max(3650).nullable(),
 	is_active: z.boolean(),
 	grouping: z.enum(["default", "stack_message"]),
@@ -35,10 +44,13 @@ function readRules(data: Project) {
 }
 
 function formValues(data: Project): FormValues {
+	const repo = asRecord(data.settings.repository);
 	return {
 		name: data.name,
 		...(readRules(data) ?? { stacktrace_rules: [], fingerprint_rules: [] }),
 		platform: data.platform ?? "",
+		repositoryUrl: typeof repo?.url === "string" ? repo.url : "",
+		branch: typeof repo?.branch === "string" ? repo.branch : "main",
 		retention_days: data.retention_days,
 		is_active: data.is_active,
 		grouping: data.settings.grouping === "stack_message" ? "stack_message" : "default",
@@ -73,6 +85,7 @@ function ProjectSettingsForm({ org, data }: { org: string; data: Project }) {
 	});
 	const { dirtyFields, isDirty, errors } = form.formState;
 
+	const repoChanged = dirtyFields.repositoryUrl || dirtyFields.branch;
 	const save = useMutation({
 		mutationFn: (values: FormValues) =>
 			projectApi.update(org, project, {
@@ -80,8 +93,14 @@ function ProjectSettingsForm({ org, data }: { org: string; data: Project }) {
 				platform: dirtyFields.platform ? values.platform || null : undefined,
 				retention_days: dirtyFields.retention_days ? values.retention_days : undefined,
 				is_active: dirtyFields.is_active ? values.is_active : undefined,
-				settings: rulesAvailable && (dirtyFields.grouping || dirtyFields.stacktrace_rules || dirtyFields.fingerprint_rules) ? {
+				settings: repoChanged || (rulesAvailable && (dirtyFields.grouping || dirtyFields.stacktrace_rules || dirtyFields.fingerprint_rules)) ? {
 					...data.settings,
+					...(repoChanged && {
+						repository: values.repositoryUrl ? {
+							provider: new URL(values.repositoryUrl).hostname === "github.com" ? "github" : "gitlab",
+							url: values.repositoryUrl, branch: values.branch || "main",
+						} : undefined,
+					}),
 					...(dirtyFields.grouping && { grouping: values.grouping }),
 					...(dirtyFields.stacktrace_rules && { stacktrace_rules: values.stacktrace_rules }),
 					...(dirtyFields.fingerprint_rules && { fingerprint_rules: values.fingerprint_rules }),
@@ -131,6 +150,19 @@ function ProjectSettingsForm({ org, data }: { org: string; data: Project }) {
 									{errors.retention_days && <FieldError>{t("common.invalidValue")}</FieldError>}
 									<FieldDescription>{t("projects.settings.retentionHint")}</FieldDescription>
 								</Field>
+								<div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
+									<Field>
+										<FieldLabel htmlFor="project-repo">{t("autofix.repository")}</FieldLabel>
+										<Input id="project-repo" type="url" {...form.register("repositoryUrl")} />
+										{errors.repositoryUrl && <FieldError>{t("autofix.invalidRepository")}</FieldError>}
+									</Field>
+									<Field>
+										<FieldLabel htmlFor="project-branch">{t("autofix.branch")}</FieldLabel>
+										<Input id="project-branch" maxLength={200} {...form.register("branch")} />
+										{errors.branch && <FieldError>{t("common.invalidValue")}</FieldError>}
+									</Field>
+								</div>
+								<FieldDescription>{t("autofix.repositoryHint")}</FieldDescription>
 								<Field orientation="horizontal">
 									<Controller
 										control={form.control}
@@ -191,6 +223,7 @@ function ProjectSettingsForm({ org, data }: { org: string; data: Project }) {
 					</div>
 				</div>
 			</form>
+			<AutoFixSettings org={org} data={data} />
 			<Card className="border-destructive/40">
 				<CardHeader>
 					<CardTitle>{t("projects.settings.danger")}</CardTitle>

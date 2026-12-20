@@ -2085,6 +2085,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/0/projects/{org}/{project}/autofix/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Autofix Settings */
+        get: operations["autofix_autofix_settings_2172109104"];
+        /** Update Autofix Settings */
+        put: operations["autofix_update_autofix_settings_2172109104"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/0/issues/{issue_id}/autofix/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Autofix History */
+        get: operations["autofix_autofix_history_3119747265"];
+        put?: never;
+        /** Start Autofix */
+        post: operations["autofix_start_autofix_3119747265"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/0/organizations/{org}/issues/{issue_id}/investigations/": {
         parameters: {
             query?: never;
@@ -2594,6 +2630,97 @@ export interface components {
              */
             created_at: string;
             detail: components["schemas"]["AuditDetail"];
+        };
+        /** AutoFixHistoryOut */
+        AutoFixHistoryOut: {
+            /** Items */
+            items: components["schemas"]["AutoFixRunOut"][];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "disabled" | "analyze" | "draft_pr";
+            /** Can Start */
+            can_start: boolean;
+        };
+        /** AutoFixRunOut */
+        AutoFixRunOut: {
+            /** Id */
+            id: number;
+            /** Issue Id */
+            issue_id: number;
+            /** Trigger */
+            trigger: string;
+            /** Attempt */
+            attempt: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+            /** Reason */
+            reason: string | null;
+            /** Summary */
+            summary: string | null;
+            /** Pr Url */
+            pr_url: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+        };
+        /** AutoFixSettingsIn */
+        AutoFixSettingsIn: {
+            /** Version */
+            version: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "disabled" | "analyze" | "draft_pr";
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "openai" | "anthropic" | "openrouter";
+            /** Model */
+            model: string;
+            /** Profile */
+            profile: string;
+            /** Consent */
+            consent: boolean;
+            /** Api Key */
+            api_key?: string | null;
+        };
+        /** AutoFixSettingsOut */
+        AutoFixSettingsOut: {
+            /** Version */
+            version: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "disabled" | "analyze" | "draft_pr";
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "openai" | "anthropic" | "openrouter";
+            /** Model */
+            model: string;
+            /** Profile */
+            profile: string;
+            /** Consent */
+            consent: boolean;
+            /** Has Api Key */
+            has_api_key: boolean;
+            /** Profiles */
+            profiles: string[];
+            /** Github Bound */
+            github_bound: boolean;
         };
         /** BindingIn */
         BindingIn: {
@@ -10499,6 +10626,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CodeownersApplied"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    autofix_autofix_settings_2172109104: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoFixSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    autofix_update_autofix_settings_2172109104: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                org: string;
+                project: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoFixSettingsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoFixSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    autofix_autofix_history_3119747265: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoFixHistoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    autofix_start_autofix_3119747265: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                issue_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoFixRunOut"];
                 };
             };
             /** @description Validation Error */

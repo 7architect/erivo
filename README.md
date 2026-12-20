@@ -85,6 +85,7 @@ The OpenAPI reference is at `http://localhost:8000/docs`.
 
 - Triage incoming errors individually or in bulk. Set priority, assign a person or team, snooze by time or impact, and resolve in a release or commit. Inspect grouping rules, fingerprints and sample events; split merged groups when their history is attributable.
 - Open **Analysis** for affected users, changes over time, similar issues, and GitHub or GitLab suspect commits. [Local investigations](docs/ai.md) work without an external model. Import a supported subset of CODEOWNERS after reviewing the proposed assignments.
+- [AutoFix](docs/autofix/README.md) can analyze new issues in batches using Hermes on Kubernetes and open a GitHub draft pull request after a regression check. It requires explicit project opt-in.
 - Follow a trace across accessible projects, including errors, logs, transactions and spans. Query errors, logs, transactions or metrics in **Discover**, compare time windows and save queries. Track performance issues and p95 regressions.
 - Watch masked rrweb recordings, explore sampled profiles and profile chunks, compare release health and record deployments. Upload source maps and native debug files.
 - Monitor scheduled jobs and uptime. Configure alert conditions, escalation and recovery, and deliver notifications through email, Slack, Telegram, webhooks, Jira Cloud, Linear or PagerDuty.

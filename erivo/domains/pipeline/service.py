@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.core.db import Database
 from erivo.core.settings import Settings
+from erivo.domains.autofix.repository import AutoFixRepository, Signal
 from erivo.domains.cron.service import CronService
 from erivo.domains.events.storage import FileStorage
 from erivo.domains.ingest.buffer import Entry, EventBuffer
@@ -205,6 +206,7 @@ class IngestPipelineService:
                 key = (event.entry.project_id, event.group.hash)
                 groups[mapping[key]].append(event)
 
+            signals: list[Signal] = []
             records: list[EventRecord] = []
             for issue_id, group in sorted(groups.items()):
                 project = projects[group[0].entry.project_id]
@@ -212,10 +214,14 @@ class IngestPipelineService:
                 status, meta = await repository.update_issue(issue_id, group)
                 if is_new:
                     repository.enqueue_notification(project, issue_id, "new_issue", group[0])
+                    signals.append(Signal(project.id, issue_id, "new_issue", group[0].event_id))
                 elif status in ("resolved", "ignored"):
-                    await self._maybe_reopen(
+                    regression = await self._maybe_reopen(
                         repository, IssueRepository(session), project, issue_id, status, meta, group
                     )
+
+                    if regression is not None:
+                        signals.append(Signal(project.id, issue_id, "regression", regression))
 
                 await self._persist_tags(repository, issue_id, group)
                 await repository.persist_buckets(issue_id, group)
@@ -223,6 +229,7 @@ class IngestPipelineService:
                     await self._sample_events(repository, project, issue_id, group, is_new)
                 )
 
+            await AutoFixRepository(session).enqueue(signals)
             await repository.insert_occurrences(groups, projects)
             await repository.copy_events(records)
             await repository.persist_releases_outcomes(events, projects)
@@ -254,7 +261,8 @@ class IngestPipelineService:
         status: str,
         meta: dict[str, Any],
         events: list[Normalized],
-    ) -> None:
+    ) -> UUID | None:
+        trigger = None
         # update_issue holds the issue row lock until commit, including the notification.
         if status == "ignored":
             if not await self._snooze_expired(issues, issue_id, meta, events):
@@ -272,6 +280,8 @@ class IngestPipelineService:
                 if key not in ("statusDetails", TRIAGE_STATE_KEY)
             },
         )
+
+        return trigger.event_id if trigger is not None else None
 
     async def _regression_trigger(
         self,
