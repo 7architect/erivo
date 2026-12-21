@@ -9,7 +9,7 @@ from mcp.types import ToolAnnotations
 
 from erivo.mcp.client import ErivoApiError, ErivoClient
 from erivo.mcp.config import McpConfig
-from erivo.mcp.shaping import compact_event, compact_transaction, compact_user_report
+from erivo.mcp.shaping import compact_event, compact_transaction, compact_user_report, fit
 
 READ = ToolAnnotations(read_only_hint=True)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False)
@@ -34,13 +34,19 @@ class McpTools:
     def _client(self, ctx: Context) -> ErivoClient:
         return ErivoClient(self._config.base_url, self._token(ctx))
 
+    @staticmethod
+    def _segment(value: str) -> str:
+        if not value or value in (".", "..") or "/" in value or "\\" in value:
+            raise ToolError("Invalid API path component")
+        return quote(value, safe="")
+
     def _org(self, org: str | None) -> str:
         value = org or self._config.org
         if not value:
             raise ToolError("organization is required; pass org or set MCP_ORG")
         if self._config.org and value != self._config.org:
             raise ToolError(f"MCP is scoped to organization {self._config.org}")
-        return value
+        return self._segment(value)
 
     def _project(self, project: str | None) -> str:
         value = project or self._config.project
@@ -48,7 +54,7 @@ class McpTools:
             raise ToolError("project is required; pass project or set MCP_PROJECT")
         if self._config.project and value != self._config.project:
             raise ToolError(f"MCP is scoped to project {self._config.project}")
-        return value
+        return self._segment(value)
 
     def _optional_project(self, project: str | None) -> str | None:
         if self._config.project:
@@ -56,6 +62,40 @@ class McpTools:
                 raise ToolError(f"MCP is scoped to project {self._config.project}")
             return self._config.project
         return project
+
+    def _project_params(self) -> dict[str, str]:
+        return {"project": self._config.project} if self._config.project else {}
+
+    def _matches_project(self, project: dict[str, Any]) -> bool:
+        scope = self._config.project
+        if not scope:
+            return True
+        if scope.isdecimal():
+            return str(project.get("id")) == scope
+        return project.get("slug") == scope
+
+    async def _issue(self, client: ErivoClient, org: str, issue_id: int) -> dict[str, Any]:
+        issue = await client.get(f"/api/0/organizations/{org}/issues/{issue_id}/")
+        if self._config.project and not self._matches_project(issue["project"]):
+            raise ToolError("Issue outside configured project")
+        return issue
+
+    def _release(self, release: dict[str, Any]) -> dict[str, Any]:
+        if not self._config.project:
+            return release
+        projects = [p for p in release["projects"] if self._matches_project(p)]
+        if not projects:
+            raise ToolError("Release outside configured project")
+        return {**release, "projects": projects}
+
+    async def _get_release(self, client: ErivoClient, org: str, version: str) -> dict[str, Any]:
+        if version in ("", ".", ".."):
+            raise ErivoApiError("Invalid release version")
+        release = await client.get(
+            f"/api/0/organizations/{org}/releases/{quote(version, safe='')}/",
+            params=self._project_params(),
+        )
+        return self._release(release)
 
     async def list_organizations(self, ctx: Context) -> list[dict[str, Any]]:
         """List organizations available to the current token."""
@@ -73,7 +113,8 @@ class McpTools:
         """List projects in an organization."""
         organization = self._org(org)
         async with self._client(ctx) as client:
-            return await client.get(f"/api/0/organizations/{organization}/projects/")
+            rows = await client.get(f"/api/0/organizations/{organization}/projects/")
+        return [row for row in rows if self._matches_project(row)]
 
     async def list_members(
         self,
@@ -122,7 +163,7 @@ class McpTools:
         """Get one issue by numeric ID."""
         organization = self._org(org)
         async with self._client(ctx) as client:
-            return await client.get(f"/api/0/organizations/{organization}/issues/{issue_id}/")
+            return await self._issue(client, organization, issue_id)
 
     async def get_issue_context(
         self,
@@ -137,8 +178,8 @@ class McpTools:
         issue_path = f"/api/0/organizations/{organization}/issues/{issue_id}/"
         events_path = f"/api/0/organizations/{organization}/issues/{issue_id}/events/"
         async with self._client(ctx) as client:
-            issue, tags, stats, events = await asyncio.gather(
-                client.get(issue_path),
+            issue = await self._issue(client, organization, issue_id)
+            tags, stats, events = await asyncio.gather(
                 client.get(f"{issue_path}tags/"),
                 client.get(f"/api/0/issues/{issue_id}/stats/"),
                 client.get(
@@ -162,7 +203,8 @@ class McpTools:
                 event_id = events[0].get("eventID") or events[0].get("id")
                 if event_id:
                     try:
-                        raw_event = await client.get(f"{events_path}{event_id}/")
+                        ref = self._segment(str(event_id))
+                        raw_event = await client.get(f"{events_path}{ref}/")
                         latest_event = compact_event(raw_event)
                     except ErivoApiError:
                         latest_event = None
@@ -171,23 +213,35 @@ class McpTools:
             version = issue.get("lastRelease") or issue.get("firstRelease")
             if version:
                 try:
-                    path = (
-                        f"/api/0/organizations/{organization}/releases/"
-                        f"{quote(str(version), safe='')}/"
-                    )
-                    release = await client.get(path)
+                    release = await self._get_release(client, organization, str(version))
                 except ErivoApiError:
                     release = None
 
-        return {
-            "issue": issue,
-            "tags": tags,
-            "stats": stats,
-            "recent_events": events,
-            "latest_event": latest_event,
-            "user_reports": reports,
-            "release": release,
-        }
+        return fit(
+            {
+                "issue": issue,
+                "tags": tags,
+                "stats": stats,
+                "recent_events": events,
+                "latest_event": latest_event,
+                "user_reports": reports,
+                "release": release,
+            }
+        )
+
+    async def get_latest_investigation(
+        self, ctx: Context, issue_id: int, org: str | None = None
+    ) -> dict[str, Any] | None:
+        """Read the latest stored investigation without triggering a new run."""
+        organization = self._org(org)
+        async with self._client(ctx) as client:
+            if self._config.project:
+                await self._issue(client, organization, issue_id)
+            rows = await client.get(
+                f"/api/0/organizations/{organization}/issues/{issue_id}/investigations/",
+                params={"limit": 1},
+            )
+        return fit(rows[0]) if rows else None
 
     async def list_issue_events(
         self,
@@ -199,6 +253,8 @@ class McpTools:
         """List recent events for an issue."""
         organization = self._org(org)
         async with self._client(ctx) as client:
+            if self._config.project:
+                await self._issue(client, organization, issue_id)
             return await client.get(
                 f"/api/0/organizations/{organization}/issues/{issue_id}/events/",
                 params={"limit": max(1, min(limit, 100))},
@@ -214,9 +270,12 @@ class McpTools:
     ) -> dict[str, Any]:
         """Get a compact event with exception, stack frames and breadcrumbs."""
         organization = self._org(org)
+        ref = self._segment(event_id)
         async with self._client(ctx) as client:
+            if self._config.project:
+                await self._issue(client, organization, issue_id)
             raw = await client.get(
-                f"/api/0/organizations/{organization}/issues/{issue_id}/events/{event_id}/"
+                f"/api/0/organizations/{organization}/issues/{issue_id}/events/{ref}/"
             )
         event = compact_event(raw)
         if not include_breadcrumbs:
@@ -230,8 +289,9 @@ class McpTools:
         org: str | None = None,
     ) -> Any:
         """Get hourly issue counts."""
-        self._org(org)
+        organization = self._org(org)
         async with self._client(ctx) as client:
+            await self._issue(client, organization, issue_id)
             return await client.get(f"/api/0/issues/{issue_id}/stats/")
 
     async def list_transactions(
@@ -261,9 +321,10 @@ class McpTools:
         """Get a transaction and its spans."""
         organization = self._org(org)
         selected_project = self._project(project)
+        ref = self._segment(transaction_id)
         async with self._client(ctx) as client:
             raw = await client.get(
-                f"/api/0/projects/{organization}/{selected_project}/transactions/{transaction_id}/"
+                f"/api/0/projects/{organization}/{selected_project}/transactions/{ref}/"
             )
         return compact_transaction(raw)
 
@@ -277,9 +338,10 @@ class McpTools:
         """Get all transactions and spans for one trace."""
         organization = self._org(org)
         selected_project = self._project(project)
+        ref = self._segment(trace_id)
         async with self._client(ctx) as client:
             return await client.get(
-                f"/api/0/projects/{organization}/{selected_project}/traces/{trace_id}/"
+                f"/api/0/projects/{organization}/{selected_project}/traces/{ref}/"
             )
 
     async def get_transaction_summary(
@@ -386,9 +448,10 @@ class McpTools:
         """Get replay segments. Payload is raw rrweb data and may be large."""
         organization = self._org(org)
         selected_project = self._project(project)
+        ref = self._segment(replay_id)
         async with self._client(ctx) as client:
             return await client.get(
-                f"/api/0/projects/{organization}/{selected_project}/replays/{replay_id}/"
+                f"/api/0/projects/{organization}/{selected_project}/replays/{ref}/"
             )
 
     async def list_profiles(
@@ -417,9 +480,10 @@ class McpTools:
         """Get one raw profile payload."""
         organization = self._org(org)
         selected_project = self._project(project)
+        ref = self._segment(profile_id)
         async with self._client(ctx) as client:
             return await client.get(
-                f"/api/0/projects/{organization}/{selected_project}/profiles/{profile_id}/"
+                f"/api/0/projects/{organization}/{selected_project}/profiles/{ref}/"
             )
 
     async def list_alert_deliveries(
@@ -457,7 +521,7 @@ class McpTools:
         if period:
             params["period"] = period
         path = (
-            f"/api/0/projects/{organization}/{selected_project}/logs/"
+            f"/api/0/projects/{organization}/{self._segment(selected_project)}/logs/"
             if selected_project
             else f"/api/0/organizations/{organization}/logs/"
         )
@@ -472,7 +536,12 @@ class McpTools:
         """List releases in an organization."""
         organization = self._org(org)
         async with self._client(ctx) as client:
-            return await client.get(f"/api/0/organizations/{organization}/releases/")
+            rows = await client.get(f"/api/0/organizations/{organization}/releases/")
+        return [
+            self._release(row)
+            for row in rows
+            if not self._config.project or any(self._matches_project(p) for p in row["projects"])
+        ]
 
     async def get_release(
         self,
@@ -483,9 +552,7 @@ class McpTools:
         """Get a release by version string."""
         organization = self._org(org)
         async with self._client(ctx) as client:
-            return await client.get(
-                f"/api/0/organizations/{organization}/releases/{quote(version, safe='')}/"
-            )
+            return await self._get_release(client, organization, version)
 
     async def list_monitors(
         self,
@@ -495,7 +562,10 @@ class McpTools:
         """List cron/uptime monitor check-ins."""
         organization = self._org(org)
         async with self._client(ctx) as client:
-            return await client.get(f"/api/0/organizations/{organization}/monitors/")
+            return await client.get(
+                f"/api/0/organizations/{organization}/monitors/",
+                params=self._project_params(),
+            )
 
     async def get_monitor_checks(
         self,
@@ -506,10 +576,14 @@ class McpTools:
     ) -> list[dict[str, Any]]:
         """List recent check-ins for one monitor."""
         organization = self._org(org)
+        ref = self._segment(monitor_slug)
         async with self._client(ctx) as client:
             return await client.get(
-                f"/api/0/organizations/{organization}/monitors/{monitor_slug}/checks/",
-                params={"limit": max(1, min(limit, 500))},
+                f"/api/0/organizations/{organization}/monitors/{ref}/checks/",
+                params={
+                    "limit": max(1, min(limit, 500)),
+                    **self._project_params(),
+                },
             )
 
     async def get_outcomes(
@@ -522,7 +596,7 @@ class McpTools:
         organization = self._org(org)
         selected_project = self._optional_project(project)
         path = (
-            f"/api/0/projects/{organization}/{selected_project}/stats/"
+            f"/api/0/projects/{organization}/{self._segment(selected_project)}/stats/"
             if selected_project
             else f"/api/0/organizations/{organization}/stats/"
         )
@@ -549,6 +623,8 @@ class McpTools:
         if assigned_to is not None:
             body["assignedTo"] = assigned_to
         async with self._client(ctx) as client:
+            if self._config.project:
+                await self._issue(client, organization, issue_id)
             return await client.put(
                 f"/api/0/organizations/{organization}/issues/{issue_id}/",
                 body,
@@ -568,6 +644,8 @@ class McpTools:
             raise ToolError("target cannot be a source")
         organization = self._org(org)
         async with self._client(ctx) as client:
+            if self._config.project:
+                await self._issue(client, organization, target)
             return await client.post(
                 f"/api/0/organizations/{organization}/issues/merge/",
                 {"target": target, "sources": sources},
@@ -585,6 +663,8 @@ class McpTools:
             raise ToolError("comment body is required")
         organization = self._org(org)
         async with self._client(ctx) as client:
+            if self._config.project:
+                await self._issue(client, organization, issue_id)
             return await client.post(
                 f"/api/0/organizations/{organization}/issues/{issue_id}/comments/",
                 {"body": body},
@@ -624,6 +704,12 @@ def register_read_tools(server: MCPServer, tools: McpTools) -> None:
         description="Get compact investigation context for an issue: details, tags, "
         "hourly stats, recent events, latest stack trace and user reports. "
         "Call this before diagnosing an issue.",
+        annotations=READ,
+    )
+    server.add_tool(
+        tools.get_latest_investigation,
+        description="Read the last saved investigation, evidence and recommended actions. "
+        "Returns null without a report history. Does not start a run or contact a model.",
         annotations=READ,
     )
     server.add_tool(

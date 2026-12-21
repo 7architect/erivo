@@ -59,3 +59,21 @@ def test_fit_marks_truncated() -> None:
     result = fit({"eventID": "abc", "blob": "x" * (300 * 1024)})
 
     assert result["truncated"] is True
+
+
+def test_malformed_optional_sections_and_large_message_are_bounded():
+    import orjson
+
+    from erivo.mcp.shaping import MAX_TOOL_BYTES
+
+    result = compact_event(
+        {
+            "message": "界" * 100_000,
+            "eventID": "keep",
+            "contexts": "unexpected",
+            "breadcrumbs": {"values": [None]},
+            "exception": {"values": [False, {"stacktrace": {"frames": [None]}}]},
+        }
+    )
+    assert len(orjson.dumps(result)) <= MAX_TOOL_BYTES
+    assert result["summary"]["eventID"] == "keep"

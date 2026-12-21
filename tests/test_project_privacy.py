@@ -302,3 +302,32 @@ async def test_symbolication_does_not_copy_closed_release_files_into_open_events
         assert await releases.symbolication_files(1, [debug_id], "mixed", "") == []
         visible = await releases.symbolication_files(2, [debug_id], "mixed", "")
         assert [file.name for file, _ in visible] == ["app.js.map"]
+
+
+async def test_mcp_follows_api_token_scope_and_revocation(acl, monkeypatch):
+    from functools import partial
+    from types import SimpleNamespace
+
+    from erivo.mcp.client import ErivoApiError
+    from erivo.mcp.config import McpConfig
+    from erivo.mcp.tools import McpTools
+
+    app, _, db, member, *_ = acl
+    service = await app.state.container.get(IdentityService)
+    token = await service.issue_token(member.id, "mcp", ["event:read"])
+    monkeypatch.setattr(
+        "erivo.mcp.client.httpx.AsyncClient", partial(AsyncClient, transport=ASGITransport(app=app))
+    )
+    ctx = SimpleNamespace(headers={"Authorization": f"Bearer {token.token}"})
+    tools = McpTools(
+        McpConfig("http://test", None, "demo", "open", True, "stdio", "127.0.0.1", 8001)
+    )
+    assert (await tools.get_issue(ctx, 1))["project"]["slug"] == "open"
+    assert await tools.get_latest_investigation(ctx, 1) is None
+    with pytest.raises(ErivoApiError, match="403"):
+        await tools.update_issue(ctx, 1, status="resolved")
+    async with db.session() as session:
+        assert (await session.get(Issue, 1)).status == "unresolved"
+    await service.revoke_token(await service.authenticate(token.token), token.id)
+    with pytest.raises(ErivoApiError, match="401"):
+        await tools.get_issue(ctx, 1)
