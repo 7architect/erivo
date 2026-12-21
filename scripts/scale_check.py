@@ -22,6 +22,7 @@ from uuid import UUID, uuid4
 import asyncpg
 import docker
 import httpx
+import psutil
 from redis.asyncio import Redis
 from sentry_sdk import Client
 from sentry_sdk.envelope import Envelope
@@ -236,9 +237,12 @@ async def exercise(
     ) -> subprocess.Popen[bytes]:
         home = directory / name
         home.mkdir()
+        cmd = [sys.executable, "-m", "erivo", command]
+        if args.app_cpus and command == "run":
+            cmd = ["taskset", "--cpu-list", ",".join(map(str, args.app_cpus)), *cmd]
         with (directory / f"{name}.log").open("wb") as log:
             process = subprocess.Popen(
-                [sys.executable, "-m", "erivo", command],
+                cmd,
                 cwd=directory,
                 env=env
                 | {
@@ -262,6 +266,19 @@ async def exercise(
     api_processes = [launch(f"api-{i}", "api", api) for i, api in enumerate(apis)]
     workers = {name: launch(name, "worker") for name in ("worker-0", "worker-1")}
 
+    def report_memory(label: str) -> None:
+        roles = {f"api-{i}": process for i, process in enumerate(api_processes)} | workers
+        for name, process in roles.items():
+            if process.poll() is not None:
+                continue
+            parent = psutil.Process(process.pid)
+            tree = [parent, *parent.children(recursive=True)]
+            if args.app_cpus:
+                for member in tree:
+                    require(set(member.cpu_affinity()) == set(args.app_cpus), f"{name} affinity")
+            rss = [round(member.memory_info().rss / 1024**2, 1) for member in tree]
+            print(f"{label} {name} RSS MiB (parent, children): {rss}")
+
     async def worker_ready(name: str) -> bool:
         require(workers[name].poll() is None, f"{name} exited")
         return (directory / name / ".erivo-heartbeat").exists()
@@ -284,10 +301,17 @@ async def exercise(
             await wait_for(f"API {i} readiness", lambda i=i: api_ready(i))
         for name in workers:
             await wait_for(f"{name} heartbeat", lambda name=name: worker_ready(name))
+        server = await redis.info("server")
+        print(
+            f"PostgreSQL {await db.fetchval('SHOW server_version')}, "
+            f"Valkey {server.get('valkey_version', server['redis_version'])}, "
+            f"application CPUs: {args.app_cpus or 'inherited'}"
+        )
+        report_memory("ready")
         projects, headers = await setup(http, apis[0])
         traffic = asyncio.Semaphore(args.concurrency)
 
-        async def send(sample: Sample, api: str) -> float:
+        async def send(sample: Sample, api: str) -> tuple[float, float]:
             envelope = Envelope(headers={"event_id": sample.id.hex, "dsn": sample.project.dsn(api)})
             envelope.add_event(sample.event())
             async with traffic:
@@ -299,7 +323,7 @@ async def exercise(
                 )
                 elapsed = time.monotonic() - start
             require(response_json(response, 200)["id"] == sample.id.hex, "Ingest ID mismatch")
-            return elapsed
+            return start, elapsed
 
         async def drain() -> bool:
             require(await redis.xlen(DEAD) == 0, "Pipeline produced dead letters")
@@ -314,19 +338,41 @@ async def exercise(
             ]
 
         async def burst(events: list[Sample], label: str) -> None:
+            async def visible() -> bool:
+                found = response_json(
+                    await http.get(
+                        f"{apis[0]}/api/0/organizations/scale/issues/",
+                        headers=headers,
+                        params={"query": f"scale_case:{events[-1].id.hex}"},
+                    ),
+                    200,
+                )
+                return len(found) == 1
+
+            async def observed(probe: Callable[[], Awaitable[bool]]) -> float:
+                await wait_for(f"{label} {probe.__name__}", probe, deadline_s=90)
+                return time.monotonic()
+
             started = time.monotonic()
             times = await asyncio.gather(
                 *(send(event, apis[i % 2]) for i, event in enumerate(events))
             )
             accepted = time.monotonic()
-            await wait_for(f"{label} drain", drain, deadline_s=90)
-            done = time.monotonic()
-            p99_ms = sorted(times)[math.ceil(len(times) * 0.99) - 1] * 1000
+            backlog = await redis.xlen(STREAM)
+            in_flight = (await redis.xpending(STREAM, GROUP))["pending"]
+            done, seen = await asyncio.gather(observed(drain), observed(visible))
+            latencies = sorted(elapsed * 1000 for _, elapsed in times)
+            p95_ms = latencies[math.ceil(len(times) * 0.95) - 1]
+            p99_ms = latencies[math.ceil(len(times) * 0.99) - 1]
             print(
                 f"{label}: {len(events)} HTTP 200; ingest={len(events) / (accepted - started):.0f} "
-                f"req/s, HTTP p99={p99_ms:.1f} ms; send+drain={done - started:.3f}s "
-                f"({len(events) / (done - started):.0f} events/s)"
+                f"req/s, HTTP p95={p95_ms:.1f} ms, p99={p99_ms:.1f} ms; "
+                f"after send: backlog={backlog}, pending={in_flight}; "
+                f"send+drain={done - started:.3f}s "
+                f"({len(events) / (done - started):.0f} events/s); "
+                f"last sample POST to search result={seen - times[-1][0]:.3f}s"
             )
+            report_memory("drained")
 
         # Hold the writer lock so both workers have observable pending entries and no ACK races.
         async def lock_projects() -> None:
@@ -466,12 +512,17 @@ async def exercise(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--app-cpus", type=int, nargs="+", help="Linux CPU IDs shared by API and worker processes"
+    )
     parser.add_argument("--events", type=int, default=4096, help="Baseline events (default: 4096)")
     parser.add_argument("--groups", type=int, default=1024, help="Baseline groups (default: 1024)")
     parser.add_argument(
         "--concurrency", type=int, default=64, help="In-flight HTTP sends (default: 64)"
     )
     args = parser.parse_args()
+    if args.app_cpus and not set(args.app_cpus) <= os.sched_getaffinity(0):
+        parser.error("Choose application CPUs within the current affinity mask")
     if not 64 <= args.events <= 20000 or not 2 <= args.groups <= args.events:
         parser.error("Require 64 <= events <= 20000 and 2 <= groups <= events")
     if not 2 <= args.concurrency <= 100:
