@@ -87,3 +87,28 @@ def test_real_python_sdk_fixture():
     assert (
         decompress(path.with_suffix(".envelope.gz").read_bytes(), "gzip", 20 * 1024 * 1024) == data
     )
+
+
+@pytest.mark.parametrize("encoding", ["", "identity", "Identity"])
+async def test_plain_body_stays_on_loop_and_enforces_stream_limit(monkeypatch, encoding):
+    from starlette.requests import Request
+
+    from erivo.domains.ingest.compression import read_body
+
+    def request():
+        chunks = iter([b"abc", b"def"])
+
+        async def receive():
+            chunk = next(chunks)
+            return {"type": "http.request", "body": chunk, "more_body": chunk == b"abc"}
+
+        headers = [(b"content-encoding", encoding.encode())] if encoding else []
+        return Request({"type": "http", "headers": headers}, receive)
+
+    def unexpected_offload(*args):
+        pytest.fail("uncompressed data does not require a decompression thread")
+
+    monkeypatch.setattr(asyncio, "to_thread", unexpected_offload)
+    assert await read_body(request(), 6) == b"abcdef"
+    with pytest.raises(TooLargeError):
+        await read_body(request(), 5)

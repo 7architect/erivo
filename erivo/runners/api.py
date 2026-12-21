@@ -121,6 +121,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         generate_unique_id_function=operation_id,
     )
 
+    # Match SDK traffic before scanning the management routes under /api/0.
+    def raw_endpoint(kind: str) -> Any:
+        async def endpoint(request: Request) -> Any:
+            request.path_params["kind"] = kind
+            return await request.app.state.ingest(request)
+
+        return endpoint
+
+    for kind in ("envelope", "store", "security"):
+        for suffix in ("", "/"):
+            app.router.routes.append(
+                Route(
+                    f"/api/{{project_id:int}}/{kind}{suffix}",
+                    raw_endpoint(kind),
+                    methods=["POST", "OPTIONS"],
+                )
+            )
+
     for router in (
         identity,
         organizations,
@@ -199,23 +217,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"version": "0", "auth": None}
 
     app.include_router(health)
-
-    def raw_endpoint(kind: str) -> Any:
-        async def endpoint(request: Request) -> Any:
-            request.path_params["kind"] = kind
-            return await request.app.state.ingest(request)
-
-        return endpoint
-
-    for kind in ("envelope", "store", "security"):
-        for suffix in ("", "/"):
-            app.router.routes.append(
-                Route(
-                    f"/api/{{project_id:int}}/{kind}{suffix}",
-                    raw_endpoint(kind),
-                    methods=["POST", "OPTIONS"],
-                )
-            )
 
     static_directory = Path(__file__).resolve().parent.parent / "static"
     if static_directory.is_dir():
