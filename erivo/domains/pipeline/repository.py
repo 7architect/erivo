@@ -4,7 +4,7 @@ from itertools import batched
 from typing import Any, NamedTuple, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from sqlalchemy import Table, case, func, insert, select, tuple_, update
+from sqlalchemy import Table, bindparam, case, func, insert, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.core.sql import insert_for, is_sqlite
@@ -84,60 +84,35 @@ class PipelineRepository:
             }
             for (project_id, receipt_id), entry in identities.items()
         ]
-        statement = (
-            insert_for(self._session, EventReceipt)
-            .values(rows)
-            .on_conflict_do_nothing()
-            .returning(EventReceipt.project_id, EventReceipt.event_id)
-        )
-        inserted = await self._session.execute(statement)
+        accepted = await self._reserve_receipts(rows)
         return {
-            (row["project_id"], identities[row["project_id"], row["event_id"]].delivery_id)
-            for row in inserted.mappings()
+            (project_id, identities[project_id, event_id].delivery_id)
+            for project_id, event_id in accepted
         }
 
     async def reserve_events(self, events: list[Normalized]) -> set[tuple[int, UUID]]:
-        if not events:
+        return await self._reserve_receipts(
+            [
+                {
+                    "project_id": event.entry.project_id,
+                    "event_id": event.event_id,
+                    "received_at": event.received,
+                }
+                for event in events
+            ]
+        )
+
+    async def _reserve_receipts(self, rows: list[dict[str, Any]]) -> set[tuple[int, UUID]]:
+        if not rows:
             return set()
-
-        if not is_sqlite(self._session):
-            return await self._copy_receipts(events)
-
-        rows = [
-            {
-                "project_id": event.entry.project_id,
-                "event_id": event.event_id,
-                "received_at": event.received,
-            }
-            for event in events
-        ]
+        # SQLAlchemy batches RETURNING inserts within the active transaction.
         statement = (
-            insert_for(self._session, EventReceipt)
-            .values(rows)
+            insert_for(self._session, EventReceipt.__table__)
             .on_conflict_do_nothing()
             .returning(EventReceipt.project_id, EventReceipt.event_id)
         )
-        inserted = await self._session.execute(statement)
+        inserted = await self._session.execute(statement, rows)
         return {(row["project_id"], row["event_id"]) for row in inserted.mappings()}
-
-    async def _copy_receipts(self, events: list[Normalized]) -> set[tuple[int, UUID]]:
-        raw = await (await self._session.connection()).get_raw_connection()
-        driver = cast("Any", raw.driver_connection)
-        await driver.execute(
-            "CREATE TEMP TABLE incoming_receipts("
-            "project_id bigint,event_id uuid,received_at timestamptz"
-            ") ON COMMIT DROP"
-        )
-        await driver.copy_records_to_table(
-            "incoming_receipts",
-            records=[(event.entry.project_id, event.event_id, event.received) for event in events],
-        )
-        accepted = await driver.fetch(
-            "INSERT INTO event_receipts "
-            "SELECT project_id,event_id,received_at FROM incoming_receipts "
-            "ON CONFLICT DO NOTHING RETURNING project_id,event_id"
-        )
-        return {(row["project_id"], row["event_id"]) for row in accepted}
 
     async def find_issues(self, keys: list[tuple[int, bytes]]) -> dict[tuple[int, bytes], int]:
         # Merge and split can change a route even while the old issue is still alive.
@@ -256,71 +231,108 @@ class PipelineRepository:
             )
         )
 
-    async def update_issue(
-        self, issue_id: int, events: list[Normalized]
-    ) -> tuple[str, dict[str, Any]]:
-        latest = max(events, key=lambda event: event.timestamp)
-        first = min(event.timestamp for event in events)
-        release_value = (
-            func.coalesce(latest.release, Issue.last_release)
-            if latest.release is not None
-            else Issue.last_release
-        )
+    async def update_issues(
+        self, groups: dict[int, list[Normalized]]
+    ) -> dict[int, tuple[str, dict[str, Any]]]:
+        # Lock in the same order as triage before reading status and writing counters.
+        # The locks protect sampling and notification decisions until commit.
+        states: dict[int, tuple[str, dict[str, Any]]] = {}
+        for ids in batched(sorted(groups), 500, strict=False):
+            query = (
+                select(Issue.id, Issue.status, Issue.meta)
+                .where(Issue.id.in_(ids))
+                .order_by(Issue.id)
+            )
+            result = await self._session.execute(query.with_for_update())
+            states.update({issue_id: (status, meta) for issue_id, status, meta in result})
+        if len(states) != len(groups):
+            raise LookupError("issue not found")
+        if not states:
+            return states
+
+        rows: list[dict[str, Any]] = []
+        for issue_id in states:
+            events = groups[issue_id]
+            latest = max(events, key=lambda event: event.timestamp)
+            rows.append(
+                {
+                    "target_id": issue_id,
+                    "increment": len(events),
+                    "earliest": min(event.timestamp for event in events),
+                    "latest": latest.timestamp,
+                    "latest_level": latest.level,
+                    "latest_release": latest.release,
+                }
+            )
+        last = bindparam("latest", type_=Issue.last_seen.type)
+        newer = last >= Issue.last_seen
         statement = (
-            update(Issue)
-            .where(Issue.id == issue_id)
+            update(cast("Table", Issue.__table__))
+            .where(Issue.id == bindparam("target_id"))
             .values(
-                times_seen=Issue.times_seen + len(events),
-                first_seen=func.least(Issue.first_seen, first),
-                last_seen=func.greatest(Issue.last_seen, latest.timestamp),
+                times_seen=Issue.times_seen + bindparam("increment"),
+                first_seen=func.least(
+                    Issue.first_seen, bindparam("earliest", type_=Issue.first_seen.type)
+                ),
+                last_seen=func.greatest(Issue.last_seen, last),
                 level=case(
-                    (latest.timestamp >= Issue.last_seen, latest.level),
-                    else_=Issue.level,
+                    (newer, bindparam("latest_level", type_=Issue.level.type)), else_=Issue.level
                 ),
                 last_release=case(
-                    (latest.timestamp >= Issue.last_seen, release_value),
+                    (
+                        newer,
+                        func.coalesce(
+                            bindparam("latest_release", type_=Issue.last_release.type),
+                            Issue.last_release,
+                        ),
+                    ),
                     else_=Issue.last_release,
                 ),
             )
-            .returning(Issue.status, Issue.meta)
         )
-        row = (await self._session.execute(statement)).one_or_none()
-        if row is None:
-            raise LookupError("issue not found")
-        status, meta = row
-        return status, meta
+        await self._session.execute(statement, rows)
+        return states
 
-    async def persist_buckets(
-        self,
-        issue_id: int,
-        events: list[Normalized],
-    ) -> None:
-        buckets = Counter(event.hour for event in events)
+    async def persist_buckets(self, groups: dict[int, list[Normalized]]) -> None:
+        buckets = Counter(
+            (issue_id, event.hour) for issue_id, events in groups.items() for event in events
+        )
         if not buckets:
             return
-        statement = insert_for(self._session, IssueStatBucket).values(
-            [
-                {"issue_id": issue_id, "bucket": hour, "count": count}
-                for hour, count in sorted(buckets.items())
-            ]
-        )
+        rows = [
+            {"issue_id": issue_id, "bucket": hour, "count": count}
+            for (issue_id, hour), count in sorted(buckets.items())
+        ]
+        statement = insert_for(self._session, IssueStatBucket.__table__)
         statement = statement.on_conflict_do_update(
             index_elements=[IssueStatBucket.issue_id, IssueStatBucket.bucket],
             set_={"count": IssueStatBucket.count + statement.excluded.count},
         )
-        await self._session.execute(statement)
+        await self._session.execute(statement, rows)
 
-    async def stored_count(self, issue_id: int, hour: datetime) -> int:
-        statement = (
-            select(func.count())
-            .select_from(Event)
-            .where(
-                Event.issue_id == issue_id,
-                Event.received_at >= hour,
-                Event.received_at < hour + timedelta(hours=1),
-            )
-        )
-        return await self._session.scalar(statement) or 0
+    async def stored_counts(
+        self, groups: dict[int, list[Normalized]]
+    ) -> dict[tuple[int, datetime], int]:
+        by_hour: defaultdict[datetime, set[int]] = defaultdict(set)
+        for issue_id, events in groups.items():
+            for event in events:
+                by_hour[event.receive_hour].add(issue_id)
+
+        counts: dict[tuple[int, datetime], int] = {}
+        for hour, issue_ids in by_hour.items():
+            for ids in batched(issue_ids, 500, strict=False):
+                query = (
+                    select(Event.issue_id, func.count())
+                    .where(
+                        Event.issue_id.in_(ids),
+                        Event.received_at >= hour,
+                        Event.received_at < hour + timedelta(hours=1),
+                    )
+                    .group_by(Event.issue_id)
+                )
+                for issue_id, count in await self._session.execute(query):
+                    counts[issue_id, hour] = count
+        return counts
 
     async def known_tags(
         self, keys: tuple[tuple[int, str], ...]

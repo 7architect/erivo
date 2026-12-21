@@ -581,6 +581,71 @@ async def test_attachment_failure_survives_dead_letter_outage(resources, tmp_pat
     assert await buffer.stats() == {"length": 0, "pending": 0, "dead": 0, "lag_ms": 0}
 
 
+async def test_batched_issue_updates_and_sampling_across_hours(resources, tmp_path):
+    database, redis, settings = resources
+    settings.STORE_PER_ISSUE_HOURLY = 1
+    await PartitionManager(database, settings).maintain()
+    storage = LocalStorage(str(tmp_path))
+    pipeline = IngestPipelineService(
+        database,
+        ValkeyStreamBuffer(redis, "worker", 20),
+        storage,
+        Symbolicator(database, storage, settings),
+        redis,
+        settings,
+    )
+    hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+
+    def entry(group, offset, level, release):
+        when = hour + timedelta(seconds=offset)
+        payload = orjson.dumps(
+            {
+                "message": "test",
+                "fingerprint": [group],
+                "timestamp": when.isoformat(),
+                "level": level,
+                "release": release,
+            }
+        )
+        return Entry(1, "event", uuid4().hex, int(when.timestamp() * 1000), "", payload)
+
+    groups = ["one", "two", "three"]
+    await pipeline.persist_batch([entry(group, -1, "warning", "prior") for group in groups])
+    entries = [
+        item
+        for group in groups
+        for item in (
+            entry(group, 1, "error", None),
+            entry(group, -30, "fatal", "older"),
+            entry(group, 0, "warning", "intermediate"),
+        )
+    ]
+    statements = []
+
+    def trace(conn, cursor, statement, parameters, context, executemany):
+        statements.append(" ".join(statement.lower().split()))
+
+    event.listen(database.engine.sync_engine, "before_cursor_execute", trace)
+    try:
+        await pipeline.persist_batch(entries)
+    finally:
+        event.remove(database.engine.sync_engine, "before_cursor_execute", trace)
+    assert sum(sql.startswith("update issues ") for sql in statements) == 1
+    assert sum(sql.startswith("insert into issue_stat_buckets ") for sql in statements) == 1
+    assert sum(" from events " in sql for sql in statements) == 2
+    await pipeline.persist_batch(entries)
+    async with database.session() as session:
+        issues = (await session.scalars(select(Issue))).all()
+        assert len(issues) == 3
+        for issue in issues:
+            assert (issue.times_seen, issue.level, issue.last_release) == (4, "error", "prior")
+            assert issue.first_seen.replace(tzinfo=UTC) == hour - timedelta(seconds=30)
+            assert issue.last_seen.replace(tzinfo=UTC) == hour + timedelta(seconds=1)
+            buckets = select(IssueStatBucket.count).where(IssueStatBucket.issue_id == issue.id)
+            assert list(await session.scalars(buckets.order_by(IssueStatBucket.bucket))) == [2, 2]
+            assert await session.scalar(select(func.count()).where(Event.issue_id == issue.id)) == 2
+
+
 async def test_batch_tags_preserve_per_issue_cap_and_counts(resources, tmp_path):
     database, redis, settings = resources
     settings.TAG_VALUES_PER_KEY_CAP = 2

@@ -212,7 +212,6 @@ class PerformanceService:
             )
             pending[digest] = (evidence, event)
 
-        # Reserve once per DB transaction, including on PostgreSQL's COPY path.
         issue_ids = await self._persist_events(
             pipeline, ownership, project, [event for _, event in pending.values()]
         )
@@ -262,22 +261,24 @@ class PerformanceService:
         groups: defaultdict[int, list[Normalized]] = defaultdict(list)
         for event in accepted_events:
             groups[mapping[project.id, event.group.hash]].append(event)
+        states = await repo.update_issues(groups)
+        stored = await repo.stored_counts(groups)
         records: list[EventRecord] = []
         for issue_id, group in sorted(groups.items()):
-            status, meta = await repo.update_issue(issue_id, group)
+            status, meta = states[issue_id]
             if issue_id in new:
                 repo.enqueue_notification(project, issue_id, "new_issue", group[0])
             elif status != "unresolved":
                 await _reopen(repo, project, issue_id, status, meta, group)
-            await repo.persist_buckets(issue_id, group)
-            records.extend(await self._sample(repo, project, issue_id, group, issue_id in new))
+            records.extend(self._sample(stored, project, issue_id, group, issue_id in new))
+        await repo.persist_buckets(groups)
         await repo.insert_occurrences(groups, {project.id: project})
         await repo.copy_events(records)
         return {digest: issue_id for (_, digest), issue_id in mapping.items()}
 
-    async def _sample(
+    def _sample(
         self,
-        repo: PipelineRepository,
+        stored: dict[tuple[int, datetime], int],
         project: Project,
         issue_id: int,
         group: list[Normalized],
@@ -291,7 +292,7 @@ class PerformanceService:
         )
         records: list[EventRecord] = []
         for hour, events in sorted(by_hour.items()):
-            previous = await repo.stored_count(issue_id, hour)
+            previous = stored.get((issue_id, hour), 0)
             count = allowed_count(previous, len(events), limit, is_new and not records)
             examples = select_examples(events, count) if 1 < count < len(events) else events[:count]
             records.extend(EventRecord.from_event(event, issue_id) for event in examples)

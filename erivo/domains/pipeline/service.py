@@ -206,11 +206,13 @@ class IngestPipelineService:
                 key = (event.entry.project_id, event.group.hash)
                 groups[mapping[key]].append(event)
 
+            states = await repository.update_issues(groups)
+            stored = await repository.stored_counts(groups)
             records: list[EventRecord] = []
             for issue_id, group in sorted(groups.items()):
                 project = projects[group[0].entry.project_id]
                 is_new = issue_id in new_issues
-                status, meta = await repository.update_issue(issue_id, group)
+                status, meta = states[issue_id]
                 if is_new:
                     repository.enqueue_notification(project, issue_id, "new_issue", group[0])
                 elif status in ("resolved", "ignored"):
@@ -218,11 +220,9 @@ class IngestPipelineService:
                         repository, IssueRepository(session), project, issue_id, status, meta, group
                     )
 
-                await repository.persist_buckets(issue_id, group)
-                records.extend(
-                    await self._sample_events(repository, project, issue_id, group, is_new)
-                )
+                records.extend(self._sample_events(stored, project, issue_id, group, is_new))
 
+            await repository.persist_buckets(groups)
             await self._persist_tags(repository, groups)
             await repository.insert_occurrences(groups, projects)
             await repository.copy_events(records)
@@ -256,7 +256,7 @@ class IngestPipelineService:
         meta: dict[str, Any],
         events: list[Normalized],
     ) -> None:
-        # update_issue holds the issue row lock until commit, including the notification.
+        # update_issues holds the issue row lock until commit, including the notification.
         if status == "ignored":
             if not await self._snooze_expired(issues, issue_id, meta, events):
                 return
@@ -433,9 +433,9 @@ class IngestPipelineService:
             if rows:
                 await repository.upsert_tags(rows)
 
-    async def _sample_events(
+    def _sample_events(
         self,
-        repository: PipelineRepository,
+        stored: dict[tuple[int, datetime], int],
         project: Project,
         issue_id: int,
         events: list[Normalized],
@@ -452,7 +452,7 @@ class IngestPipelineService:
 
         records: list[EventRecord] = []
         for hour, items in sorted(by_hour.items()):
-            previous = await repository.stored_count(issue_id, hour)
+            previous = stored.get((issue_id, hour), 0)
             count = allowed_count(previous, len(items), limit, is_new)
             if 1 < count < len(items):
                 from erivo.domains.pipeline.sampling import select_examples
@@ -509,18 +509,33 @@ class IngestPipelineService:
         attachments = await asyncio.gather(
             *(self._store_attachment(entry) for entry in batch if entry.type == "attachment")
         )
-        events = await asyncio.gather(
-            *(
-                self._normalize(
-                    entry,
-                    scrubbers[entry.project_id],
-                    grouping=settings.get(entry.project_id, {}).get("grouping", "default"),
-                    rules=rules.get(entry.project_id),
-                )
-                for entry in batch
-                if entry.type in ERROR_ITEM_TYPES
-            )
+        errors = [entry for entry in batch if entry.type in ERROR_ITEM_TYPES]
+        payloads = await asyncio.gather(
+            *(self._symbolicator.symbolicate(entry) for entry in errors if entry.type != "security")
         )
+
+        def normalize_errors() -> list[Normalized]:
+            # Keep batch order for sampling and triage, including interleaved CSP reports.
+            mapped = iter(payloads)
+            result: list[Normalized] = []
+            for entry in errors:
+                scrubber = scrubbers[entry.project_id]
+                grouping_rules = rules.get(entry.project_id)
+                if entry.type == "security":
+                    result.append(_normalize_security(entry, scrubber, grouping_rules))
+                    continue
+                result.append(
+                    normalize(
+                        entry,
+                        next(mapped),
+                        scrubber,
+                        grouping=settings.get(entry.project_id, {}).get("grouping", "default"),
+                        rules=grouping_rules,
+                    )
+                )
+            return result
+
+        events = await asyncio.to_thread(normalize_errors) if errors else []
         telemetry = await asyncio.gather(
             *(
                 asyncio.to_thread(self._decode_telemetry, entry, scrubbers[entry.project_id])
@@ -529,7 +544,7 @@ class IngestPipelineService:
             )
         )
         return PreparedBatch(
-            attachments=list(attachments), events=list(events), telemetry=list(telemetry)
+            attachments=list(attachments), events=events, telemetry=list(telemetry)
         )
 
     @staticmethod
@@ -571,16 +586,6 @@ class IngestPipelineService:
         key = f"attachments/{entry.project_id}/{entry.event_id}/{entry.delivery_id}/{digest}"
         await self._storage.put(key, entry.payload)
         return entry, key
-
-    async def _normalize(
-        self, entry: Entry, scrubber: Scrubber, *, grouping: str, rules: GroupingRules | None
-    ) -> Normalized:
-        if entry.type == "security":
-            return await asyncio.to_thread(_normalize_security, entry, scrubber, rules)
-        payload = await self._symbolicator.symbolicate(entry)
-        return await asyncio.to_thread(
-            normalize, entry, payload, scrubber, grouping=grouping, rules=rules
-        )
 
     async def after_commit(
         self,
