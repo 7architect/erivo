@@ -29,7 +29,7 @@ export function TraceDetailPage() {
 	const { params, apply } = useUrlFilters();
 	const scope = params.get("scope") === "project" ? "project" : "organization";
 	const timeline = params.get("view") === "timeline";
-	const { data, isPending, error } = useQuery({
+	const { data, isPending, isFetching, error, refetch } = useQuery({
 		...traceQuery(org, project, traceId, scope),
 		enabled: !timeline,
 	});
@@ -122,7 +122,7 @@ export function TraceDetailPage() {
 			</ButtonGroup>
 			<Tabs value={timeline || noTransactions ? "timeline" : "waterfall"}
 				onValueChange={(value) => apply({ view: value === "timeline" ? value : null })}>
-				<TabsList className="max-w-full">
+				<TabsList className="max-w-full" aria-label={t("traces.title")}>
 					<TabsTrigger value="waterfall" disabled={noTransactions}>{t("traces.waterfall")}</TabsTrigger>
 					<TabsTrigger value="timeline">{t("traceTimeline.title")}</TabsTrigger>
 				</TabsList>
@@ -131,8 +131,9 @@ export function TraceDetailPage() {
 				</TabsContent>
 				<TabsContent value="waterfall" className="min-w-0 space-y-6 pt-2">
 					<ErrorAlert error={error} />
-					{isPending && <Skeleton className="h-24 w-full" />}
-					{data && (
+					{error && <Button variant="outline" disabled={isFetching} onClick={() => void refetch()}>{t("common.retry")}</Button>}
+					{isPending && <Skeleton className="h-24 w-full" role="status" aria-label={t("common.loading")} />}
+					{data && !error && (
 						<>
 							<div className="grid gap-4 sm:grid-cols-3">
 								<StatCard label={t("traces.projects")} value={format.number(new Set(rows.map((item) => item.project_slug)).size)} />
