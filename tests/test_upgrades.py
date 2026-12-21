@@ -7,8 +7,8 @@ from pathlib import Path
 import httpx
 import pytest
 from sqlalchemy import inspect, select, text
-from testcontainers.postgres import PostgresContainer
-from testcontainers.redis import RedisContainer
+from testcontainers.community.postgres import PostgresContainer
+from testcontainers.community.redis import RedisContainer
 
 from erivo.core.db import Database
 from erivo.core.settings import Settings
@@ -30,7 +30,7 @@ def urls(request, tmp_path):
     ):
         yield (
             pg.get_connection_url(),
-            (f"redis://{valkey.get_container_host_ip()}:{valkey.get_exposed_port(6379)}/0"),
+            f"redis://{valkey.get_container_host_ip()}:{valkey.get_exposed_port(6379)}/0",
         )
 
 
