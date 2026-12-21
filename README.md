@@ -47,7 +47,7 @@ docker compose -f compose.yaml -f compose.analytics.yaml --profile single up -d 
 
 ### Versioned images
 
-Every `vX.Y.Z` tag builds and publishes `ghcr.io/yaroslavlky/erivo` to GitHub Container Registry. The same image runs both Lite and Pro. The `latest` tag follows successful image builds on `main`. Release tags publish version aliases separately. Pin a compatible version or digest for repeatable deployments. Version 0.1.0 predates automatic Lite setup.
+The image workflow checks the same revision before publishing to `ghcr.io/yaroslavlky/erivo`. Backend, documentation, interface, SDK and recovery checks must pass. Pushes to `main` update `latest` and `vX.Y.Z` tags publish version aliases. The same image runs Lite and Pro. Pin a compatible version or digest for repeatable deployments. Version 0.1.0 predates automatic Lite setup.
 
 ```sh
 docker pull ghcr.io/yaroslavlky/erivo:0.1.0
@@ -131,7 +131,7 @@ export SENTRY_PROJECT=app
 
 Cursor, Claude Code, and other MCP clients can query issues, traces, logs, releases, and dashboards through the management API. The separate `python -m erivo mcp` process supports `streamable-http`, `stdio`, and `sse`. Set `MCP_ORG` and `MCP_PROJECT` to narrow access. Writes require `MCP_ENABLE_WRITES=true` and the corresponding API scopes. Issue context omits raw payloads and attachments, and excludes email, IP address, and request headers by default.
 
-[MCP setup](docs/architecture.md#mcp)
+Use `get_latest_investigation` to read the last stored run without calling a model. [MCP setup](docs/architecture.md#mcp)
 
 ## How it works
 
@@ -143,11 +143,11 @@ Ingest accepts Sentry envelopes and legacy store requests, with per-key rate lim
 
 One image runs all roles. The worker handles the pipeline and alert delivery. The `beat` role handles maintenance, retention, and scheduled checks. Pro partitions events by day and can keep attachments and debug files on local disk or in S3-compatible storage. Lite uses SQLite and an in-process queue that resets on restart.
 
-Erivo hashes passwords and API tokens, encrypts alert credentials, and can mask email and IP addresses per project. Health endpoints are available at `/health/live` and `/health/ready`. Prometheus metrics at `/metrics` require a bearer token.
+Erivo hashes passwords and API tokens, encrypts alert credentials, and can mask email and IP addresses per project. Health endpoints are available at `/health/live` and `/health/ready`. Prometheus metrics at `/metrics` require a bearer token. See the [operations guide](docs/operations.md) for dashboard setup, queue recovery, upgrade checks and backup drills.
 
 ## Benchmarks
 
-These measurements used one machine with 24 logical cores and 30 GB RAM, running `SERVER_ROLE=all`, PostgreSQL 17, and Valkey 8 in Docker.
+For the latest constrained runs, read the [CPU affinity, API readback and worker recovery measurements](docs/scale.md). The following earlier measurements used one machine with 24 logical cores and 30 GB RAM, running `SERVER_ROLE=all`, PostgreSQL 17, and Valkey 8 in Docker.
 
 | Workload | Throughput | Latency |
 | --- | ---: | --- |
@@ -168,23 +168,23 @@ In this profile comparison, `pg_duckdb` sped up the heavy `GROUP BY` by about 1.
 ## Compatibility and deployment
 
 - The Sentry management API is partial. Teams, Discover and release health use Erivo contracts. `stats_v2` is incomplete. Profile chunks are supported, not all native trace formats.
-- The repo has Python and JavaScript examples and envelope fixtures. Go and Java SDKs still need CI coverage with real SDKs. Native symbolication has been tested with ELF. PDB, PE, and Breakpad still need tests with real files.
-- Project retention affects cleanup. Test policy changes on a backup. Inspect orphaned attachments with `python -m erivo.domains.events.garbage` before using its deletion mode.
-- The [multi-node deployment](deploy/ha/README.md) and [scale check](docs/scale.md) cover application replicas, not automatic failover of PostgreSQL or Valkey. MCP uses a single token. OAuth and hosted multi-tenant MCP are pending.
+- The [SDK checks](examples/README.md) run Python and JavaScript during CI and Go and Java weekly. Native tests cover ELF and a synthetic Breakpad file. PDB, PE and Breakpad output from a real application still need verification.
+- Project retention affects cleanup. Optional `REPLAY_RETENTION_DAYS` and `PROFILE_RETENTION_DAYS` can shorten it for each data type. Test policy changes on a backup. Inspect orphaned attachments with `python -m erivo.domains.events.garbage` before using its deletion mode.
+- The [multi-node deployment](deploy/ha/README.md) and [scale check](docs/scale.md) cover application replicas, not automatic failover of PostgreSQL or Valkey. MCP supports a configured token or a bearer token per request. OAuth and hosted multi-tenant MCP are pending.
 - Before a public deployment, put Erivo behind a TLS reverse proxy, rotate secrets, restrict egress, verify SSRF protections, and load-test your setup.
 
 [Verification and open limitations](docs/architecture.md#проверка-и-открытые-ограничения)
 
 ## Development
 
-The backend uses Python 3.13, FastAPI, SQLAlchemy, and Alembic.
+The backend uses Python 3.13, FastAPI, SQLAlchemy, and Alembic. Use a checkout containing `v0.1.0` for the upgrade tests. Run migrations and load tests only on disposable data.
 
 ```sh
 make check        # format, lint, import-linter, pyright, tests
 make test         # unit
 make integration  # PostgreSQL 17 + Valkey 8 via Testcontainers
 make migrate      # Alembic
-make speed-test   # ingest, pipeline, API, resources
+make speed-test   # writes data to a disposable Pro demo stack
 ```
 
 The admin UI in `frontend/` uses React 19, Rsbuild, and shadcn/ui. The dev server listens on port 3000 and proxies `/api` to `127.0.0.1:8000`. The build goes to `erivo/static` by default, where the backend serves it at `/`.

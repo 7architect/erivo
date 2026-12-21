@@ -20,6 +20,7 @@ Keep `ENABLE_USER_REGISTRATION`, `ENABLE_DOCS` and `ALLOW_PRIVATE_WEBHOOKS` disa
 - `INGEST_BUFFER_HIGH_WATERMARK` controls queue pressure. Measure worker lag before increasing it.
 - `STORE_PER_ISSUE_HOURLY` limits full payloads per issue each hour. Counts can exceed available payloads.
 - `EVENT_RETENTION_DAYS` and `ISSUE_RETENTION_DAYS` govern cleanup. Validate deletion on a test project before shortening either window.
+- Use `REPLAY_RETENTION_DAYS` and `PROFILE_RETENTION_DAYS` to shorten retention for recordings and profiles. Both settings are optional and cannot extend project retention.
 
 ## File storage
 

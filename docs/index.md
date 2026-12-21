@@ -9,6 +9,7 @@ Start with the [product specification](specification.md) to check a guarantee, t
 
 ## Configure an installation
 
+- [Operations and recovery](operations.md) covers queue diagnostics, alert thresholds, backup drills and release checks.
 - [Single sign-on](sso.md) covers identity providers and account linking.
 - [Issue investigations](ai.md) explains local reports and optional model access.
 

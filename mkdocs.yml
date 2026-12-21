@@ -6,6 +6,7 @@ nav:
   - Agent skills: agent-skills.md
   - Specification: specification.md
   - Architecture: architecture.md
+  - Operations and recovery: operations.md
   - Scale checks: scale.md
   - Single sign-on: sso.md
   - Issue investigations: ai.md

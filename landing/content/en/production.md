@@ -40,6 +40,14 @@ docker compose ps
 
 Sign in, create a project, confirm the DSN uses HTTPS and send a test exception from another host. Confirm that a notification reaches a test channel.
 
+## Queue health and storage
+
+Run `./deploy/scripts/doctor.sh` to check API, worker and beat health, the queue and free space. The release includes Prometheus rules in `deploy/prometheus` and a Grafana dashboard in `deploy/grafana/erivo.json`. Set the scrape target to a private API address and store the metrics token in the configured credentials file. The default rules warn when the queue stays at or above 80% capacity for two minutes.
+
+A successful SDK response confirms a queue write. If the oldest entry keeps aging, check worker logs and database health. Inspect failed entries with `docker compose exec -T worker python -m erivo.domains.ingest.recovery list`. Correct the cause before retrying.
+
+Replay and profile records follow project retention by default. Set `REPLAY_RETENTION_DAYS` or `PROFILE_RETENTION_DAYS` to a positive integer in the deployment environment to cap their lifetime. The shorter of each cap and the project period applies to existing data at the next cleanup.
+
 ## Backups and recovery
 
 Schedule a maintenance window. Use an absolute path on protected storage. Keep the matching deployment bundle and image. Encrypt the backup before copying it off-site. Back up external object storage separately.
