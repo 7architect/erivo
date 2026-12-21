@@ -21,18 +21,18 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "speed-test"
 RAW = OUT / "raw"
 CHARTS = OUT / "charts"
-APP_CONTAINER = "erivo-demo"
-POSTGRES_CONTAINER = "erivo-postgres-1"
-VALKEY_CONTAINER = "erivo-valkey-1"
+APP_CONTAINER = os.getenv("ERIVO_BENCH_APP_CONTAINER", "erivo-demo")
+POSTGRES_CONTAINER = os.getenv("ERIVO_BENCH_POSTGRES_CONTAINER", "erivo-postgres-1")
+VALKEY_CONTAINER = os.getenv("ERIVO_BENCH_VALKEY_CONTAINER", "erivo-valkey-1")
 
 
-def run(command: list[str], *, check: bool = True) -> str:
+def run(command: list[str]) -> str:
     result = subprocess.run(
         command,
         cwd=ROOT,
         text=True,
         capture_output=True,
-        check=check,
+        check=True,
     )
     return result.stdout.strip()
 
@@ -108,32 +108,23 @@ def sample_issue(client: httpx.Client, base: str, token: str) -> tuple[str, str 
     return str(issue["id"]), str(events[0]["eventID"]) if events else None
 
 
-def wait_for_stream(timeout: float = 90) -> dict[str, int]:
+def wait_for_stream(timeout: float = 90) -> dict[str, int | float]:
+    cli = ["docker", "exec", VALKEY_CONTAINER, "valkey-cli", "--raw"]
     started = time.monotonic()
-    while time.monotonic() - started < timeout:
-        length = int(
-            run(["docker", "exec", VALKEY_CONTAINER, "valkey-cli", "XLEN", "ingest:events"])
-        )
-        pending = run(
-            [
-                "docker",
-                "exec",
-                VALKEY_CONTAINER,
-                "valkey-cli",
-                "XPENDING",
-                "ingest:events",
-                "pipeline",
-            ]
-        )
-        if length == 0:
-            return {"length": length, "pending": pending}
-        time.sleep(2)
-    return {
-        "length": int(
-            run(["docker", "exec", VALKEY_CONTAINER, "valkey-cli", "XLEN", "ingest:events"])
-        ),
-        "pending": "timeout",
-    }
+    while True:
+        length = int(run([*cli, "XLEN", "ingest:events"]))
+        pending = int(run([*cli, "XPENDING", "ingest:events", "pipeline"]).splitlines()[0])
+        elapsed = time.monotonic() - started
+        if length == pending == 0:
+            return {
+                "length": length,
+                "pending": pending,
+                "dead": int(run([*cli, "XLEN", "ingest:dead"])),
+                "drain_seconds": elapsed,
+            }
+        if elapsed >= timeout:
+            raise TimeoutError(f"Ingest did not drain: length={length} pending={pending}")
+        time.sleep(min(0.5, timeout - elapsed))
 
 
 def counts() -> dict[str, int]:
@@ -163,14 +154,26 @@ def hardware() -> dict[str, Any]:
             if line.startswith("MemTotal:"):
                 total_memory = int(line.split()[1]) * 1024
                 break
+    postgres, valkey = run(
+        ["docker", "inspect", "--format", "{{.Config.Image}}", POSTGRES_CONTAINER, VALKEY_CONTAINER]
+    ).splitlines()
     return {
         "platform": platform.platform(),
         "processor": platform.processor() or "unknown",
         "cpu_count": os.cpu_count(),
         "memory_bytes": total_memory,
-        "server_role": "all (api + worker + beat)",
-        "postgres": "17-alpine",
-        "valkey": "valkey 8-alpine",
+        "server_role": run(
+            [
+                "docker",
+                "exec",
+                APP_CONTAINER,
+                "python",
+                "-c",
+                "import os; print(os.getenv('SERVER_ROLE', 'all'))",
+            ]
+        ),
+        "postgres": postgres,
+        "valkey": valkey,
     }
 
 
@@ -202,6 +205,9 @@ class ResourceSampler:
                         "--no-stream",
                         "--format",
                         "{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}",
+                        APP_CONTAINER,
+                        POSTGRES_CONTAINER,
+                        VALKEY_CONTAINER,
                     ]
                 )
             except subprocess.CalledProcessError:
@@ -228,11 +234,8 @@ def parse_memory(value: str) -> float:
         return 0.0
     number = float(match.group(1))
     unit = match.group(2)
-    if unit.startswith("g"):
-        return number * 1024
-    if unit.startswith("k"):
-        return number / 1024
-    return number
+    base = 1024 if "i" in unit else 1000
+    return number * base ** "bkmgt".index(unit[0]) / 1024**2
 
 
 def chart_files() -> None:
@@ -310,7 +313,7 @@ def chart_files() -> None:
     resources = json.loads((RAW / "resources.json").read_text())
     for metric, title, unit in (
         ("cpu", "CPU", "%"),
-        ("memory_mib", "RSS", "MiB"),
+        ("memory_mib", "Память контейнеров", "MiB"),
     ):
         fig, ax = plt.subplots(figsize=(9, 5))
         for name, label in (
@@ -337,29 +340,32 @@ def write_report(meta: dict[str, Any]) -> None:
     pipeline = json.loads((RAW / "pipeline.json").read_text())
     api = json.loads((RAW / "api.json").read_text())
 
+    def statuses(row: dict[str, Any]) -> str:
+        return ", ".join(f"{code} × {count}" for code, count in sorted(row["status"].items()))
+
     lines = [
         "# Speed test",
         "",
-        "Локальный нагрузочный тест одного процесса `SERVER_ROLE=all` "
-        "(API + worker + beat), PostgreSQL и Valkey в Docker.",
+        "Нагрузочный тест Erivo, PostgreSQL и Valkey в Docker.",
         "",
         "## Стенд",
         "",
         f"- Платформа: `{meta['hardware']['platform']}`",
-        f"- CPU: `{meta['hardware']['cpu_count']}` логических ядер",
-        f"- RAM: `{meta['hardware']['memory_bytes'] / 1024**3:.1f}` GiB",
-        "- Контейнер backend: `1` процесс, без внешнего reverse proxy",
+        f"- На хосте генератора нагрузки `{meta['hardware']['cpu_count']}` логических ядер "
+        f"и `{meta['hardware']['memory_bytes'] / 1024**3:.1f}` GiB RAM.",
+        f"- Контейнер приложения использует `SERVER_ROLE={meta['hardware']['server_role']}`.",
         f"- Postgres: `{meta['hardware']['postgres']}`, Valkey: `{meta['hardware']['valkey']}`",
         "",
         "## Ingest",
         "",
-        "| Клиенты | RPS | 200 RPS | p50, мс | p95, мс | p99, мс |",
-        "|---:|---:|---:|---:|---:|---:|",
+        "| Клиенты | RPS | 200 RPS | p50, мс | p95, мс | p99, мс | Ответы HTTP |",
+        "|---:|---:|---:|---:|---:|---:|---|",
     ]
     for item in ingest:
         lines.append(
             f"| {item['concurrency']} | {item['rps']:.1f} | {item['accepted_rps']:.1f} | "
-            f"{item['p50_ms']:.2f} | {item['p95_ms']:.2f} | {item['p99_ms']:.2f} |"
+            f"{item['p50_ms']:.2f} | {item['p95_ms']:.2f} | {item['p99_ms']:.2f} | "
+            f"{statuses(item)} |"
         )
     lines.extend(
         [
@@ -383,39 +389,37 @@ def write_report(meta: dict[str, Any]) -> None:
             f"Конкурентность: `{api[0]['concurrency']}`, "
             f"запросов на endpoint: `{api[0]['requests']}`.",
             "",
-            "| Endpoint | RPS | p50, мс | p95, мс | p99, мс |",
-            "|---|---:|---:|---:|---:|",
+            "| Endpoint | RPS | p50, мс | p95, мс | p99, мс | Ответы HTTP |",
+            "|---|---:|---:|---:|---:|---|",
         ]
     )
     for item in api:
         lines.append(
             f"| `{item['endpoint']}` | {item['rps']:.1f} | {item['p50_ms']:.2f} | "
-            f"{item['p95_ms']:.2f} | {item['p99_ms']:.2f} |"
+            f"{item['p95_ms']:.2f} | {item['p99_ms']:.2f} | {statuses(item)} |"
         )
-    best_ingest = max(ingest, key=lambda item: item["rps"])
+    best_ingest = max(ingest, key=lambda item: item["accepted_rps"])
     best_pipeline = max(pipeline, key=lambda item: item["eps"])
+    api_p99 = [item["p99_ms"] for item in api]
+    stream = meta["stream_after_ingest"]
     lines.extend(
         [
             "",
             "## Вывод",
             "",
-            f"- Максимальный ingest: **{best_ingest['rps']:.0f} RPS** при "
-            f"{best_ingest['concurrency']} клиентах, p99 **{best_ingest['p99_ms']:.1f} мс**.",
-            "- При 100 клиентах throughput падает до "
-            f"**{next(item['rps'] for item in ingest if item['concurrency'] == 100):.0f} RPS**, "
-            "p99 растёт до секунд — один процесс упирается в CPU/очередь.",
-            f"- Pipeline: до **{best_pipeline['eps']:.0f} EPS** при batch "
+            f"- Пик приёма по HTTP 200 составил **{best_ingest['accepted_rps']:.0f} RPS** при "
+            f"конкурентности {best_ingest['concurrency']}. "
+            f"p99 всех ответов в этом прогоне составил **{best_ingest['p99_ms']:.1f} мс**.",
+            f"- После завершения отправки очередь опустела за {stream['drain_seconds']:.2f} с.",
+            f"- Прямой вызов `persist_batch` дал до **{best_pipeline['eps']:.0f} EPS** при batch "
             f"{best_pipeline['batch']}.",
-            "- API при конкурентности 20: p50 примерно 44–67 мс, p99 101–206 мс.",
-            "- В `SERVER_ROLE=all` приложение занимает около одного ядра; для API-нагрузки "
-            "нужны отдельные `SERVER_ROLE=api` и несколько `SERVER_WORKERS`.",
+            f"- Диапазон p99 по методам API составил {min(api_p99):.1f}–{max(api_p99):.1f} мс.",
             "",
             "## Ограничения",
             "",
-            "- Это локальный single-host тест, а не production benchmark.",
-            "- В контейнере `all` одновременно работают API, worker и beat; "
-            "для чистого API-теста нужен отдельный `SERVER_ROLE=api`.",
-            "- Нет reverse proxy, TLS, сетевых задержек и реального Sentry SDK.",
+            "- HTTP 200 подтверждает запись в буфер. Процентили включают все ответы.",
+            "- Замер pipeline обходит очередь и измеряет задержку обработки целого пакета.",
+            "- Время опустошения очереди включает интервал опроса и вызовы Docker.",
             "- Результаты зависят от CPU, диска, Docker и фоновых процессов.",
             "",
             "Графики: `charts/`, сырые результаты: `raw/`.",
@@ -482,7 +486,9 @@ def main() -> None:
         capture_output=True,
         check=True,
     )
-    json_tail(warmup.stdout)
+    if json_tail(warmup.stdout)["status"] != {"200": 150}:
+        raise RuntimeError("Warm-up did not accept all 150 events")
+    wait_for_stream()
 
     sampler.phase = "ingest"
     for concurrency, count in levels:
@@ -519,11 +525,10 @@ def main() -> None:
         json.dumps(stream_after_ingest, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
-    run(
-        ["docker", "exec", "-u", "root", APP_CONTAINER, "rm", "-rf", "/app/scripts"],
-        check=False,
-    )
-    run(["docker", "cp", str(ROOT / "scripts"), f"{APP_CONTAINER}:/app/scripts"])
+    if stream_after_ingest["dead"] > meta["stream_before"]["dead"]:
+        raise RuntimeError("New dead letters during ingest. See raw/stream-after-ingest.json")
+
+    # Run the benchmark shipped with the application image.
     pipeline: list[dict[str, Any]] = []
     sampler.phase = "pipeline"
     for batch in (50, 250, 500):
