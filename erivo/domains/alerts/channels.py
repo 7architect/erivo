@@ -84,7 +84,7 @@ def _telegram_details(payload: dict[str, Any]) -> list[str]:
     if title:
         excerpt = escape(title[:700] + ("…" if len(title) > 700 else ""))
         lines.extend(["", f"<blockquote>{excerpt}</blockquote>"])
-    details = []
+    details: list[str] = []
     if culprit := payload.get("culprit"):
         details.append(f"<code>{escape(str(culprit)[:160])}</code>")
     if release := payload.get("release"):

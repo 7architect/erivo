@@ -298,13 +298,14 @@ def detect_performance_findings(
             )
         )
 
-    fcp = measurements.get("fcp")
-    fcp_ms = fcp.get("value") if isinstance(fcp, dict) else None
+    measurement = measurements.get("fcp")
+    fcp = cast(dict[str, object], measurement) if isinstance(measurement, dict) else {}
+    fcp_ms = fcp.get("value")
     if (
         not isinstance(fcp_ms, (int, float))
         or isinstance(fcp_ms, bool)
         or not 0 < fcp_ms <= 600_000
-        or (isinstance(fcp, dict) and fcp.get("unit") not in (None, "millisecond"))
+        or fcp.get("unit") not in (None, "millisecond")
     ):
         fcp_ms = None
     for span_id, span in unique.items():

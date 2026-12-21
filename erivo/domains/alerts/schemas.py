@@ -17,7 +17,7 @@ from pydash import omit
 from erivo.core.crypto import ENCRYPTED_PREFIX
 from erivo.domains.alerts.integration_clients import JIRA_NUMERIC_ID, JIRA_PROJECT_KEY, JIRA_SITE
 
-_INTEGRATION_FIELDS = {
+_INTEGRATION_FIELDS: dict[str, frozenset[str]] = {
     "jira": frozenset(
         {
             "jira_site",

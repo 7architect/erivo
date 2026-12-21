@@ -6,7 +6,6 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from itertools import batched
 from pathlib import Path
-from typing import Any, cast
 
 import boto3
 from sqlalchemy import select
@@ -35,7 +34,7 @@ def bucket_keys(settings: Settings, cutoff: datetime) -> Iterator[str]:
     )
     paginator = client.get_paginator("list_objects_v2")
     for page in paginator.paginate(Bucket=settings.S3_BUCKET, Prefix="attachments/"):
-        for obj in cast("dict[str,Any]", page).get("Contents", []):
+        for obj in page.get("Contents", []):
             if obj["LastModified"] < cutoff:
                 yield obj["Key"]
 

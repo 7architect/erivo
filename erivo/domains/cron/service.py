@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from re import fullmatch
 from uuid import UUID
 
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.api.errors import DomainError, not_found
@@ -160,7 +160,7 @@ class CronService:
         run = await repo.run(monitor.id, check.id)
         if run is not None and (run.status != "in_progress" or check.status == "in_progress"):
             return
-        raw_config = check.payload.get("monitor_config")
+        raw_config: JsonValue = check.payload.get("monitor_config")
         if (
             isinstance(raw_config, dict)
             and monitor.config_source == "sdk"

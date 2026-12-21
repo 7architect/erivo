@@ -1,6 +1,6 @@
 import asyncio
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol
 from uuid import uuid4
 
 import boto3
@@ -68,13 +68,10 @@ class S3Storage:
 
     async def get(self, key: str) -> bytes:
         def read() -> bytes:
-            response = cast(
-                "dict[str, Any]",
-                self._client.get_object(Bucket=self._bucket, Key=key),
-            )
+            response = self._client.get_object(Bucket=self._bucket, Key=key)
             body = response["Body"]
             try:
-                return cast("bytes", body.read())
+                return body.read()
             finally:
                 body.close()
 

@@ -3,6 +3,8 @@ import re
 from fnmatch import fnmatchcase
 from typing import Any, cast
 
+from pydantic import JsonValue
+
 from erivo.domains.projects.schemas import (
     DEFAULT_FINGERPRINT,
     FingerprintRule,
@@ -123,7 +125,7 @@ def _mapping(value: object) -> dict[str, Any]:
 def fingerprint(
     event: dict[str, Any], *, grouping: str = "default", rules: GroupingRules | None = None
 ) -> Group:
-    exceptions = _mapping(event.get("exception")).get("values")
+    exceptions: JsonValue = _mapping(event.get("exception")).get("values")
     exception = _mapping(exceptions[-1]) if isinstance(exceptions, list) and exceptions else {}
     raw_type = exception.get("type")
     raw_value = exception.get("value")
@@ -132,9 +134,11 @@ def fingerprint(
     logentry = _mapping(event.get("logentry"))
     raw_message = logentry.get("message") or event.get("message") or logentry.get("formatted")
     message = str(raw_message or "Unknown error")
-    raw_frames = _mapping(exception.get("stacktrace")).get("frames")
+    raw_frames: JsonValue | tuple[JsonValue, ...] = _mapping(exception.get("stacktrace")).get(
+        "frames"
+    )
     frames = (
-        [cast(dict[str, Any], frame) for frame in raw_frames if isinstance(frame, dict)]
+        [frame for frame in raw_frames if isinstance(frame, dict)]
         if isinstance(raw_frames, (list, tuple))
         else []
     )

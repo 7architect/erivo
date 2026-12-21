@@ -33,7 +33,7 @@ class SuspectsOut(BaseModel):
     release: str | None = None
     basis: Literal["release", "branch"] | None = None
     partial: bool = False
-    candidates: list[Suspect] = Field(default_factory=list)
+    candidates: list[Suspect] = Field(default_factory=list[Suspect])
 
 
 Owner = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=254)]
@@ -76,7 +76,7 @@ class CodeownersPreview(BaseModel):
     rules: list[CodeownersAssignment]
     warnings: list[CodeownersWarning]
     revision: str | None = None
-    disable_rule_ids: list[int] = Field(default_factory=list)
+    disable_rule_ids: list[int] = Field(default_factory=list[int])
 
 
 class CodeownersApplied(BaseModel):
