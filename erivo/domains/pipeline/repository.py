@@ -1,10 +1,10 @@
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from itertools import batched
 from typing import Any, NamedTuple, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from sqlalchemy import Table, case, func, insert, select, update
+from sqlalchemy import Table, case, func, insert, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from erivo.core.sql import insert_for, is_sqlite
@@ -322,14 +322,19 @@ class PipelineRepository:
         )
         return await self._session.scalar(statement) or 0
 
-    async def known_tags(self, issue_id: int) -> set[tuple[str, str]]:
-        statement = select(IssueTagValue.key, IssueTagValue.value).where(
-            IssueTagValue.issue_id == issue_id
+    async def known_tags(
+        self, keys: tuple[tuple[int, str], ...]
+    ) -> dict[tuple[int, str], set[str]]:
+        statement = select(IssueTagValue.issue_id, IssueTagValue.key, IssueTagValue.value).where(
+            tuple_(IssueTagValue.issue_id, IssueTagValue.key).in_(keys)
         )
-        return {(key, value) for key, value in await self._session.execute(statement)}
+        known: defaultdict[tuple[int, str], set[str]] = defaultdict(set)
+        for issue_id, key, value in await self._session.execute(statement):
+            known[issue_id, key].add(value)
+        return known
 
     async def upsert_tags(self, rows: list[dict[str, Any]]) -> None:
-        statement = insert_for(self._session, IssueTagValue).values(rows)
+        statement = insert_for(self._session, IssueTagValue.__table__)
         statement = statement.on_conflict_do_update(
             index_elements=[
                 IssueTagValue.issue_id,
@@ -348,7 +353,7 @@ class PipelineRepository:
                 ),
             },
         )
-        await self._session.execute(statement)
+        await self._session.execute(statement, rows)
 
     async def insert_occurrences(
         self, groups: dict[int, list[Normalized]], projects: dict[int, Project]

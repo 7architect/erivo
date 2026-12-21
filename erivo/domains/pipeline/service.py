@@ -4,11 +4,12 @@ import hmac
 import logging
 import re
 import time
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from fnmatch import fnmatch, fnmatchcase
+from itertools import batched
 from typing import Any, cast
 from uuid import UUID
 
@@ -217,12 +218,12 @@ class IngestPipelineService:
                         repository, IssueRepository(session), project, issue_id, status, meta, group
                     )
 
-                await self._persist_tags(repository, issue_id, group)
                 await repository.persist_buckets(issue_id, group)
                 records.extend(
                     await self._sample_events(repository, project, issue_id, group, is_new)
                 )
 
+            await self._persist_tags(repository, groups)
             await repository.insert_occurrences(groups, projects)
             await repository.copy_events(records)
             await repository.persist_releases_outcomes(events, projects)
@@ -398,38 +399,39 @@ class IngestPipelineService:
         return mapping, new_issues
 
     async def _persist_tags(
-        self, repository: PipelineRepository, issue_id: int, events: list[Normalized]
+        self, repository: PipelineRepository, groups: dict[int, list[Normalized]]
     ) -> None:
-        values: defaultdict[tuple[str, str], list[datetime]] = defaultdict(list)
-        for event in events:
-            for key, value in event.tags.items():
-                values[(key, value)].append(event.timestamp)
-        if not values:
-            return
+        values: defaultdict[tuple[int, str], dict[str, list[datetime]]] = defaultdict(dict)
+        for issue_id, events in groups.items():
+            for event in events:
+                for key, value in event.tags.items():
+                    values[issue_id, key].setdefault(value, []).append(event.timestamp)
 
-        known = await repository.known_tags(issue_id)
+        # Bound the number of high-cardinality keys fetched at once. All issue rows
+        # are locked until commit, so concurrent batches cannot race the cap.
         cap = self._settings.TAG_VALUES_PER_KEY_CAP
-        counts = Counter(key for key, _value in known)
-        # The cap applies to new values only; existing values still accumulate counts.
-
-        rows: list[dict[str, Any]] = []
-        for (key, value), times in sorted(values.items()):
-            if (key, value) not in known:
-                if counts[key] >= cap:
-                    continue
-                counts[key] += 1
-            rows.append(
-                {
-                    "issue_id": issue_id,
-                    "key": key,
-                    "value": value,
-                    "count": len(times),
-                    "first_seen": min(times),
-                    "last_seen": max(times),
-                }
-            )
-        if rows:
-            await repository.upsert_tags(rows)
+        for keys in batched(sorted(values), 128, strict=False):
+            known = await repository.known_tags(keys)
+            rows: list[dict[str, Any]] = []
+            for issue_id, key in keys:
+                existing = known.get((issue_id, key), set())
+                for value, times in sorted(values[issue_id, key].items()):
+                    if value not in existing:
+                        if len(existing) >= cap:
+                            continue
+                        existing.add(value)
+                    rows.append(
+                        {
+                            "issue_id": issue_id,
+                            "key": key,
+                            "value": value,
+                            "count": len(times),
+                            "first_seen": min(times),
+                            "last_seen": max(times),
+                        }
+                    )
+            if rows:
+                await repository.upsert_tags(rows)
 
     async def _sample_events(
         self,

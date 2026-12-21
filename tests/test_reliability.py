@@ -5,9 +5,10 @@ from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import httpx
+import orjson
 import pytest
 from redis.exceptions import RedisError
-from sqlalchemy import delete, func, insert, select, text
+from sqlalchemy import delete, event, func, insert, select, text
 from starlette.applications import Starlette
 from starlette.routing import Route
 
@@ -37,7 +38,7 @@ from erivo.domains.ingest.limits import RateLimiter
 from erivo.domains.ingest.outcomes import OutcomeSink
 from erivo.domains.ingest.recovery import dead_letters, replay
 from erivo.domains.ingest.service import IngestService
-from erivo.domains.issues.models import Issue, IssueOccurrence, IssueStatBucket
+from erivo.domains.issues.models import Issue, IssueOccurrence, IssueStatBucket, IssueTagValue
 from erivo.domains.organizations.models import Organization
 from erivo.domains.pipeline.repository import PipelineRepository
 from erivo.domains.pipeline.service import IngestPipelineService
@@ -61,8 +62,8 @@ def urls(request):
     if request.param == "lite":
         yield "sqlite+aiosqlite:///:memory:", ""
         return
-    from testcontainers.postgres import PostgresContainer
-    from testcontainers.redis import RedisContainer
+    from testcontainers.community.postgres import PostgresContainer
+    from testcontainers.community.redis import RedisContainer
 
     with (
         PostgresContainer("postgres:17-alpine", driver="asyncpg") as pg,
@@ -578,6 +579,64 @@ async def test_attachment_failure_survives_dead_letter_outage(resources, tmp_pat
         assert attachment.stream_id == batch[1].stream_id
         assert await storage.get(attachment.storage_key) == b"file"
     assert await buffer.stats() == {"length": 0, "pending": 0, "dead": 0, "lag_ms": 0}
+
+
+async def test_batch_tags_preserve_per_issue_cap_and_counts(resources, tmp_path):
+    database, redis, settings = resources
+    settings.TAG_VALUES_PER_KEY_CAP = 2
+    await PartitionManager(database, settings).maintain()
+    storage = LocalStorage(str(tmp_path))
+    pipeline = IngestPipelineService(
+        database,
+        ValkeyStreamBuffer(redis, "worker", 20),
+        storage,
+        Symbolicator(database, storage, settings),
+        redis,
+        settings,
+    )
+    now = datetime.now(UTC).replace(microsecond=0)
+
+    def tagged(project_id, stage, offset):
+        payload = orjson.dumps(
+            {
+                "message": "test",
+                "tags": {"stage": stage, "region": "one"},
+                "timestamp": (now + timedelta(seconds=offset)).isoformat(),
+            }
+        )
+        return Entry(project_id, "event", uuid4().hex, int(now.timestamp() * 1000), "", payload)
+
+    await pipeline.persist_batch([tagged(1, "z", 0), tagged(2, "b", 0)])
+    entries = [
+        tagged(pid, stage, i) for pid in (1, 2) for i, stage in enumerate(("b", "a", "z", "z"), 1)
+    ]
+    statements = []
+
+    def trace(conn, cursor, statement, parameters, context, executemany):
+        if "issue_tag_values" in statement:
+            statements.append(statement.split()[0])
+
+    event.listen(database.engine.sync_engine, "before_cursor_execute", trace)
+    try:
+        await pipeline.persist_batch(entries)
+    finally:
+        event.remove(database.engine.sync_engine, "before_cursor_execute", trace)
+    assert statements == ["SELECT", "INSERT"]
+    await pipeline.persist_batch(entries)
+    async with database.session() as session:
+        rows = await session.execute(select(Issue.project_id, IssueTagValue).join(IssueTagValue))
+        tags = {(pid, tag.key, tag.value): tag for pid, tag in rows}
+        assert {key: tag.count for key, tag in tags.items()} == {
+            (1, "stage", "a"): 1,
+            (1, "stage", "z"): 3,
+            (2, "stage", "a"): 1,
+            (2, "stage", "b"): 2,
+            (1, "region", "one"): 5,
+            (2, "region", "one"): 5,
+        }
+        original = tags[1, "stage", "z"]
+        assert original.first_seen.replace(tzinfo=UTC) == now
+        assert original.last_seen.replace(tzinfo=UTC) == now + timedelta(seconds=4)
 
 
 async def test_replayed_events_do_not_reopen_or_count_twice(resources, tmp_path):
