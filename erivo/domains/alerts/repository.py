@@ -54,6 +54,7 @@ class OutboxEvent:
 @dataclass(frozen=True, slots=True)
 class DeliveryRecord:
     id: int
+    created_at: datetime
     rule_id: int | None
     action_index: int
     payload: dict[str, Any]
@@ -340,6 +341,7 @@ class AlertRepository:
         actions = row[1]
         return DeliveryRecord(
             id=delivery.id,
+            created_at=delivery.created_at,
             rule_id=delivery.rule_id,
             action_index=delivery.action_index,
             payload=delivery.payload,

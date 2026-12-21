@@ -2,7 +2,7 @@ import logging
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import httpx
 from pydantic import ValidationError
@@ -283,7 +283,13 @@ class AlertService:
                     type(exc).__name__,
                 ) from exc
 
-    async def _send(self, stored_action: dict[str, Any], payload: dict[str, Any]) -> None:
+    async def _send(
+        self,
+        stored_action: dict[str, Any],
+        payload: dict[str, Any],
+        *,
+        idempotency_key: str | None = None,
+    ) -> None:
         action = self._secrets.decrypt_action(stored_action)
         if action["type"] == "telegram":
             async with self._database.session() as session:
@@ -291,7 +297,9 @@ class AlertService:
                     payload["project_id"], payload.get("issue_id")
                 )
             payload = {**payload, **context}
-        await channel(self._settings, action, self._http).send(payload)
+        await channel(self._settings, action, self._http, idempotency_key=idempotency_key).send(
+            payload
+        )
 
     async def dispatch_outbox(self, task: Any | None = None) -> None:
         async with self._database.transaction() as session:
@@ -410,7 +418,13 @@ class AlertService:
                 )
                 if stored_action is None:
                     raise ValueError("alert channel was removed")
-            await self._send(stored_action, record.payload)
+            key = None
+            if stored_action["type"] == "webhook" and record.rule_id is not None:
+                # SQLite may reuse a delivery ID after retention deletes old rows.
+                target = action_id(record.rule_id, record.action_index, stored_action)
+                identity = f"erivo:delivery:{target}:{record.id}:{record.created_at.isoformat()}"
+                key = str(uuid5(NAMESPACE_URL, identity))
+            await self._send(stored_action, record.payload, idempotency_key=key)
         except Exception as exc:
             async with self._database.transaction() as session:
                 await AlertRepository(session).mark_failed(

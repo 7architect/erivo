@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -44,7 +45,7 @@ async def setup(tmp_path):
         kind="uptime",
         cooldown=86400,
         actions=[
-            {"type": "webhook", "url": "https://receiver.example/hook"},
+            {"type": "webhook", "url": "https://receiver.example/hook", "secret": "test-key"},
             {"type": "telegram", "token": "test-token", "chat_id": "123"},
         ],
     )
@@ -93,6 +94,8 @@ async def test_uptime_delivers_only_transitions_for_active_project_rule(setup):
     def handle(request):
         if request.url.host == "monitor.example":
             return httpx.Response(response_status)
+        if request.url.host != "receiver.example":
+            assert "Idempotency-Key" not in request.headers
         target = webhooks if request.url.host == "receiver.example" else telegram
         target.append(orjson.loads(request.content))
         return httpx.Response(200)
@@ -155,6 +158,46 @@ async def record_failure(database, monitor, timestamp=NOW):
                 payload={"url": TARGET_URL},
             ),
         )
+
+
+async def test_webhook_retry_after_lost_response_reuses_key_and_signed_body(setup):
+    database, settings, secrets = setup
+    for monitor_id in (1, 2):
+        await record_failure(database, await load_monitor(database, monitor_id))
+    async with database.session() as session:
+        first, second = await session.scalars(
+            select(AlertDelivery.id)
+            .where(AlertDelivery.action_index == 0)
+            .order_by(AlertDelivery.id)
+        )
+
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        if len(requests) == 1:
+            raise httpx.ReadTimeout("response lost after receiver accepted the webhook")
+        return httpx.Response(200)
+
+    async with (
+        create_valkey("") as redis,
+        httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client,
+    ):
+        alerts = AlertService(database, redis, settings, client, secrets)
+        with pytest.raises(httpx.ReadTimeout):
+            await alerts.deliver(first)
+        await alerts.deliver(first)
+        await alerts.deliver(first)  # Already sent, even if a duplicate task runs.
+        await alerts.deliver(second)
+
+    initial, retry, other = requests
+    key = initial.headers["Idempotency-Key"]
+    assert key and retry.headers["Idempotency-Key"] == key
+    assert other.headers["Idempotency-Key"] != key
+    assert initial.content == retry.content
+    assert key.encode() not in retry.content
+    signature = hmac.digest(b"test-key", retry.content, "sha256").hex()
+    assert retry.headers["X-Erivo-Signature"] == f"sha256={signature}"
 
 
 async def test_uptime_duplicate_scheduler_snapshots_only_record_once(setup):
