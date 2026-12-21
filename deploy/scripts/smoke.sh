@@ -40,3 +40,14 @@ docker compose exec -T -e SMOKE_PASSWORD -e SMOKE_MARKER api python - pro restor
 [[ $(docker compose exec -T valkey valkey-cli GET backup_probe) == 42 ]]
 echo "Pro recovery and new event delivery passed in $((SECONDS - started))s from restore start"
 echo "Recovered the last pre-backup probe (Unix time $SMOKE_MARKER, 1s resolution)"
+
+ready="http://$(docker compose port api 8000)/health/ready"
+for service in postgres valkey; do
+    docker compose stop "$service"
+    [[ $(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$ready") == 503 ]] ||
+        fail "API still ready without $service"
+    docker compose start "$service"
+    curl -fsS --max-time 10 --retry 20 --retry-delay 1 --retry-all-errors "$ready" >/dev/null
+    docker compose exec -T -e SMOKE_PASSWORD -e SMOKE_MARKER api python - pro "$service" < deploy/scripts/smoke_recovery.py
+    echo "Readiness, old attachment and new delivery passed after restarting $service"
+done

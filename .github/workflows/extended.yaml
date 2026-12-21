@@ -36,3 +36,12 @@ jobs:
       - run: docker pull postgres:17-alpine
       - run: docker pull valkey/valkey:8-alpine
       - run: .venv/bin/python -u -m scripts.scale_check --events 256 --groups 64 --concurrency 16
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t erivo:smoke .
+      - run: test "$(docker image inspect erivo:smoke --format '{{.Architecture}}')" = arm64
+      - run: deploy/scripts/smoke-lite.sh erivo:smoke
+      - run: deploy/scripts/smoke.sh erivo:smoke

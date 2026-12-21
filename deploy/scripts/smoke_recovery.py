@@ -10,7 +10,7 @@ import orjson
 ORIGIN = "http://127.0.0.1:8000"
 PROJECT = "/api/0/projects/demo/app/"
 BEFORE = f"{int(os.environ['SMOKE_MARKER']):032x}"
-AFTER = "b" * 32
+EVENT_IDS = {"first": BEFORE, "restored": "b" * 32, "postgres": "c" * 32, "valkey": "d" * 32}
 
 
 def check_event(api: httpx.Client, event_id: str) -> None:
@@ -61,7 +61,7 @@ def probe(api: httpx.Client, profile: str, stage: str) -> None:
     if project["retention_days"] != 42:
         raise AssertionError("Lost project retention setting")
     (key,) = api.get(PROJECT + "keys/").raise_for_status().json()
-    event_id = BEFORE if stage == "first" else AFTER
+    event_id = EVENT_IDS[stage]
     envelope = b"\n".join(
         [
             orjson.dumps({"event_id": event_id}),
