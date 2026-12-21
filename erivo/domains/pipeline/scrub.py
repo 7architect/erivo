@@ -1,6 +1,8 @@
 import re
 from typing import Any
 
+from pydantic import JsonValue
+
 SENSITIVE_KEY = re.compile(
     r"(password|passwd|secret|token|authorization|cookie|api[_-]?key|"
     r"access[_-]?key|private[_-]?key|session|credit[_-]?card|card[_-]?number|ssn)",
@@ -19,7 +21,7 @@ class Scrubber:
         self._scrub_ip = bool(settings.get("ip", False))
         self._scrub_email = bool(settings.get("email", False))
 
-    def scrub(self, value: Any, key: str | None = None) -> Any:
+    def scrub(self, value: JsonValue | dict[str, Any], key: str | None = None) -> Any:
         if self._scrub_ip and key == "ip_address":
             return FILTERED
         if isinstance(value, dict):

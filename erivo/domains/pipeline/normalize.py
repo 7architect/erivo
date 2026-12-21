@@ -7,6 +7,7 @@ from uuid import UUID
 import msgspec
 import orjson
 import zstandard
+from pydantic import JsonValue
 
 from erivo.domains.ingest.buffer import Entry
 from erivo.domains.pipeline.fingerprint import Group, fingerprint
@@ -121,7 +122,7 @@ def normalize(
             tags[key] = str(value)[:200]
 
     for name in ("browser", "os", "device"):
-        context = (event.contexts or {}).get(name) or {}
+        context: JsonValue = (event.contexts or {}).get(name)
         if isinstance(context, dict) and context.get("name"):
             tags[name] = str(context["name"])[:200]
 
