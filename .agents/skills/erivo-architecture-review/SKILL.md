@@ -1,13 +1,13 @@
 ---
 name: erivo-architecture-review
-description: Ревью архитектуры изменений Erivo в FastAPI, Dishka, доменных сервисах и задачах Procrastinate. Применяй при изменении границ модулей, зависимостей или транзакций.
+description: Review Erivo backend changes that cross FastAPI, Dishka, domain services, repositories or Procrastinate task boundaries.
 ---
 
-# Границы и транзакции
+# Ownership and transactions
 
-1. Найди аналог в соседнем сценарии домена. Проследи регистрацию в `erivo/runners` и `erivo/core/container.py` до контроллера, сервиса, репозитория и задачи. Сопоставь lifetime провайдера и ресурса. Проверь закрытие сессии и клиентов при исключении и отмене.
-2. Отметь, где открывается `Database.transaction()`, какие изменения и записи аудита должны откатываться вместе. Проверь, что репозиторий не фиксирует часть операции самостоятельно. Для внешнего эффекта разбери сбой до и после commit, повтор задачи и возможное удержание блокировки во время I/O.
-3. Проверь путь ingest при cache miss. Доступ к данным ключа проходит через loader. Разбор JSON события допустим для legacy event_id и явно включённых фильтров. Синхронный файловый или сетевой вызов в async-пути сравни с адаптером FileStorage.
-4. Для исправления верни SQL в существующий репозиторий, владение транзакцией в сервис, регистрацию в DI. Новый слой обоснуй конкретным расходящимся поведением. При изменении DTO проверь потребителей API и генерацию типов по `frontend/AGENTS.md`.
+1. Trace a comparable flow from `erivo/runners` and `erivo/core/container.py` through the controller, service, repository and task. Match provider scope to resource lifetime. Check cleanup on failure and cancellation.
+2. Locate `Database.transaction()`. Identify writes and audit records that must roll back together. Check for independent commits in repositories. For external effects, consider failure on either side of commit, task retry and locks held during I/O.
+3. Follow an ingest cache miss through the key loader. Only legacy event_id extraction and explicitly enabled filters may decode event JSON here. Compare blocking file or network calls in async paths with FileStorage adapters.
+4. Keep SQL in repositories, transaction ownership in services and registration in DI. Justify new abstractions with concrete divergent behavior. For DTO changes check clients and type generation in `frontend/AGENTS.md`.
 
-Запусти `uv run --locked lint-imports` и `make typecheck`, затем тест затронутого сценария с ошибкой и повтором. Import-linter проверяет прямые зависимости ingest от sqlalchemy и asyncpg. Косвенные вызовы проверь по пути выполнения. Укажи место нарушения и наблюдаемый эффект либо подтверждённые границы.
+Run `uv run --locked lint-imports`, `make typecheck` and a focused failure and retry test. Import-linter catches direct ingest imports of sqlalchemy and asyncpg. Check indirect calls on the execution path. Report the observable impact and location of any violation.

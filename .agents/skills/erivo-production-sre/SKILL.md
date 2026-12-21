@@ -1,11 +1,11 @@
 ---
 name: erivo-production-sre
-description: Эксплуатация Erivo Lite, Pro и HA, readiness, остановка ролей, Docker, резервные копии, восстановление, обновления и измерение RPO/RTO.
+description: Assess Erivo Lite, Pro and HA readiness, graceful shutdown, Docker deployment, backup, restore, upgrades and recovery objectives.
 ---
 
-# Эксплуатация и восстановление
+# Operations and recovery
 
-Начни с профиля и области отказа. Сверь `deploy/scripts/`, `deploy/ha/README.md`, `erivo/core/health.py` и настройки конкретной сборки. Инвентаризируй БД, очередь, общее файловое хранилище, конфигурацию и ключи без вывода секретов. Выясни, что из этого реально входит в backup.
+Identify the profile and failure domain. Check `deploy/scripts/`, `deploy/ha/README.md`, `erivo/core/health.py` and build settings. Inventory database, queue, shared files, configuration and keys without printing secrets. Establish what the backup includes.
 
 ```bash
 uv run --locked python -m pytest -q tests/test_deployment.py tests/test_lite_bootstrap.py
@@ -15,10 +15,10 @@ deploy/scripts/smoke.sh erivo:smoke
 deploy/ha/smoke.sh erivo:smoke
 ```
 
-Выбирай smoke по профилю на изолированном Docker-хосте. Перед HA проверь требования к Traefik. При сбое зафиксируй первую неуспешную команду и обезличенные журналы роли.
+Select the relevant smoke scripts on an isolated Docker host. Check Traefik prerequisites for HA. Capture the first failing step and sanitized role logs.
 
-1. Для API сверь /health/ready и маршрутизацию, для worker и beat проверь свежесть heartbeat. При штатном завершении проверь снятие трафика, судьбу текущего batch и последующий reclaim. В Lite буфер в памяти. В HA держи один активный beat.
-2. До обновления создай контрольные записи с известным временем и вложением. Восстанови копию в отдельный чистый стек. Проверь миграцию, чтение через API, содержимое файла, приём нового события и обработку очереди. Не направляй restore на исходную установку.
-3. Сравни время последней восстановленной записи с моментом отказа для оценки RPO, а время до восстановления рабочего сценария с RTO. Назови точность замера, целевые значения и наблюдаемый результат. Если цели не заданы, сообщи измерения отдельно.
+1. Check API routing and /health/ready plus worker and beat heartbeat freshness. During shutdown verify traffic removal, batch completion and reclaim. Lite buffers in memory. Keep one active beat in HA.
+2. Before upgrade create timestamped probes and an attachment. Restore into a separate clean stack. Verify migration, API reads, file contents, new ingestion and queue processing. Never point restore at the source instance.
+3. Measure the gap from the last restored probe to failure against RPO. Compare elapsed time until the workflow succeeds again with RTO. Report probe resolution, targets and observations. If objectives are undefined, report observations alone.
 
-HA smoke проверяет исключение и возвращение API через TLS и общий каталог. Для failover PostgreSQL, Valkey, внешнего VIP и сетевой ФС нужны отдельные свидетельства оператора или испытания на согласованном стенде.
+HA smoke covers API removal and return over TLS and a shared directory. PostgreSQL, Valkey, external VIP and network filesystem failover each need separate operator evidence or an authorized drill.

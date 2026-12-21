@@ -1,16 +1,16 @@
 ---
 name: erivo-security-audit
-description: Защитная проверка политик доступа и приватности Erivo, включая организации, роли, SSO, SCIM, обработку телеметрии и исходящие интеграции.
+description: Verify Erivo access controls and privacy guarantees across tenants, SSO, SCIM, telemetry handling and outbound integrations.
 ---
 
-# Проверка защитных гарантий
+# Verify protective controls
 
-Используй тестовые организации, синтетические маркеры и моки исходящих запросов. Выпиши ожидаемую матрицу доступа из спецификации, затем сравни с реализацией и результатами тестов.
+Derive the access matrix from the specification. Compare it with server behavior using test organizations, synthetic markers and mocked outbound calls.
 
-- Для закрытого проекта сравни owner, manager, member с командой и без неё, участника другой организации и токен без нужного scope. Сверь ProjectAccess и IssueAccess со списками, агрегатами, файлами релиза и Live после отзыва доступа. Удаление последней команды сохраняет приватность. Проверяй неизменность записей после запрета.
-- По `docs/sso.md` сопоставь привязку subject, одноразовый обмен и MFA. Для SCIM проверь организационный scope и актуальную роль owner. Деактивация сохраняет глобальный аккаунт и доступ в других организациях.
-- Проследи тестовый маркер PII через scrub, типизированные атрибуты, поисковые проекции, outbox, аудит и ответы API. Различай очистку проекций и исторических payload. В UI проверь текстовый вывод логов и стека, маскирование replay и запрет активного содержимого.
-- Для webhook и uptime проверь применение общей политики сетевых адресов на каждом разрешённом переходе через моки. Для сжатых входов проверь границы распакованного размера на малых фикстурах.
+- For private projects cover owners, managers, members with and without a linked team, outsiders and tokens lacking scope. Compare ProjectAccess and IssueAccess with lists, aggregates, release files and Live after revocation. Removing the last team must preserve privacy. Verify denied writes leave state unchanged.
+- Check subject binding, single-use exchange and MFA against `docs/sso.md`. SCIM requires organization scope and current owner membership. Deactivation preserves the global account and other memberships.
+- Trace a synthetic PII marker through scrubbing, typed attributes, search projections, outbox, audit and DTOs. Distinguish projection cleanup from historical payload retention. Check text rendering for logs and stacks and masking and active content restrictions for replay.
+- Check outbound address policy for webhooks and uptime at every allowed redirect using mocks. Use small fixtures to check decompressed size boundaries.
 
 ```bash
 uv run --locked python -m pytest -q tests/test_project_privacy.py tests/test_trace_scope.py tests/test_release_privacy.py tests/test_teams.py
@@ -18,4 +18,4 @@ uv run --locked python -m pytest -q tests/test_sso.py tests/test_scim.py tests/t
 uv run --locked python -m pytest -q tests/test_network.py tests/test_typed_scrub.py tests/test_redaction.py tests/test_batch_limits.py
 ```
 
-При расхождении добавь пару проверок разрешения и отказа, исправь общий серверный контроль и повтори затронутые сценарии. В отчёте исключи токены и исходные пользовательские данные.
+For a mismatch, add allow and deny cases, correct the shared server control and rerun affected paths. Omit tokens and original user data from the report.

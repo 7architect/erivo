@@ -1,22 +1,22 @@
 ---
 name: erivo-release-gate
-description: Решение о готовности конкретного SHA Erivo к выпуску в Lite, Pro или HA по результатам CI, миграций, сборки и восстановления. Само по себе не запускает публикацию.
+description: Decide whether a specific Erivo revision is ready for Lite, Pro or HA release based on CI, migration, build and restore evidence. Does not publish artifacts.
 ---
 
-# Готовность конкретной сборки
+# Release decision
 
-Зафиксируй SHA, состояние дерева, базовый релиз, профили, архитектуры образов и ожидаемые гарантии. Сопоставь CI с этим SHA и текущими файлами `.github/workflows/`. Прогоны до последней правки учитывай только для неизменённых входов. Локальную сборку с правками явно обозначь.
+Record revision, working tree state, previous release, target profiles, image architectures and required guarantees. Match CI evidence to the revision and current workflows in `.github/workflows/`. Reuse earlier checks only for unchanged inputs. Identify locally modified builds.
 
-| Область | Доказательства |
+| Area | Evidence |
 | --- | --- |
-| Backend | `uv sync --locked`, `make check`, `make integration` с Docker. Разбери skipped и причины падений |
-| Схема | [Переход с предыдущей версии](../erivo-database-engineering/SKILL.md), повторный запуск, сохранность данных и проверенный путь возврата |
-| API и UI | На чистом дереве `(cd frontend && npm ci && npm run api:update && git diff --exit-code -- openapi.json src/shared/api/schema.ts && npm run build)`. Сверь браузерный сценарий из frontend.yaml и сборку landing |
-| Совместимость | [Матрица SDK](../erivo-sdk-compatibility/SKILL.md) по compatibility.yaml, отдельные прогоны для дополнительно заявленных SDK |
-| Безопасность | [Изоляция данных](../erivo-security-audit/SKILL.md), отзыв доступа и настройки production. Для AI проверь [исходящие данные](../erivo-ai-mcp-safety/SKILL.md) |
-| Поставка | Сопоставь Dockerfile, lock-файлы, image.yaml, платформы, digest, результаты сканирования, SBOM и подписи при наличии. Укажи отсутствующие свидетельства |
-| Эксплуатация | [Smoke и восстановление](../erivo-production-sre/SKILL.md) для выбранного профиля. Сверь инструкции обновления, переменные среды, ограничения и заявленные цели с результатами |
+| Backend | `uv sync --locked`, `make check`, `make integration` with Docker. Account for skips and failures |
+| Schema | [Upgrade from previous release](../erivo-database-engineering/SKILL.md), repeat run, data integrity and tested recovery |
+| API and UI | In a clean checkout run `(cd frontend && npm ci && npm run api:update && git diff --exit-code -- openapi.json src/shared/api/schema.ts && npm run build)`. Check frontend.yaml browser results and landing build |
+| Compatibility | [SDK matrix](../erivo-sdk-compatibility/SKILL.md) from compatibility.yaml plus runs for any additional SDK claims |
+| Security | [Tenant isolation](../erivo-security-audit/SKILL.md), revocation and production settings. Check [AI egress](../erivo-ai-mcp-safety/SKILL.md) when applicable |
+| Supply chain | Compare Dockerfile, lockfiles, image.yaml, target platforms, digest, scan results, SBOM and signatures. Identify missing evidence |
+| Operations | [Smoke and restore](../erivo-production-sre/SKILL.md) for each profile. Compare upgrade instructions, settings and stated guarantees with results |
 
-Для затронутых очередей добавь [проверку повторов](../erivo-ingestion-reliability/SKILL.md), для заявленных показателей приложи [измерения](../erivo-performance-engineering/SKILL.md). Публикация image.yaml по push в main или тегу запускается отдельным workflow. Проверь связь результата с артефактом, не запускай публикацию ради проверки.
+For queue changes include [redelivery](../erivo-ingestion-reliability/SKILL.md). Support performance claims with [measurements](../erivo-performance-engineering/SKILL.md). The image workflow publishes independently on pushes to main or release tags. Verify artifact identity without triggering publication.
 
-Выдай решение отдельно для каждого профиля. «Заблокирован» при подтверждённом нарушении обязательного контракта, «недостаточно данных» при отсутствии обязательного доказательства, «готов» при прохождении применимых требований. Для каждого пропуска укажи влияние и кратчайшую повторную проверку. Не превращай желательные улучшения в новые обязательные условия.
+Decide per profile. Use **blocked** for a confirmed mandatory failure, **insufficient evidence** for missing required proof and **ready** when applicable requirements pass. For gaps report impact and the shortest repeatable check. Keep optional improvements separate.

@@ -1,34 +1,33 @@
-# Инженерные навыки Erivo
+# Agent skills
 
-Проектные навыки доступны из checkout без установки зависимостей. Начни с [карты аудита](../.agents/skills/erivo-production-audit/SKILL.md). Примеры запросов
+Erivo ships eleven project skills in `.agents/skills/`. A checkout is enough for agents that discover skills there. Each directory contains a readable `SKILL.md` with the scope, checks and expected evidence.
 
-- `$erivo-production-audit Оцени Pro на текущем HEAD. Дай список рисков с доказательствами, без правок.`
-- `$erivo-ingestion-reliability Проверь повторную доставку sampled-out события после commit.`
-- `$erivo-release-gate Оцени выпуск Lite по результатам CI для этого SHA.`
+## Choose a workflow
 
-Перед локальными проверками Python выполни `uv sync --locked`. Для проверки структуры при наличии Codex и PyYAML запусти
+| Goal | Example request |
+| --- | --- |
+| Assess a checkout | `$erivo-production-audit Review Pro at HEAD. Rank confirmed risks and list missing evidence. Leave the tree unchanged.` |
+| Verify redelivery | `$erivo-ingestion-reliability Check replay after commit when sampling discarded the payload.` |
+| Decide on a release | `$erivo-release-gate Assess Lite against CI results for this revision.` |
 
-```bash
-for dir in .agents/skills/erivo-*; do
-    python3 "${CODEX_HOME:-$HOME/.codex}/skills/.system/skill-creator/scripts/quick_validate.py" "$dir" || exit 1
-done
+The [audit map](https://github.com/yaroslavlky/erivo/blob/main/.agents/skills/erivo-production-audit/SKILL.md) links to the specialist procedures. Run backend checks from the repository root after `uv sync --locked`. Integration tests require Docker.
+
+## Restore optional skills
+
+The [project lockfile](https://github.com/yaroslavlky/erivo/blob/main/skills-lock.json) records the source commit, path and content hash of each upstream skill. To restore the selection for Codex, run this from the repository root with Node.js and npm installed.
+
+```sh
+npx skills@1.11.0 install --agent codex --frozen-lockfile
 ```
 
-## Внешние материалы
+The CLI installs local copies alongside the Erivo skills. Git tracks the lockfile and the `erivo-*` directories. For another supported agent, change the agent name. Use `--dry-run` to preview the restore.
 
-`bash scripts/install-agent-skills.sh` загружает выбранные версии в локальный каталог `.agents/vendor/` через системный skill-installer Codex. Скрипт пропускает уже установленные каталоги с SKILL.md. Для обновления проверь diff источника и скриптов, измени SHA в [установщике](../scripts/install-agent-skills.sh) и перенеси прежнюю копию нужного каталога за пределы vendor перед повторным запуском.
-
-Открывай `.agents/vendor/<каталог>/SKILL.md` для конкретного приёма. Эти материалы вынесены из автоподбора, поскольку часть из них предполагает отдельные коммиты, дополнительные плагины или запуск локальных серверов. Проверяй аргументы перед запуском утилит, особенно команды shell для webapp-testing. Внешние материалы не требуются для CI.
-
-| Задача | Каталоги |
+| Area | Sources |
 | --- | --- |
-| Уточнение требований и план при сложном изменении | brainstorming, writing-plans |
-| Воспроизведение, тест и подтверждение результата | systematic-debugging, test-driven-development, verification-before-completion |
-| Подготовка ревью и разбор замечаний | requesting-code-review, receiving-code-review |
-| Границы доверия, защитные меры и проверка исправления | security-threat-model, security-best-practices, differential-review, variant-analysis |
-| Инварианты парсинга, нормализации и sampling | property-based-testing |
-| Контракты API и SQL в Pro | fastapi, supabase-postgres-best-practices |
-| React без Next.js, интерфейс и браузерные проверки | react-best-practices, frontend-design, web-design-guidelines, webapp-testing |
-| Диагностика GitHub Actions | gh-fix-ci |
+| Planning, debugging, test-driven development, review and verification | Superpowers |
+| Threat modeling, security practices and GitHub Actions | OpenAI |
+| Differential review, variant analysis and property-based tests | Trail of Bits |
+| API contracts and PostgreSQL | FastAPI and Supabase |
+| React, accessibility, design and browser checks | Vercel and Anthropic |
 
-В репозитории OpenAI для задач безопасности выбраны security-threat-model и security-best-practices. Отдельный сервис Codex Security установка не подключает.
+Review changes to upstream instructions and executable files before accepting a lockfile update. Use React guidance that applies to Rsbuild. The OpenAI skills do not provision a Codex Security service.

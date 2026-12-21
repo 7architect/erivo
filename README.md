@@ -197,4 +197,12 @@ npm run build
 npm run api:update  # refresh openapi.json and client types from create_app().openapi()
 ```
 
-[Specification](docs/specification.md) · [Architecture](docs/architecture.md) · [Landing page](landing/README.md)
+### Engineering documentation
+
+Browse the [engineering guide](docs/index.md) and [agent setup](docs/agent-skills.md) directly on GitHub, or preview the searchable MkDocs site locally.
+
+```sh
+uvx --with mkdocs-mermaid2-plugin==1.2.3 mkdocs@1.6.1 serve
+```
+
+Replace `serve` with `build --strict` to validate the site and generate `site/`. The [public website](landing/README.md) has its own build.

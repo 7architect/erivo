@@ -1,18 +1,18 @@
 ---
 name: erivo-sdk-compatibility
-description: Проверка заявленной совместимости Erivo с SDK Sentry, wire-фикстурами, sentry-cli, source maps и нативными символами.
+description: Validate Erivo support for specific Sentry SDK versions, wire fixtures, sentry-cli uploads, source maps and native symbols.
 ---
 
-# Контракт SDK
+# SDK contracts
 
-Составь матрицу «SDK и версия / тип item / транспорт / наблюдение в API / источник доказательства». Разделяй реальный запуск, записанный envelope и синтетическую фикстуру. Привяжи ожидания к `examples/README.md` и `docs/specification.md`.
+Record SDK version, item type, transport, API observation and evidence source. Distinguish live SDK runs, recorded envelopes and synthetic fixtures. Check expectations in `examples/README.md` and `docs/specification.md`.
 
 ```bash
 uv run --locked python -m pytest -q tests/test_sdk_matrix.py tests/test_sdk_batches.py tests/test_sdk_feedback.py tests/test_sdk_recordings.py tests/test_streamed_spans.py
 uv run --locked python -m pytest -q tests/test_sourcemap.py tests/test_native.py
 ```
 
-Для smoke используй окружение `.github/workflows/compatibility.yaml` с Node 24, зависимостями examples и Chromium. Для Go и Java отдельно проверь требования к toolchain и JAR в examples.
+Use Node 24 and Chromium as in `.github/workflows/compatibility.yaml`. Check the Go and Java toolchain and JAR requirements separately.
 
 ```bash
 (cd examples && npm ci && npx playwright install chromium)
@@ -20,6 +20,6 @@ uv run --locked python scripts/sdk_check.py
 uv run --locked python scripts/sdk_languages.py both
 ```
 
-- Сверь DSN, framing, длину после распаковки, статусы и заголовки при ограничениях. При 200 дождись worker и сопоставь event_id, проект, связи span/log и повторную доставку через management API. Для feedback учитывай associated_event_id.
-- Для ошибки React проверь загрузку артефактов через sentry-cli и восстановление исходной строки TSX в нужном релизе. Для native укажи фактический формат, debug ID и результат поиска кадра. Проверка ELF не покрывает PDB, PE или Breakpad.
-- При расхождении сохрани обезличенную минимальную фикстуру, найди первый различающийся этап от envelope до DTO, исправь его и повтори исходный клиент. Отметь пропущенные форматы и версии.
+- Verify DSN, framing, decompressed lengths, status and rate-limit headers. After HTTP 200 wait for processing and reconcile event_id, project, span and log links and redelivery through the management API. Check associated_event_id for feedback.
+- Verify sentry-cli uploads restore the original React TSX line for the intended release. For native frames record the actual format, debug ID and lookup result. ELF coverage leaves PDB, PE and Breakpad unverified.
+- Preserve a minimal sanitized fixture on mismatch. Trace the first divergence from envelope through DTO. After a fix rerun the original client and identify untested versions or formats.

@@ -1,19 +1,19 @@
 ---
 name: erivo-design-system
-description: Проектирование и проверка UX Erivo SPA и landing, плотных таблиц, Logs, Trace, Replay, onboarding, адаптивности, локализации и доступности.
+description: Design or review the Erivo SPA and landing site, including dense tables, Logs, Trace, Replay, onboarding, responsive behavior, accessibility and localization.
 ---
 
-# Проверка интерфейса
+# Interface checks
 
-Выбери рабочий сценарий и реальные состояния данных. Например, из списка Issues открой событие, перейди к trace и вернись назад. Зафиксируй URL, фильтры, курсор и выбранный объект до и после. Для подключения SDK пройди путь от создания проекта до первого видимого события.
+Pick a user journey and realistic data. For example, open an issue, inspect an event, follow its trace and navigate back. Compare URL, filters, cursor and selection before and after. For onboarding follow project creation through the first visible event.
 
-1. Прочти `frontend/AGENTS.md`. Сверь аналог в `frontend/src/pages`, компоненты в `frontend/src/components` и примитивы в `frontend/src/shared/ui`. Сохраняй тему shadcn, Solar и границы слоёв. Используй TanStack Query с типизированным apiClient. Проверь смену организации и проекта без показа старых данных.
-2. Проверь загрузку, отсутствие данных, пустой результат фильтра, отказ доступа, повтор после сетевой ошибки и длинные значения. Для Logs и Trace проверь прокрутку, копирование и выбор строки на большом наборе. В Replay проверь изоляцию содержимого и маскирование.
-3. Пройди сценарий клавиатурой, проверь имя и фокус интерактивных элементов, возврат фокуса из диалога, различимость статусов без цвета и доступность действий на узком экране. Сверь все словари с `tests/test_translations.py`. Проверь длинные переводы и сохранение языка.
+1. Read `frontend/AGENTS.md`. Compare nearby routes in `frontend/src/pages`, components in `frontend/src/components` and primitives in `frontend/src/shared/ui`. Preserve the shadcn theme, Solar icons and layer boundaries. Use TanStack Query with the typed apiClient. Switch projects and organizations and check for stale data.
+2. Cover loading, no data, empty filtered results, access denial, network retry and long values. Exercise scrolling, copying and selection on large Logs and Trace datasets. Verify replay isolation and masking.
+3. Check keyboard navigation, accessible names, focus restoration after dialogs, status cues independent of color and narrow viewport actions. Verify all dictionaries against `tests/test_translations.py`, longer translations and language persistence.
 
 ```bash
 uv run --locked python -m pytest -q tests/test_translations.py
 (cd frontend && npm run typecheck && npm run build)
 ```
 
-При отсутствии зависимостей выполни npm ci в нужном приложении. Для landing используй `(cd landing && npm run build)`. Для SPA повтори окружение и запуск сервера из `.github/workflows/frontend.yaml` на свежей SQLite, дождись readiness и запусти `uv run --with playwright==1.56.0 python scripts/ui_smoke.py`. Отдельно пройди изменённый маршрут, если его нет в smoke. Укажи viewport, локаль и результат с обезличенным скриншотом или шагами воспроизведения.
+Run npm ci in the relevant app if needed. For landing use `(cd landing && npm run build)`. For SPA smoke reproduce the fresh SQLite server setup in `.github/workflows/frontend.yaml`, wait for readiness and run `uv run --with playwright==1.56.0 python scripts/ui_smoke.py`. Exercise any changed route outside smoke coverage separately. Report viewport, locale and sanitized screenshots or reproduction steps.

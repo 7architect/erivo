@@ -1,21 +1,21 @@
 ---
 name: erivo-performance-engineering
-description: Воспроизводимые замеры и разбор регрессий Erivo по accepted RPS, EPS, p95/p99, RSS, CPU, очереди и SQL в Lite и Pro.
+description: Measure Erivo Lite and Pro regressions in accepted RPS, pipeline EPS, p95/p99, RSS, CPU, backlog and SQL execution.
 ---
 
-# Сравнение производительности
+# Measure a regression
 
-Перед запуском запиши SHA, профиль, версии хранилищ, CPU и лимиты памяти, число ролей, размеры БД, sampling и распределение payload. Согласуй метрику и бюджет по задаче. В спецификации для 2 vCPU указаны цели 1500 RPS с p99 ниже 20 мс и 2000 EPS. Только измерение на сопоставимом стенде позволяет их оценить.
+Record revision, profile, datastore versions, resource limits, role counts, data size, sampling and payload distribution. Identify the metric and budget first. The specification targets 1,500 RPS below 20 ms p99 and 2,000 EPS on two vCPUs. Establish results on comparable hardware.
 
-`make bench` показывает справку. Следующие команды записывают данные. Используй отдельный тестовый проект, полный URL envelope и его публичный DSN-ключ. Для pipeline проверь DATABASE_URL и VALKEY_URL в Settings до запуска.
+`make bench` prints help. These commands write data. Use a disposable project, full envelope endpoint and public DSN key. Check DATABASE_URL and VALKEY_URL before running the pipeline.
 
 ```bash
 uv run --locked python -m scripts.bench_ingest --url "${ENVELOPE_URL:?}" --key "${PUBLIC_KEY:?}" -n 10000 --concurrency 100
 uv run --locked python -m scripts.bench_pipeline --project "${PROJECT_ID:?}" -n 10000 --batch 500
 ```
 
-1. Прогрей систему. Повтори базовый и новый вариант с одинаковыми ресурсами и начальным состоянием. Сохрани JSON каждого прогона и разброс. Для длительного теста наблюдай RSS, CPU, ошибки, pending и время опустошения очереди после остановки нагрузки.
-2. Сравнивай accepted_rps вместе с распределением статусов и p95/p99 HTTP. Второй скрипт вызывает persist_batch напрямую. Его p99 относится к batch, RSS к процессу бенчмарка. Сквозную задержку измеряй отдельно до появления события в API.
-3. При падении скорости отдели 429 от 503, рост очереди от задержки HTTP. Сопоставь профиль CPU с ожиданиями пула, блокировками и планом медленного SQL. Измени один подтверждённый фактор и повтори оба замера.
+1. Warm up both builds and repeat from equivalent initial state. Save each JSON result and the spread. During sustained load track RSS, CPU, errors, pending entries and drain time.
+2. Compare accepted_rps alongside HTTP statuses and p95/p99. The second script calls persist_batch directly. Its percentiles measure batches and RSS belongs to the benchmark process. Measure end-to-end delay separately through API readback.
+3. Distinguish quota responses from buffer failures and backlog growth from HTTP latency. Correlate CPU profiles with pool waits, locks and slow query plans. Change one confirmed factor and rerun.
 
-В отчёте дай исходные числа, изменение в процентах и решение по бюджету. Если разброс перекрывает эффект, оставь результат неопределённым.
+Report raw values, percentage change and the budget decision. Mark inconclusive differences when run-to-run variation obscures the effect.

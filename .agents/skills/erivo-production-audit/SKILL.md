@@ -1,28 +1,28 @@
 ---
 name: erivo-production-audit
-description: Комплексная оценка готовности Erivo к эксплуатации с приоритетами и доказательствами. Используй для аудита нескольких подсистем и составления плана стабилизации.
+description: Assess production readiness across Erivo subsystems and prioritize remediation with evidence. Use for a broad audit or stabilization plan.
 ---
 
-# Аудит Erivo
+# Production audit
 
-Зафиксируй `git rev-parse HEAD`, `git status --short --branch`, профиль и границы проверки. Для MR установи фактическую базу. Для оценки сервера нужны сведения о развёрнутом образе и конфигурации без секретов. Если доступен только checkout, оцени именно его.
+Record `git rev-parse HEAD`, `git status --short --branch`, the target profile and scope. For a PR, confirm its base. Only attribute findings to a deployment when its image and relevant settings are known. Redact secrets.
 
-Сверь гарантии с `docs/specification.md` и открытыми ограничениями в `docs/architecture.md`. Для полного аудита пройди карту, для точечного выбери нужные строки. Читай связанный SKILL.md перед проверкой. Общие тесты на одном состоянии дерева запускай один раз.
+Read `docs/specification.md` and the limitations in `docs/architecture.md`. Follow the linked procedures for the requested scope. Cover all rows for a full audit. Reuse results for identical inputs.
 
-| Что проследить | Навык |
+| Follow the path | Procedure |
 | --- | --- |
-| От запроса до транзакции, DI и фоновой задачи | [Архитектура](../erivo-architecture-review/SKILL.md) |
-| От роли и scope до доступных данных | [Безопасность](../erivo-security-audit/SKILL.md) |
-| От ответа SDK до receipt, ACK или dead-letter | [Доставка](../erivo-ingestion-reliability/SKILL.md) |
-| От предыдущей схемы до очистки истории | [БД](../erivo-database-engineering/SKILL.md) |
-| От профиля нагрузки до подтверждённой пропускной способности | [Замеры](../erivo-performance-engineering/SKILL.md) |
-| От реального SDK до чтения через API | [Совместимость](../erivo-sdk-compatibility/SKILL.md) |
-| От отказа роли до восстановления данных | [Эксплуатация](../erivo-production-sre/SKILL.md) |
-| От подключения проекта до расследования в браузере | [Интерфейс](../erivo-design-system/SKILL.md) |
-| От телеметрии до инструмента или внешней модели | [AI и MCP](../erivo-ai-mcp-safety/SKILL.md) |
+| Request through DI, transaction and background work | [Architecture](../erivo-architecture-review/SKILL.md) |
+| Role and token scope to visible records | [Security](../erivo-security-audit/SKILL.md) |
+| SDK response to receipt, ACK or dead letter | [Delivery](../erivo-ingestion-reliability/SKILL.md) |
+| Previous schema through upgrade and retention | [Database](../erivo-database-engineering/SKILL.md) |
+| Workload to sustained throughput | [Performance](../erivo-performance-engineering/SKILL.md) |
+| SDK emission to API readback | [Compatibility](../erivo-sdk-compatibility/SKILL.md) |
+| Role failure to recovery | [Operations](../erivo-production-sre/SKILL.md) |
+| Project setup to browser investigation | [Interface](../erivo-design-system/SKILL.md) |
+| Telemetry to tool or external model | [AI and MCP](../erivo-ai-mcp-safety/SKILL.md) |
 
-Для общей базы используй `make check`, с Docker также `make integration`. Проверки с записью выполняй только на одноразовом стенде. Сверь расхождения между слоями, например принятие события, его сохранение и видимость в UI.
+Run `make check` and, with Docker, `make integration`. Use disposable environments for writes. Cross-check boundaries where success means different things, such as acceptance, persistence and UI visibility.
 
-## Результат
+## Report
 
-Сначала покажи риски потери данных, нарушения доступа и остановки сервиса. На каждую причину дай одну строку backlog с приоритетом, профилем, сценарием, ожидаемым и наблюдаемым эффектом, файлом и строкой или логом, минимальным исправлением и тестом приёмки. Объясни приоритет через ущерб и достижимость. Отдели гипотезы и пробелы покрытия от подтверждённых дефектов. Перечисли команды, результаты и пропуски. Для решения о конкретном выпуске передай эти данные в [проверку релиза](../erivo-release-gate/SKILL.md).
+Lead with data loss, unauthorized access and outages. Group by root cause. For each confirmed issue give the profile, reachable scenario, expected and actual behavior, file and line or log, smallest fix and acceptance test. Rank by impact and likelihood. List hypotheses, coverage gaps, commands, results and skips separately. For a specific release apply the [release gate](../erivo-release-gate/SKILL.md).
