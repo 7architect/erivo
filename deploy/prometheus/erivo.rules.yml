@@ -19,3 +19,10 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: Inspect Erivo worker logs and dead letters
+      - alert: ErivoIngestNearCapacity
+        expr: erivo_stream_length{job="erivo"} / erivo_stream_high_watermark{job="erivo"} >= 0.8
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Ingest buffer has reached 80% of its configured limit
+          description: Check worker health, database latency and stream age before increasing the limit.

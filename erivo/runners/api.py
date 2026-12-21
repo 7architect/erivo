@@ -186,6 +186,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         active = cast("AsyncContainer", request.app.state.container)
         buffer = await active.get(EventBuffer)
         stats = await buffer.stats()
+        stats["high_watermark"] = settings.INGEST_BUFFER_HIGH_WATERMARK
         values = (
             generate_latest().decode()
             + "\n"
