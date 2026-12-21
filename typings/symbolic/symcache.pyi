@@ -1,0 +1,16 @@
+from typing import BinaryIO
+
+class SourceLocation:
+    symbol: str
+    full_path: str | None
+    line: int
+
+class SymCache:
+    @classmethod
+    def from_bytes(cls, data: bytes) -> SymCache: ...
+    @property
+    def arch(self) -> str: ...
+    @property
+    def debug_id(self) -> str: ...
+    def dump_into(self, f: BinaryIO) -> None: ...
+    def lookup(self, addr: int | str) -> list[SourceLocation]: ...

@@ -1,7 +1,8 @@
 import io
 import zipfile
+from dataclasses import replace
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import orjson
 import pytest
@@ -16,11 +17,13 @@ from erivo.domains.pipeline.normalize import normalize
 from erivo.domains.pipeline.repository import PipelineRepository
 from erivo.domains.pipeline.symbolication import Symbolicator
 from erivo.domains.projects.models import Project
+from erivo.domains.releases.native import NativeSymbolicationService
 from erivo.domains.releases.repository import ReleaseRepository
 from erivo.domains.releases.schemas import AssembleInput
 from erivo.domains.releases.service import ReleaseService, checksum
 from erivo.domains.teams.models import PrivateProject
 from erivo.runners.api import create_app
+from examples.sdk_wire import breakpad
 
 RELEASES = "/api/0/organizations/main/releases/"
 VERSION = "v1.2"
@@ -140,6 +143,35 @@ async def assemble(service, owner, project, version, line):
     body = AssembleInput(checksum=sha, chunks=[sha], projects=[project], version=version)
     assert await service.assemble(owner, "main", body) == {"state": "ok", "missingChunks": []}
     return body
+
+
+async def test_breakpad_cache_is_scoped_to_the_uploaded_project(release_privacy):
+    database, _, projects, _, owner, _, _ = release_privacy
+    storage = MemoryStorage()
+    files = NativeSymbolicationService(database, storage)
+    worker = Symbolicator(database, storage, Settings())
+    for project, symbol in (("secret", "private"), ("public", "public"), ("public", "updated")):
+        symbols, payload = breakpad(UUID(DEBUG_ID), symbol)
+        [file] = await files.upload(owner, "main", project, symbols)
+        assert (file.debug_id, file.arch, file.file_format) == (DEBUG_ID, "x86_64", "breakpad")
+        entry = replace(event(projects[project], None), payload=orjson.dumps(payload))
+        mapped = orjson.loads(await worker.symbolicate(entry))
+        [frame] = mapped["exception"]["values"][0]["stacktrace"]["frames"]
+        assert frame["filename"] == f"/src/{symbol}.cpp"
+        assert frame["function"] == symbol
+        assert frame["lineno"] == 42
+
+
+async def test_maps_direct_and_list_exception_stacks(release_privacy):
+    _, _, projects, _, owner, service, worker = release_privacy
+    await assemble(service, owner, "public", VERSION, "PUBLIC-LINE")
+    entry = event(projects["public"], VERSION)
+    data = orjson.loads(entry.payload)
+    data["exception"] = data["exception"]["values"]
+    data["stacktrace"] = {"frames": [None, {"filename": "app.js", "lineno": 1}]}
+    result = orjson.loads(await worker.symbolicate(replace(entry, payload=orjson.dumps(data))))
+    assert result["exception"][0]["stacktrace"]["frames"][0]["context_line"] == "PUBLIC-LINE"
+    assert result["stacktrace"]["frames"][1]["context_line"] == "PUBLIC-LINE"
 
 
 @pytest.mark.parametrize("version", [None, VERSION])

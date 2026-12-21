@@ -313,6 +313,26 @@ def python_extras(client: httpx.Client, event_id: str) -> None:
     profile(client, row["id"], "profile_checkout")
 
 
+def breakpad_symbols(client: httpx.Client, dsn: str) -> None:
+    from examples.sdk_wire import breakpad, envelope
+
+    debug_id = uuid4()
+    symbols, payload = breakpad(debug_id, "submit_order")
+    response = client.post(f"{PROJECT}/debug-files/", files={"file": ("checkout.sym", symbols)})
+    [file] = response.raise_for_status().json()
+    assert file["file_format"] == "breakpad" and file["debug_id"] == str(debug_id)
+    event_id = uuid4().hex
+    payload["event_id"] = event_id
+    client.post(
+        f"/api{urlsplit(dsn).path}/envelope/",
+        content=envelope(dsn, ("event", payload), event_id=event_id),
+    ).raise_for_status()
+    error = wait_for_json(client, f"{PROJECT}/events/{event_id}/")
+    [frame] = error["exception"]["values"][0]["stacktrace"]["frames"]
+    assert frame["function"] == "submit_order"
+    assert frame["filename"] == "/src/submit_order.cpp" and frame["lineno"] == 42
+
+
 def wire_compatibility(
     client: httpx.Client, dsn: str, event_id: str, issue_id: str, transaction_id: str
 ) -> None:
@@ -404,6 +424,7 @@ def main() -> None:
         check_in(client, "fastapi-checkout", python["check_in_id"])
         python_extras(client, error["eventID"])
         wire_compatibility(client, dsn, error["eventID"], error["groupID"], node["transaction_id"])
+        breakpad_symbols(client, dsn)
         print("SDK matrix passed: native telemetry and legacy wire fixtures")
 
 

@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zlib import compress
 
 
@@ -16,6 +16,27 @@ def envelope(dsn: str, *items: tuple[str, object], event_id: str | None = None) 
         parts += [json.dumps({"type": kind, "length": len(payload)}).encode() + b"\n"]
         parts += [payload + b"\n"]
     return b"".join(parts)
+
+
+def breakpad(debug_id: UUID, symbol: str) -> tuple[bytes, dict[str, object]]:
+    symbols = (
+        f"MODULE Linux x86_64 {debug_id.hex.upper()}0 checkout\n"
+        f"FILE 0 /src/{symbol}.cpp\n"
+        f"FUNC 1000 20 0 {symbol}\n"
+        "1000 20 42 0\n"
+    )
+    image = {
+        "debug_id": str(debug_id),
+        "arch": "x86_64",
+        "image_addr": "0x400000",
+        "image_size": 8192,
+    }
+    stack = {"frames": [{"instruction_addr": "0x401004"}]}
+    return symbols.encode(), {
+        "platform": "native",
+        "debug_meta": {"images": [image]},
+        "exception": {"values": [{"type": "Error", "stacktrace": stack}]},
+    }
 
 
 def legacy_feedback(event_id: str) -> dict[str, str]:

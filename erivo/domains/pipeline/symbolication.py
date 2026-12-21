@@ -5,7 +5,7 @@ from typing import Any, cast
 import orjson
 from cachetools import LRUCache
 from prometheus_client import Counter
-from pydash import flatten, uniq
+from pydash import uniq
 
 from erivo.core.db import Database
 from erivo.core.settings import Settings
@@ -18,6 +18,28 @@ from erivo.domains.releases.sourcemap import SourceMap
 
 logger = logging.getLogger(__name__)
 ERRORS = Counter("erivo_symbolication_errors_total", "Failed symbolication")
+
+
+def _mapping(value: object) -> dict[str, object]:
+    return cast(dict[str, object], value) if isinstance(value, dict) else {}
+
+
+def _objects(value: object) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [
+        cast(dict[str, Any], item) for item in cast(list[object], value) if isinstance(item, dict)
+    ]
+
+
+def _frames(event: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = event.get("exception")
+    exceptions = _mapping(raw).get("values", raw)
+    frames: list[dict[str, Any]] = []
+    for source in [event, *_objects(exceptions)]:
+        stack = _mapping(source.get("stacktrace"))
+        frames.extend(_objects(stack.get("frames")))
+    return frames
 
 
 class Symbolicator:
@@ -37,38 +59,35 @@ class Symbolicator:
 
     async def symbolicate(self, entry: Entry) -> bytes:
         payload = entry.payload
-        if b"instruction_addr" in payload:
-            payload = await self._native.symbolicate(entry.project_id, payload)
-        if b"javascript" not in payload and b"node" not in payload:
+        native = b"instruction_addr" in payload
+        if not native and b"javascript" not in payload and b"node" not in payload:
             return payload
         try:
             data = cast("dict[str, Any]", orjson.loads(payload))
+            frames = _frames(data)
+            if not frames:
+                return payload
+            images = _objects(_mapping(data.get("debug_meta")).get("images"))
+            if native and await self._native.symbolicate(entry.project_id, images, frames):
+                payload = orjson.dumps(data)
             if data.get("platform") not in ("javascript", "node"):
                 return payload
 
-            frames = list(
-                flatten(
-                    (exception.get("stacktrace") or {}).get("frames", [])
-                    for exception in (data.get("exception") or {}).get("values", [])
-                )
-            )
-            if not frames:
-                return entry.payload
-
             release = data.get("release")
-            images = (data.get("debug_meta") or {}).get("images", [])
             debug = {
-                normalize_path(image.get("code_file") or ""): image.get("debug_id")
+                normalize_path(path): debug_id
                 for image in images
-                if image.get("debug_id")
+                if isinstance(path := image.get("code_file"), str)
+                and isinstance(debug_id := image.get("debug_id"), str)
+                and debug_id
             }
             if not release and not debug:
-                return entry.payload
+                return payload
 
             async with self._database.session() as session:
                 files = await ReleaseRepository(session).symbolication_files(
                     entry.project_id,
-                    uniq(value for value in debug.values() if value),
+                    uniq(debug.values()),
                     release,
                     data.get("dist") or "",
                 )
