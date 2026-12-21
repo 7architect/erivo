@@ -10,7 +10,7 @@ from erivo.core.settings import Settings
 from erivo.core.sql import is_sqlite
 from erivo.domains.alerts.models import AlertDelivery, NotificationOutbox, NotificationTrigger
 from erivo.domains.events.models import Attachment, Event, EventReceipt
-from erivo.domains.events.storage import LocalStorage, S3Storage
+from erivo.domains.events.storage import create_storage
 from erivo.domains.issues.models import Issue, IssueOccurrence, IssueStatBucket
 from erivo.domains.outcomes.models import Outcome
 from erivo.domains.projects.models import Project
@@ -190,11 +190,9 @@ class PartitionManager:
         return set(await session.scalars(expired)), deleted
 
     async def _remove_files(self, keys: set[str]) -> None:
-        storage = (
-            LocalStorage(self._settings.FILE_STORAGE_PATH)
-            if self._settings.FILE_STORAGE == "local"
-            else S3Storage(self._settings)
-        )
+        if not keys:
+            return
+        storage = await create_storage(self._settings)
         pending = list(keys)
         for start in range(0, len(pending), 500):
             batch = pending[start : start + 500]

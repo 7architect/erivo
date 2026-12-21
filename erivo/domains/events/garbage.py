@@ -13,7 +13,7 @@ from sqlalchemy import select
 from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.domains.events.models import Attachment
-from erivo.domains.events.storage import LocalStorage, S3Storage
+from erivo.domains.events.storage import create_storage
 
 OBJECT_KEY = re.compile(r"attachments/[0-9]+/[a-f0-9]{32}/(?:[0-9]+-[0-9]+/)?[a-f0-9]{64}")
 
@@ -41,11 +41,10 @@ def bucket_keys(settings: Settings, cutoff: datetime) -> Iterator[str]:
 
 async def collect(database: Database, settings: Settings, *, apply: bool = False) -> int:
     cutoff = datetime.now(UTC) - timedelta(days=1)
+    storage = await create_storage(settings)
     if settings.FILE_STORAGE == "local":
-        storage = LocalStorage(settings.FILE_STORAGE_PATH)
         candidates = local_keys(Path(settings.FILE_STORAGE_PATH), cutoff)
     else:
-        storage = S3Storage(settings)
         candidates = bucket_keys(settings, cutoff)
     batches = batched((key for key in candidates if OBJECT_KEY.fullmatch(key)), 500, strict=False)
     count = 0

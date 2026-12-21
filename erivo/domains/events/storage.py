@@ -3,8 +3,6 @@ from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
 
-import boto3
-
 from erivo.core.settings import Settings
 
 
@@ -50,6 +48,8 @@ class LocalStorage:
 
 class S3Storage:
     def __init__(self, settings: Settings) -> None:
+        import boto3
+
         self._client = boto3.client(
             "s3",
             endpoint_url=settings.S3_ENDPOINT,
@@ -82,3 +82,10 @@ class S3Storage:
 
     async def delete(self, key: str) -> None:
         await asyncio.to_thread(self._client.delete_object, Bucket=self._bucket, Key=key)
+
+
+async def create_storage(settings: Settings) -> LocalStorage | S3Storage:
+    if settings.FILE_STORAGE == "local":
+        return LocalStorage(settings.FILE_STORAGE_PATH)
+    # Client construction may load credentials from the network.
+    return await asyncio.to_thread(S3Storage, settings)
