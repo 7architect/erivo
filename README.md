@@ -168,7 +168,7 @@ In this profile comparison, `pg_duckdb` sped up the heavy `GROUP BY` by about 1.
 ## Compatibility and deployment
 
 - The Sentry management API is partial. Teams, Discover and release health use Erivo contracts. `stats_v2` is incomplete. Profile chunks are supported, not all native trace formats.
-- The [SDK checks](examples/README.md) run Python and JavaScript during CI and Go and Java weekly. Native tests cover ELF and a synthetic Breakpad file. PDB, PE and Breakpad output from a real application still need verification.
+- The [SDK checks](examples/README.md) run Python and JavaScript during CI and Go and Java weekly. Native tests cover ELF and synthetic Breakpad data. With Clang, LLD and Mozilla dump_syms installed, they also build and check PE, PDB and Breakpad files from the same x86_64 C program.
 - Project retention affects cleanup. Optional `REPLAY_RETENTION_DAYS` and `PROFILE_RETENTION_DAYS` can shorten it for each data type. Test policy changes on a backup. Inspect orphaned attachments with `python -m erivo.domains.events.garbage` before using its deletion mode.
 - The [multi-node deployment](deploy/ha/README.md) and [scale check](docs/scale.md) cover application replicas, not automatic failover of PostgreSQL or Valkey. MCP supports a configured token or a bearer token per request. OAuth and hosted multi-tenant MCP are pending.
 - Before a public deployment, put Erivo behind a TLS reverse proxy, rotate secrets, restrict egress, verify SSRF protections, and load-test your setup.
