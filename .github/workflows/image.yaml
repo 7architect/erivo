@@ -8,14 +8,23 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: image-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  backend:
+    uses: ./.github/workflows/ci.yaml
+  interface:
+    uses: ./.github/workflows/frontend.yaml
+  compatibility:
+    uses: ./.github/workflows/compatibility.yaml
   publish:
+    needs: [backend, interface, compatibility]
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

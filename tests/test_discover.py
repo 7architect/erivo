@@ -1,5 +1,4 @@
 import asyncio
-import os
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -30,20 +29,28 @@ END = START + timedelta(hours=2)
 TIME = {"start": START.isoformat(), "end": END.isoformat()}
 
 
-@pytest.fixture(params=["sqlite", "postgres"])
-async def db(request, tmp_path):
-    url = f"sqlite+aiosqlite:///{tmp_path / 'discover.sqlite'}"
-    if request.param == "postgres":
-        url = os.getenv("ERIVO_TEST_DISCOVER_POSTGRES")
-        if not url:
-            pytest.skip("Set ERIVO_TEST_DISCOVER_POSTGRES to a disposable PostgreSQL database")
-    database = Database(Settings(DATABASE_URL=url))
+@pytest.fixture(
+    scope="module", params=["sqlite", pytest.param("postgres", marks=pytest.mark.integration)]
+)
+def database_url(request):
+    if request.param == "sqlite":
+        yield "sqlite+aiosqlite:///:memory:"
+        return
+    from testcontainers.community.postgres import PostgresContainer
+
+    with PostgresContainer("postgres:17-alpine", driver="asyncpg") as postgres:
+        yield postgres.get_connection_url()
+
+
+@pytest.fixture
+async def db(database_url):
+    database = Database(Settings(DATABASE_URL=database_url))
     try:
-        if request.param == "postgres":
+        if database_url.startswith("postgresql"):
             async with database.transaction() as session:
                 await session.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
         await database.create_schema()
-        if request.param == "postgres":
+        if database_url.startswith("postgresql"):
             async with database.transaction() as session:
                 await session.execute(
                     text(
