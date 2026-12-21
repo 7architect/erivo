@@ -7,7 +7,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from redis.exceptions import RedisError
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import delete, func, insert, select, text
 from starlette.applications import Starlette
 from starlette.routing import Route
 
@@ -19,7 +19,7 @@ from erivo.domains.alerts.models import AlertDelivery, AlertRule, NotificationOu
 from erivo.domains.alerts.service import AlertService
 from erivo.domains.events.garbage import collect
 from erivo.domains.events.models import Attachment, Event, EventReceipt
-from erivo.domains.events.partitions import PartitionManager
+from erivo.domains.events.partitions import PartitionManager, partition_name
 from erivo.domains.events.service import EventService
 from erivo.domains.events.storage import LocalStorage
 from erivo.domains.identity.entities import AuthenticatedUser
@@ -47,6 +47,8 @@ from erivo.domains.telemetry.models import (
     CheckIn,
     LogRecord,
     MetricPoint,
+    ProfileRecord,
+    ReplaySegment,
     Transaction,
     UptimeMonitor,
 )
@@ -268,6 +270,107 @@ async def test_retention_and_orphan_cleanup(resources, tmp_path):
     assert await collect(database, settings, apply=True) == 1
     assert await collect(database, settings) == 0
     assert await storage.get(key) == b"file"
+
+
+async def test_recording_retention_caps_follow_project_and_received_at(resources, caplog):
+    database, _, settings = resources
+    now = datetime.now(UTC)
+    async with database.transaction() as session:
+        for project_id in (1, 2):
+            for age in (2, 4, 6):
+                attributes = {
+                    "project_id": project_id,
+                    "timestamp": now - timedelta(days=100),
+                    "received_at": now - timedelta(days=age),
+                    "payload": {},
+                }
+                session.add(ProfileRecord(id=uuid4(), **attributes))
+                session.add(
+                    ReplaySegment(
+                        replay_id=uuid4(), segment_id=age, kind="replay_event", **attributes
+                    )
+                )
+    await PartitionManager(database, settings).cleanup()
+    async with database.session() as session:
+        for model in (ProfileRecord, ReplaySegment):
+            assert list(await session.scalars(select(model.project_id))) == [2, 2, 2]
+
+    settings.REPLAY_RETENTION_DAYS = 3
+    settings.PROFILE_RETENTION_DAYS = 5
+    manager = PartitionManager(database, settings)
+    with caplog.at_level("INFO", logger="erivo.domains.events.partitions"):
+        await manager.cleanup()
+        await manager.cleanup()
+    async with database.session() as session:
+        assert list(await session.scalars(select(ReplaySegment.segment_id))) == [2]
+        assert await session.scalar(select(func.count()).select_from(ProfileRecord)) == 2
+    assert "replay_segments" in caplog.text and "profiles" in caplog.text
+
+
+async def test_partition_drop_respects_longest_project_period(resources):
+    database, _, settings = resources
+    if settings.lite:
+        await PartitionManager(database, settings).maintain()
+        return
+    settings.EVENT_RETENTION_DAYS = 2
+    today = datetime.now(UTC).date()
+    keep, remove = (today - timedelta(days=age) for age in (4, 7))
+    async with database.transaction() as session:
+        project = await session.get(Project, 2)
+        project.retention_days = 5
+        for day in (keep, remove):
+            await session.execute(
+                text(
+                    f"CREATE TABLE {partition_name(day)} PARTITION OF events "
+                    f"FOR VALUES FROM ('{day} 00:00:00+00') "
+                    f"TO ('{day + timedelta(days=1)} 00:00:00+00')"
+                )
+            )
+    manager = PartitionManager(database, settings)
+    await manager.maintain()
+    await manager.maintain()
+    async with database.session() as session:
+        query = text("SELECT to_regclass(:name)")
+        assert await session.scalar(query, {"name": partition_name(keep)}) is not None
+        assert await session.scalar(query, {"name": partition_name(remove)}) is None
+
+
+async def test_s3_gc_after_interrupted_cleanup_keeps_referenced_and_recent(resources, monkeypatch):
+    database, _, settings = resources
+    settings.FILE_STORAGE = "s3"
+    now = datetime.now(UTC)
+    old = now - timedelta(days=2)
+    event_id = uuid4()
+    stream_id = f"{int(old.timestamp() * 1000)}-0"
+    key = f"attachments/1/{event_id.hex}/{stream_id}/" + "a" * 64
+    live = f"attachments/2/{event_id.hex}/{stream_id}/" + "b" * 64
+    async with database.transaction() as session:
+        for project_id, storage_key in [(1, key), (2, live)]:
+            session.add(
+                Attachment(
+                    project_id=project_id,
+                    event_id=event_id,
+                    stream_id=stream_id,
+                    name="example",
+                    storage_key=storage_key,
+                    size=1,
+                )
+            )
+    client = Mock()
+    monkeypatch.setattr("boto3.client", Mock(return_value=client))
+    client.delete_object.side_effect = OSError("remote storage unavailable")
+    with pytest.raises(OSError):
+        await PartitionManager(database, settings).cleanup()
+    client.delete_object.assert_called_once_with(Bucket=settings.S3_BUCKET, Key=key)
+    client.delete_object.reset_mock(side_effect=True)
+    client.get_paginator.return_value.paginate.return_value = [
+        {"Contents": [{"Key": key, "LastModified": old}, {"Key": live, "LastModified": old}]},
+        {"Contents": [{"Key": key[:-1] + "c", "LastModified": now}]},
+    ]
+    assert await collect(database, settings) == 1
+    client.delete_object.assert_not_called()
+    assert await collect(database, settings, apply=True) == 1
+    client.delete_object.assert_called_once_with(Bucket=settings.S3_BUCKET, Key=key)
 
 
 async def test_dead_letter_replay_after_commit_is_idempotent(resources, tmp_path):

@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     TAG_VALUES_PER_KEY_CAP: int = Field(default=100, ge=1)
 
     EVENT_RETENTION_DAYS: int = Field(default=90, ge=1)
+    REPLAY_RETENTION_DAYS: int | None = Field(default=None, ge=1)
+    PROFILE_RETENTION_DAYS: int | None = Field(default=None, ge=1)
     ISSUE_RETENTION_DAYS: int = Field(default=180, ge=1)
     PARTITION_AHEAD_DAYS: int = Field(default=7, ge=1)
 
