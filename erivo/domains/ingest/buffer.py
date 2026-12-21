@@ -117,6 +117,10 @@ class ValkeyStreamBuffer:
             digest = hashlib.sha256()
             for entry in entries:
                 digest.update(f"{entry.type}:{len(entry.payload)}:".encode())
+                if entry.type == "attachment":
+                    filename = entry.filename.encode()
+                    digest.update(f"{len(filename)}:".encode())
+                    digest.update(filename)
                 digest.update(entry.payload)
             key = f"{key}:{digest.hexdigest()}"
 

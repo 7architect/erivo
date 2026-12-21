@@ -1,10 +1,15 @@
 import os
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import httpx
 import pytest
+from redis.exceptions import RedisError
 from sqlalchemy import delete, func, insert, select
+from starlette.applications import Starlette
+from starlette.routing import Route
 
 from erivo.core.crypto import SecretBox
 from erivo.core.db import Database
@@ -13,15 +18,28 @@ from erivo.core.valkey import create_valkey
 from erivo.domains.alerts.models import AlertDelivery, AlertRule, NotificationOutbox
 from erivo.domains.alerts.service import AlertService
 from erivo.domains.events.garbage import collect
-from erivo.domains.events.models import Attachment, Event
+from erivo.domains.events.models import Attachment, Event, EventReceipt
 from erivo.domains.events.partitions import PartitionManager
 from erivo.domains.events.service import EventService
 from erivo.domains.events.storage import LocalStorage
 from erivo.domains.identity.entities import AuthenticatedUser
-from erivo.domains.ingest.buffer import BufferFullError, Entry, ValkeyStreamBuffer
+from erivo.domains.ingest.auth import ProjectKey, ProjectKeyCache
+from erivo.domains.ingest.buffer import (
+    DEAD,
+    GROUP,
+    STREAM,
+    BufferFullError,
+    Entry,
+    ValkeyStreamBuffer,
+)
+from erivo.domains.ingest.controller import IngestController
+from erivo.domains.ingest.limits import RateLimiter
+from erivo.domains.ingest.outcomes import OutcomeSink
 from erivo.domains.ingest.recovery import dead_letters, replay
-from erivo.domains.issues.models import Issue
+from erivo.domains.ingest.service import IngestService
+from erivo.domains.issues.models import Issue, IssueOccurrence, IssueStatBucket
 from erivo.domains.organizations.models import Organization
+from erivo.domains.pipeline.repository import PipelineRepository
 from erivo.domains.pipeline.service import IngestPipelineService
 from erivo.domains.pipeline.symbolication import Symbolicator
 from erivo.domains.projects.models import Project
@@ -294,6 +312,168 @@ async def test_dead_letter_replay_after_commit_is_idempotent(resources, tmp_path
     async with database.session() as session:
         for table in (MetricPoint, LogRecord):
             assert await session.scalar(select(func.count()).select_from(table)) == 1
+    assert await buffer.stats() == {"length": 0, "pending": 0, "dead": 0, "lag_ms": 0}
+
+
+async def test_ingest_retry_after_full_or_unavailable_stream(resources, monkeypatch):
+    _, redis, settings = resources
+    buffer = ValkeyStreamBuffer(redis, "worker", 2)
+    await buffer.initialize()
+    keys = ProjectKeyCache(AsyncMock(return_value=ProjectKey(1, True)))
+    service = IngestService(keys, RateLimiter(redis), buffer, Mock(spec=OutcomeSink))
+    controller = IngestController(settings, service)
+    app = Starlette(
+        routes=[Route("/api/{project_id:int}/{kind}/", controller.__call__, methods=["POST"])]
+    )
+    event_id = uuid4().hex
+    url = "/api/1/envelope/?sentry_key=test"
+    content = (
+        b'{"event_id":"' + event_id.encode() + b'"}\n'
+        b'{"type":"event"}\n{}\n{"type":"attachment","filename":"log"}\ndata'
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://erivo.test"
+    ) as client:
+        with monkeypatch.context() as patch:
+            patch.setattr(redis, "eval", AsyncMock(side_effect=RedisError("offline")))
+            unavailable = await client.post(url, content=content)
+            assert unavailable.status_code == 503 and int(unavailable.headers["Retry-After"]) > 0
+        assert await buffer.put([Entry(1, "log", uuid4().hex, 0, "", b"{}")])
+        full = await client.post(url, content=content)
+        assert full.status_code == 503 and int(full.headers["Retry-After"]) > 0
+        assert (await buffer.stats())["length"] == 1
+        await buffer.ack(await buffer.take(1, 100))
+        for _ in range(2):
+            response = await client.post(url, content=content)
+            assert response.status_code == 200 and response.json()["id"] == event_id
+    entries = await buffer.take(2, 100)
+    assert [entry.type for entry in entries] == ["event", "attachment"]
+    await buffer.ack(entries)
+
+
+async def test_same_attachment_bytes_with_different_names_survive_dedup(resources):
+    _, redis, _ = resources
+    buffer = ValkeyStreamBuffer(redis, "worker", 2)
+    await buffer.initialize()
+    event_id = uuid4().hex
+    for filename in ("first.log", "second.log"):
+        attachment = Entry(1, "attachment", event_id, 0, "", b"same", filename)
+        assert await buffer.put([attachment])
+        assert not await buffer.put([attachment])
+    entries = await buffer.take(2, 100)
+    assert [entry.filename for entry in entries] == ["first.log", "second.log"]
+    await buffer.ack(entries)
+
+
+async def test_local_storage_cleans_partial_write_and_keeps_old_contents(tmp_path, monkeypatch):
+    storage = LocalStorage(str(tmp_path))
+    await storage.put("file", b"before")
+
+    def partial_write(path, data):
+        with path.open("wb") as file:
+            file.write(data[:1])
+            raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_bytes", partial_write)
+        with pytest.raises(OSError, match="disk full"):
+            await storage.put("file", b"new")
+    assert list(tmp_path.iterdir()) == [tmp_path / "file"]
+    assert await storage.get("file") == b"before"
+
+
+async def test_rollback_then_lost_ack_reclaims_once(resources, tmp_path, monkeypatch):
+    database, redis, settings = resources
+    await PartitionManager(database, settings).maintain()
+    storage = LocalStorage(str(tmp_path))
+    buffer = ValkeyStreamBuffer(redis, "old", 20)
+    await buffer.initialize()
+    pipeline = IngestPipelineService(
+        database, buffer, storage, Symbolicator(database, storage, settings), redis, settings
+    )
+    now = int(datetime.now(UTC).timestamp() * 1000)
+    entry = Entry(1, "event", uuid4().hex, now, "", b'{"message":"failure","user":{"id":"a"}}')
+    assert await buffer.put([entry])
+    [delivered] = await buffer.take(1, 100)
+    with monkeypatch.context() as patch:
+        patch.setattr(PipelineRepository, "copy_events", AsyncMock(side_effect=OSError("DB down")))
+        with pytest.raises(OSError, match="DB down"):
+            await pipeline.persist_batch([delivered])
+    async with database.session() as session:
+        for model in (
+            Issue,
+            IssueOccurrence,
+            EventReceipt,
+            Event,
+            IssueStatBucket,
+            NotificationOutbox,
+        ):
+            assert await session.scalar(select(func.count()).select_from(model)) == 0
+    assert (await buffer.stats())["pending"] == 1
+
+    with monkeypatch.context() as patch:
+        patch.setattr(buffer, "ack", AsyncMock(side_effect=RedisError("lost ack")))
+        with pytest.raises(RedisError, match="lost ack"):
+            await pipeline.process([delivered])
+    assert (await buffer.stats())["pending"] == 1
+    async with database.session() as session:
+        issue_id = await session.scalar(select(Issue.id))
+        assert issue_id is not None
+    assert await redis.pfcount(f"users:{issue_id}") == 1
+    assert 0 < await redis.ttl(f"users:{issue_id}") <= settings.ISSUE_RETENTION_DAYS * 86400
+
+    # Age the pending record without sleeping for the production reclaim interval.
+    await redis.xclaim(STREAM, GROUP, "old", 0, [delivered.stream_id], idle=61000, justid=True)
+    replacement = ValkeyStreamBuffer(redis, "replacement", 20)
+    claimed = await replacement.reclaim(10, settings.PIPELINE_MAX_DELIVERIES)
+    assert claimed == [delivered]
+    await IngestPipelineService(
+        database, replacement, storage, Symbolicator(database, storage, settings), redis, settings
+    ).process(claimed)
+    async with database.session() as session:
+        assert await session.scalar(select(Issue.times_seen)) == 1
+        for model in (IssueOccurrence, EventReceipt, Event, IssueStatBucket, NotificationOutbox):
+            assert await session.scalar(select(func.count()).select_from(model)) == 1
+    assert await buffer.stats() == {"length": 0, "pending": 0, "dead": 0, "lag_ms": 0}
+
+
+async def test_attachment_failure_survives_dead_letter_outage(resources, tmp_path, monkeypatch):
+    database, redis, settings = resources
+    storage = LocalStorage(str(tmp_path))
+    buffer = ValkeyStreamBuffer(redis, "worker", 20)
+    await buffer.initialize()
+    pipeline = IngestPipelineService(
+        database, buffer, storage, Symbolicator(database, storage, settings), redis, settings
+    )
+    event_id = uuid4().hex
+    now = int(datetime.now(UTC).timestamp() * 1000)
+    assert await buffer.put(
+        [
+            Entry(1, "log", event_id, now, "", b'{"body":"ok"}'),
+            Entry(1, "attachment", event_id, now, "", b"file", "data"),
+        ]
+    )
+    batch = await buffer.take(2, 100)
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "put", AsyncMock(side_effect=OSError("unavailable")))
+        # Fail the Lua XADD to the dead-letter stream before XACK.
+        await redis.set(DEAD, "wrong type")
+        try:
+            with pytest.raises(RedisError):
+                await pipeline.process(batch)
+        finally:
+            await redis.delete(DEAD)
+        assert (await buffer.stats())["pending"] == 1
+        await pipeline.process(batch[1:])
+    [failed] = await dead_letters(redis, 1)
+    assert failed["eid"] == event_id and failed["t"] == "attachment"
+    assert await replay(redis, failed["id"], 20)
+    await pipeline.process(await buffer.take(1, 100))
+    async with database.session() as session:
+        assert await session.scalar(select(func.count()).select_from(LogRecord)) == 1
+        [attachment] = await session.scalars(select(Attachment))
+        assert attachment.stream_id == batch[1].stream_id
+        assert await storage.get(attachment.storage_key) == b"file"
     assert await buffer.stats() == {"length": 0, "pending": 0, "dead": 0, "lag_ms": 0}
 
 
