@@ -4,49 +4,16 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import groupby, pairwise
-from typing import ClassVar, Literal, cast
+from typing import Literal, cast
 
 from pydantic import BaseModel, Field
-from sqlglot import TokenType
-from sqlglot.dialects.postgres import Postgres
-from sqlglot.errors import TokenError
 
 # Same starting thresholds as Sentry's transaction detectors. Count and total time
 # together avoid reporting short batches or noise from sub-millisecond queries.
 _N_PLUS_ONE_COUNT = 5
 _N_PLUS_ONE_US = 50_000
 _SLOW_SQL_US = 1_000_000
-_MAX_SQL_LENGTH = 8192
 _MAX_INSIGHTS = 20
-_SQL_COMMANDS = frozenset({"select", "insert", "update", "delete", "replace", "merge", "with"})
-
-
-# SDKs supply mixed SQL dialects and driver placeholders rather than a DB connection.
-# PostgreSQL's lexer handles nested comments and dollar strings; also accept MySQL
-# identifier quotes. Driver bind markers are normalized only at lexer token boundaries.
-class _TelemetryTokenizer(Postgres.Tokenizer):
-    IDENTIFIERS: ClassVar[list[str | tuple[str, str]]] = ['"', "`"]
-    STRING_ESCAPES: ClassVar[list[str]] = ["'", "\\"]
-
-
-_BIND = re.compile(r"\$[0-9]+|\?[0-9]*|%s|%\(\w+\)s|:[^\W\d]\w*|@[A-Za-z_]\w*")
-_LITERAL_TYPES = frozenset(
-    {
-        TokenType.NUMBER,
-        TokenType.STRING,
-        TokenType.BIT_STRING,
-        TokenType.HEX_STRING,
-        TokenType.BYTE_STRING,
-        TokenType.NATIONAL_STRING,
-        TokenType.NATIONAL_RAW_STRING,
-        TokenType.RAW_STRING,
-        TokenType.HEREDOC_STRING,
-        TokenType.UNICODE_STRING,
-        TokenType.TRUE,
-        TokenType.FALSE,
-        TokenType.PLACEHOLDER,
-    }
-)
 
 
 class PerformanceInsight(BaseModel):
@@ -158,7 +125,12 @@ def _query_span(span: dict[str, object], span_id: str) -> _QuerySpan | None:
             if isinstance(candidate, str) and candidate:
                 statement = candidate
                 break
-    if not isinstance(statement, str) or (query := _normalize_sql(statement)) is None:
+    if not isinstance(statement, str):
+        return None
+
+    from erivo.domains.telemetry.sql_normalization import normalize_sql
+
+    if (query := normalize_sql(statement)) is None:
         return None
     parent = span.get("parent_span_id")
     return _QuerySpan(span_id, parent if isinstance(parent, str) else None, query, start, end)
@@ -189,54 +161,6 @@ def _timestamp_us(value: object) -> int | None:
     if not -62_135_596_800 <= value <= 253_402_300_799:
         return None
     return round(value * 1_000_000)
-
-
-def _sql_tokens(sql: str) -> Iterator[str]:
-    tokens = _TelemetryTokenizer().tokenize(sql)
-    index = 0
-    while index < len(tokens):
-        token = tokens[index]
-        index += 1
-        if token.token_type in {TokenType.UNKNOWN, TokenType.HINT} or any(
-            comment.startswith(("+", "!", "M!")) for comment in token.comments
-        ):
-            raise ValueError("Unsupported SQL token or executable comment")
-        if token.token_type in _LITERAL_TYPES and token.token_type != TokenType.PLACEHOLDER:
-            yield "?"
-            continue
-        if token.token_type == TokenType.IDENTIFIER:
-            yield sql[token.start : token.end + 1]
-            continue
-        # A driver parameter may consist of several adjacent SQLGlot tokens.
-        # Never inspect text inside string literals or quoted identifiers.
-        if match := _BIND.match(sql, token.start):
-            end = match.end()
-            while index < len(tokens) and tokens[index].end < end:
-                index += 1
-            if tokens[index - 1].end == end - 1:
-                yield "?"
-                continue
-            raise ValueError("Unsupported SQL parameter")
-        yield " ".join(sql[token.start : token.end + 1].lower().split())
-
-
-def _normalize_sql(sql: str) -> str | None:
-    if len(sql) > _MAX_SQL_LENGTH or sql.rstrip().endswith(("...", "…")):
-        return None
-    try:
-        tokens = list(_sql_tokens(sql))
-    except (ValueError, TokenError):
-        return None
-    if tokens and tokens[-1] == ";":
-        tokens.pop()
-    if len(tokens) < 2 or tokens[0] not in _SQL_COMMANDS or tokens[-1] == "." or ";" in tokens:
-        return None
-    parts = [tokens[0]]
-    for previous, token in pairwise(tokens):
-        if previous not in {"(", "."} and token not in {")", ".", ","}:
-            parts.append(" ")
-        parts.append(token)
-    return "".join(parts)
 
 
 @dataclass(frozen=True, slots=True)

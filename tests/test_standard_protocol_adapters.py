@@ -7,7 +7,7 @@ from fastapi import Request
 
 from erivo.api.live import stream
 from erivo.domains.scim.protocol import EqualityFilter, ScimError, member_path, parse_filter
-from erivo.domains.telemetry.detectors import _normalize_sql
+from erivo.domains.telemetry.sql_normalization import normalize_sql
 
 
 def test_scim_filter_preserves_escaped_strings_and_case_insensitivity():
@@ -48,11 +48,11 @@ def test_scim_filter_remains_restricted(expression):
     ],
 )
 def test_sql_normalization_rejects_ambiguous_evidence(statement):
-    assert _normalize_sql(statement) is None
+    assert normalize_sql(statement) is None
 
 
 def test_sql_normalization_masks_mixed_driver_bindings():
-    assert _normalize_sql("select %s, %(id)s, :name, $1, @foo, ?123, E'private'") == (
+    assert normalize_sql("select %s, %(id)s, :name, $1, @foo, ?123, E'private'") == (
         "select ?, ?, ?, ?, ?, ?, ?"
     )
 

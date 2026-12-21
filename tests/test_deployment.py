@@ -69,3 +69,42 @@ async def test_ingest_metrics_expose_the_effective_queue_limit_only_to_operators
         assert response.status_code == 200
         assert "erivo_stream_length 1" in response.text.splitlines()
         assert "erivo_stream_high_watermark 5" in response.text.splitlines()
+
+
+def test_pro_api_startup_skips_unused_backends():
+    import subprocess
+    import sys
+
+    # A fresh interpreter keeps imports by other tests out of this check.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import asyncio
+import sys
+from erivo.runners import main
+from erivo.runners.api import create_app
+from erivo.core.settings import Settings
+from erivo.domains.events.storage import FileStorage, LocalStorage
+from redis.asyncio import Redis
+
+async def check():
+    settings = Settings(_env_file=None, SERVER_ROLE="api", FILE_STORAGE="local",
+                        VALKEY_URL="redis://localhost:6379/0")
+    app = create_app(settings)
+    container = app.state.dishka_container
+    try:
+        assert isinstance(await container.get(FileStorage), LocalStorage)
+        await container.get(Redis)
+    finally:
+        await container.close()
+
+asyncio.run(check())
+unused = {"fakeredis", "boto3", "procrastinate", "sqlglot", "onelogin", "authlib"}
+assert not (unused & sys.modules.keys()), unused & sys.modules.keys()
+""",
+        ],
+        env={},
+        check=True,
+    )
