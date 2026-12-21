@@ -21,6 +21,13 @@ account. Set `CHROMIUM_PATH` to an already installed Chromium if needed.
 | Breakpad | Synthetic x86_64 symbols and native envelope | Matching function, source file and line after HTTP upload and worker symbolication |
 | Legacy store, CSP security report, user feedback and classic profile | Synthetic fixtures, not SDK captures | Error, CSP issue with private URL omitted, legacy `user_report` linked to the issue, v1 samples linked to a transaction |
 
+Run `uv run --locked python -m pytest -q -rs tests/test_native.py` to check compiled symbols.
+The ELF test uses GCC and nm. The Windows tests use Clang and lld-link on the host to build
+an x86_64 PE executable and its PDB from a small C function. Mozilla's `dump_syms` generates
+the corresponding Breakpad file. Put these tools on `PATH` to run all cases. Missing optional
+tools are reported as skips. The tests compare the PE export with the source file and line
+resolved from each symbol file. They never run the Windows executable.
+
 For the Docker-free pytest matrix, run `uv run python -m pytest -q tests/test_sdk_matrix.py`.
 It captures real Python SDK envelopes with an in-memory transport, sends them through the Erivo
 ASGI HTTP interface (gzip and plain), processes the resulting deliveries with the same worker as
