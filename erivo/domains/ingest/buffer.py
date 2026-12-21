@@ -223,7 +223,7 @@ class ValkeyStreamBuffer:
         if oldest:
             timestamp = oldest[0][0].split(b"-")[0]
             lag_ms = max(0, int(time.time() * 1000) - int(timestamp))
-        pending_count = int(pending["pending"]) if isinstance(pending, dict) else 0
+        pending_count = int(pending["pending"]) if pending else 0
         return {
             "length": int(length),
             "pending": pending_count,

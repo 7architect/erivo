@@ -62,14 +62,14 @@ def authorization_url(url: str, issuer: str, acs: str, state: str, cert: str) ->
     ), request.get_id()
 
 
-def _one(node: etree._Element, tag: str) -> etree._Element:
+def _one(node: etree.Element, tag: str) -> etree.Element:
     matches = node.findall(tag)
     if len(matches) != 1:
         raise invalid()
     return matches[0]
 
 
-def _text(node: etree._Element) -> str:
+def _text(node: etree.Element) -> str:
     if len(node) or not node.text:
         raise invalid()
     return node.text
@@ -87,7 +87,7 @@ def _recent(instant: str | None, now: datetime) -> None:
         raise invalid()
 
 
-def _window(node: etree._Element, now: datetime) -> None:
+def _window(node: etree.Element, now: datetime) -> None:
     expiry = _instant(node.get("NotOnOrAfter"))
     if expiry <= now - _SKEW:
         raise invalid()
@@ -97,7 +97,7 @@ def _window(node: etree._Element, now: datetime) -> None:
             raise invalid()
 
 
-def _check_signature(node: etree._Element) -> None:
+def _check_signature(node: etree.Element) -> None:
     # Preserve Erivo's narrow signature policy before handing verification to XMLSec.
     sig = _one(node, _DS + "Signature")
     signed_info = _one(sig, _DS + "SignedInfo")
@@ -120,7 +120,7 @@ def _check_signature(node: etree._Element) -> None:
         raise invalid()
 
 
-def _check_ids(root: etree._Element) -> None:
+def _check_ids(root: etree.Element) -> None:
     seen: set[str] = set()
     for element in root.iter():
         for attribute, value in element.attrib.items():
@@ -131,7 +131,7 @@ def _check_ids(root: etree._Element) -> None:
             seen.add(value)
 
 
-def _check_response(root: etree._Element, flow: BrowserFlow, acs: str, now: datetime) -> None:
+def _check_response(root: etree.Element, flow: BrowserFlow, acs: str, now: datetime) -> None:
     status = _one(_one(root, _PROTOCOL + "Status"), _PROTOCOL + "StatusCode")
     if (
         root.tag != _PROTOCOL + "Response"
@@ -146,7 +146,7 @@ def _check_response(root: etree._Element, flow: BrowserFlow, acs: str, now: date
     _recent(root.get("IssueInstant"), now)
 
 
-def _check_conditions(assertion: etree._Element, acs: str, now: datetime) -> None:
+def _check_conditions(assertion: etree.Element, acs: str, now: datetime) -> None:
     conditions = _one(assertion, _ASSERTION + "Conditions")
     _window(conditions, now)
     restrictions = conditions.findall(_ASSERTION + "AudienceRestriction")
@@ -162,7 +162,7 @@ def _check_conditions(assertion: etree._Element, acs: str, now: datetime) -> Non
         raise invalid()
 
 
-def _subject(assertion: etree._Element, flow: BrowserFlow, acs: str, now: datetime) -> str:
+def _subject(assertion: etree.Element, flow: BrowserFlow, acs: str, now: datetime) -> str:
     if (
         assertion.get("Version") != "2.0"
         or not assertion.get("ID")

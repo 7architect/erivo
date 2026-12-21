@@ -36,7 +36,7 @@ class LiveService:
                     await pubsub.subscribe("project:invalidate")
                     await pubsub.psubscribe("live:*")
                     while not stop.is_set():
-                        message = await pubsub.get_message(
+                        message: dict[str, Any] | None = await pubsub.get_message(
                             ignore_subscribe_messages=True,
                             timeout=1,
                         )

@@ -8,8 +8,8 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import func, select
-from testcontainers.postgres import PostgresContainer
-from testcontainers.redis import RedisContainer
+from testcontainers.community.postgres import PostgresContainer
+from testcontainers.community.redis import RedisContainer
 
 from erivo.core.db import Database
 from erivo.core.settings import Settings

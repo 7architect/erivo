@@ -57,6 +57,7 @@ dev = [
     "import-linter>=2.2",
     "psutil>=7",
     "matplotlib>=3.11.2",
+    "types-lxml>=2026.2.16",
 ]
 [tool.uv]
 package = false
@@ -79,6 +80,8 @@ max-complexity = 10
 "erivo/domains/releases/service.py" = ["C901"]
 "migrations/*" = ["E501"]
 "scripts/*" = ["C901", "PERF401", "RUF001", "S", "T201"]
+# OneLogin public class names are fixed by the upstream library.
+"typings/onelogin/saml2/*.pyi" = ["N801"]
 [tool.pyright]
 include = ["erivo"]
 typeCheckingMode = "strict"
@@ -92,6 +95,7 @@ reportUnknownLambdaType = "warning"
 reportUnusedFunction = "warning"
 reportDeprecated = "warning"
 [tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
 asyncio_mode = "auto"
 markers = ["integration: requires Docker"]
 [tool.importlinter]
@@ -103,3 +107,8 @@ type = "forbidden"
 source_modules = ["erivo.domains.ingest"]
 forbidden_modules = ["sqlalchemy", "asyncpg"]
 allow_indirect_imports = true
+[[tool.importlinter.contracts]]
+name = "MCP uses the management API"
+type = "forbidden"
+source_modules = ["erivo.mcp"]
+forbidden_modules = ["erivo.core", "erivo.domains", "sqlalchemy", "asyncpg", "redis"]

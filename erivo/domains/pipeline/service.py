@@ -14,7 +14,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import orjson
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -82,7 +82,7 @@ def _validate_telemetry_batch_limit(entry: Entry) -> None:
 def _normalize_security(
     entry: Entry, scrubber: Scrubber, rules: GroupingRules | None
 ) -> Normalized:
-    report = orjson.loads(entry.payload)
+    report: JsonValue = orjson.loads(entry.payload)
     csp = report.get("csp-report") if isinstance(report, dict) else None
     if not isinstance(csp, dict):
         raise ValueError("Unsupported browser security report")
@@ -498,7 +498,7 @@ class IngestPipelineService:
         rules: dict[int, GroupingRules] = {}
         for project_id in project_ids:
             config = settings.get(project_id, {})
-            scrub = config.get("scrub")
+            scrub: JsonValue = config.get("scrub")
             scrubbers[project_id] = Scrubber(scrub if isinstance(scrub, dict) else None)
             if any(key in config for key in GROUPING_RULE_KEYS):
                 try:

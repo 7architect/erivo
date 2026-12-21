@@ -1,6 +1,6 @@
 import hmac
 import zlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, cast
@@ -105,7 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     container = create_container(settings)
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         async with running(container) as active:
             app.state.container = active
             app.state.ingest = await active.get(IngestController)

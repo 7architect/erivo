@@ -13,7 +13,7 @@ class ProjectKey:
     active: bool
     count: int = 0
     window: int = 60
-    settings: dict[str, Any] = field(default_factory=dict)
+    settings: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
 class ProjectKeyCache:
