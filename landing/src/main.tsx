@@ -1,3 +1,4 @@
+import "@fontsource-variable/geist/wght.css";
 import { hydrateRoot } from "react-dom/client";
 import { App } from "@/app/app";
 import "@/app/styles/globals.css";

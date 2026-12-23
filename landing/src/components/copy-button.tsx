@@ -21,7 +21,7 @@ export function CopyButton({ code }: { code: string }) {
   }
 
   return (
-    <button className="btn btn-glow rounded-full min-h-11 px-6" onClick={copyCommand}>
+    <button type="button" className="btn btn-ghost" aria-live="polite" onClick={copyCommand}>
       {t(copied ? "copied" : "copy")}
     </button>
   );

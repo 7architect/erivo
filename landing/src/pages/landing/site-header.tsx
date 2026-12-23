@@ -12,6 +12,7 @@ export function SiteHeader() {
     { href: "#editions", label: "Lite & Pro" },
     { href: guides + "docs/", label: t("docs") },
     { href: guides + "docs/benchmarks/", label: t("performanceNav") },
+    { href: "#faq", label: "FAQ" },
   ];
 
   function closeMenu() {
@@ -32,12 +33,15 @@ export function SiteHeader() {
 
       <div className="site-header-actions">
         <details className="language-picker" onKeyDown={event => {
-          if (event.key === "Escape") event.currentTarget.open = false;
+          if (event.key === "Escape") {
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+          }
         }} onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
         }}>
           <summary className="btn btn-sm btn-ghost" aria-label={t("switchLanguage")}>
-            {language.slice(0, 2).toUpperCase()} ⌄
+            {language.slice(0, 2).toUpperCase()}
           </summary>
           <div>
             {supportedLanguages.map(lang => (

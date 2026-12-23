@@ -11,7 +11,7 @@ export function DocumentHead({ language, site, t }: { language: Language; site: 
 	const description = t("description");
 	const canonical = urls[language];
 	const socialImage = new URL("assets/img/og.png", site).href;
-	const socialAlt = `Erivo · ${t("heroTitle")}`;
+	const socialAlt = `Erivo · ${t("heroTitle")} ${t("heroAccent")}`;
 
 	const schema = JSON.stringify({
 		"@context": "https://schema.org",

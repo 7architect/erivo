@@ -15,13 +15,16 @@ export function HeroSection() {
   return (
     <section className="product-intro">
       <div className="intro-copy">
-        <h1>{t("heroTitle")}</h1>
-        <div>
+        <div className="hero-message">
+          <h1>{t("heroTitle")} <span>{t("heroAccent")}</span></h1>
           <p>{t("heroBody")}</p>
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <a className="btn btn-glow" href="#quickstart">{t("install")} <span aria-hidden="true">↓</span></a>
-            <a className="btn btn-outline" href={guides + "docs/migration/"}>{t("migration")} <span aria-hidden="true">→</span></a>
+          <div className="hero-actions">
+            <a className="btn btn-install" href="#quickstart">{t("install")}</a>
+            <a className="btn btn-outline" href={guides + "docs/migration/"}>{t("migration")}</a>
           </div>
+        </div>
+        <div className="hero-orbit" aria-hidden="true">
+          <img src={assets + "img/orbit.webp"} width="1280" height="1280" alt="" fetchPriority="high" />
         </div>
       </div>
       <div className="product-preview">
@@ -29,12 +32,12 @@ export function HeroSection() {
           {views.map(({ file, label }, index) => (
             <button type="button" className="preview-tab" key={file} aria-pressed={selected === index}
               onClick={() => select(index)}>
-              <span aria-hidden="true">0{index + 1}</span> {label}
+              {label}
             </button>
           ))}
         </div>
         <a className="preview-shot" href={image}>
-          <img src={image} width="1440" height="900" alt={views[selected].label} fetchPriority="high" />
+          <img key={image} src={image} width="1440" height="900" alt={views[selected].label} />
         </a>
       </div>
     </section>

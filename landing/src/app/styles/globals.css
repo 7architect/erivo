@@ -13,11 +13,11 @@
 
 html {
   scroll-padding-top: 84px;
-  font-family: "Geist", "Inter", system-ui, sans-serif;
-  background: #0a0c10;
+  font-family: "Geist Variable", system-ui, sans-serif;
+  background: #030405;
 }
 
-body { color: #b7bfcc; line-height: 1.6; }
+body { color: #a4a9b5; line-height: 1.6; }
 :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 @media (prefers-reduced-motion: no-preference) {
   html { scroll-behavior: smooth; }
