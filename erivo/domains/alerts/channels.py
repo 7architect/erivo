@@ -84,7 +84,7 @@ def _telegram_details(payload: dict[str, Any]) -> list[str]:
     if title:
         excerpt = escape(title[:700] + ("…" if len(title) > 700 else ""))
         lines.extend(["", f"<blockquote>{excerpt}</blockquote>"])
-    details = []
+    details: list[str] = []
     if culprit := payload.get("culprit"):
         details.append(f"<code>{escape(str(culprit)[:160])}</code>")
     if release := payload.get("release"):
@@ -132,7 +132,10 @@ class Webhook:
         url: str,
         secret: str = "",
         allow_private: bool = False,
+        *,
+        idempotency_key: str | None = None,
     ) -> None:
+        self._idempotency_key = idempotency_key
         self._client = client
         self._url = url
         self._secret = secret
@@ -146,14 +149,13 @@ class Webhook:
             data,
             hashlib.sha256,
         ).hexdigest()
-        response = await self._client.post(
-            self._url,
-            content=data,
-            headers={
-                "Content-Type": "application/json",
-                "X-Erivo-Signature": f"sha256={signature}",
-            },
-        )
+        headers = {
+            "Content-Type": "application/json",
+            "X-Erivo-Signature": f"sha256={signature}",
+        }
+        if self._idempotency_key:
+            headers["Idempotency-Key"] = self._idempotency_key
+        response = await self._client.post(self._url, content=data, headers=headers)
         response.raise_for_status()
 
 
@@ -218,6 +220,8 @@ def channel(
     settings: Settings,
     action: dict[str, Any],
     client: httpx.AsyncClient,
+    *,
+    idempotency_key: str | None = None,
 ) -> NotificationChannel:
     kind = action["type"]
     if kind == "webhook":
@@ -226,6 +230,7 @@ def channel(
             action["url"],
             action.get("secret", ""),
             settings.ALLOW_PRIVATE_WEBHOOKS,
+            idempotency_key=idempotency_key,
         )
     if kind == "slack":
         return Slack(

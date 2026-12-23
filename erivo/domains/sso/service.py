@@ -18,7 +18,6 @@ from erivo.domains.identity.factors import invalid_code, verified_counter
 from erivo.domains.identity.repository import IdentityRepository
 from erivo.domains.identity.service import digest
 from erivo.domains.organizations.access import OrganizationAccess
-from erivo.domains.sso import oidc, saml
 from erivo.domains.sso.models import SsoBinding
 from erivo.domains.sso.protocol import https_url, invalid, subject_valid
 from erivo.domains.sso.repository import SsoRepository
@@ -97,14 +96,22 @@ class SsoService:
         flow = BrowserFlow(protocol=protocol, issuer=issuer, challenge=secrets.token_urlsafe(32))
         redirect_uri = self._callback_uri(protocol)
         if protocol == "oidc":
+            from erivo.domains.sso import oidc
+
             flow.verifier = secrets.token_urlsafe(32)
             url = await oidc.authorization_url(
                 self._client, flow, self._settings.OIDC_CLIENT_ID, redirect_uri, state
             )
         else:
-            flow.challenge = "_" + flow.challenge
-            url = saml.authorization_url(
-                self._settings.SAML_SSO_URL, flow.challenge, redirect_uri, state
+            from erivo.domains.sso import saml
+
+            url, flow.challenge = await asyncio.to_thread(
+                saml.authorization_url,
+                self._settings.SAML_SSO_URL,
+                flow.issuer,
+                redirect_uri,
+                state,
+                self._settings.SAML_IDP_CERT,
             )
         await self._redis.set(
             self._key(f"state:{protocol}", browser, state), flow.model_dump_json(), ex=FLOW_TTL
@@ -135,6 +142,8 @@ class SsoService:
             raise invalid()
         redirect_uri = self._callback_uri(protocol)
         if protocol == "oidc":
+            from erivo.domains.sso import oidc
+
             subject = await oidc.exchange_code(
                 self._client,
                 flow,
@@ -144,6 +153,8 @@ class SsoService:
                 response,
             )
         else:
+            from erivo.domains.sso import saml
+
             subject = await asyncio.to_thread(
                 saml.verify_response, response, flow, redirect_uri, self._settings.SAML_IDP_CERT
             )

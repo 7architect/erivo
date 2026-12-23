@@ -2,6 +2,7 @@ from typing import Any
 
 import httpx
 from mcp.server.mcpserver.exceptions import ToolError
+from pydantic import JsonValue
 
 
 class ErivoApiError(ToolError):
@@ -37,11 +38,11 @@ class ErivoClient:
         if response.status_code >= 400:
             detail = response.text[:500]
             try:
-                payload = response.json()
+                payload: JsonValue = response.json()
             except ValueError:
                 payload = None
             if isinstance(payload, dict) and payload.get("detail"):
-                detail = str(payload["detail"])
+                detail = str(payload["detail"])[:500]
             raise ErivoApiError(f"Erivo API {response.status_code}: {detail}")
         if response.status_code == 204 or not response.content:
             return None

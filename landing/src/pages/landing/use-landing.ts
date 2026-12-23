@@ -7,7 +7,7 @@ export function useLanding() {
   const language = i18n.language as Language;
   const root = localeAssetPrefix(language);
   const assets = root + "assets/";
-  const screenshot = language === "ru" ? "ru" : "en";
-  const guides = root + localePath(screenshot);
-  return { t, language, assets, root, screenshot, guides, repo: repositoryUrl };
+  const guideLanguage = language === "ru" ? "ru" : "en";
+  const guides = root + localePath(guideLanguage);
+  return { t, language, assets, root, guides, repo: repositoryUrl };
 }

@@ -93,7 +93,7 @@ class _Loader(yaml.SafeLoader):
         self._depth += 1
         node = super().compose_node(parent, index)
         self._depth -= 1
-        if node is None or node.tag not in (
+        if node.tag not in (
             "tag:yaml.org,2002:str",
             "tag:yaml.org,2002:map",
             "tag:yaml.org,2002:seq",

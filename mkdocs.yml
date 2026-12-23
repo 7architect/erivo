@@ -1,0 +1,19 @@
+site_name: Erivo Engineering
+repo_url: https://github.com/yaroslavlky/erivo
+edit_uri: edit/main/docs/
+nav:
+  - Overview: index.md
+  - Agent skills: agent-skills.md
+  - Specification: specification.md
+  - Architecture: architecture.md
+  - Operations and recovery: operations.md
+  - Scale checks: scale.md
+  - Single sign-on: sso.md
+  - Issue investigations: ai.md
+plugins:
+  - search:
+      lang: [en, ru]
+  - mermaid2
+markdown_extensions:
+  - toc:
+      slugify: !!python/name:markdown.extensions.toc.slugify_unicode

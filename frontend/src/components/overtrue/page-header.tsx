@@ -27,15 +27,15 @@ export function PageHeader({
     >
       <div data-slot="page-header-heading" className="min-w-0 flex-1">
         {eyebrow && (
-          <div data-slot="page-header-eyebrow" className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+          <div data-slot="page-header-eyebrow" className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
             {eyebrow}
           </div>
         )}
-        <h1 className="m-0 text-xl leading-7 font-semibold tracking-[-0.02em] text-balance wrap-anywhere text-foreground">
+        <h1 className="m-0 text-[1.375rem] leading-7 font-semibold tracking-tight text-pretty md:text-[1.625rem] md:leading-8 wrap-anywhere text-foreground">
           {title}
         </h1>
         {description && (
-          <p className="m-0 mt-0.5 max-w-3xl text-[13px] leading-5 text-pretty text-muted-foreground">
+          <p className="m-0 mt-1 max-w-3xl text-sm leading-5 text-pretty text-muted-foreground">
             {description}
           </p>
         )}

@@ -52,7 +52,7 @@ def transaction_events(
         trace = row.trace_id.hex if row.trace_id else None
         spans: list[object] = list(row.spans)
         if isinstance(root, dict):
-            spans.append(root)
+            spans.append(cast(dict[str, object], root))
         named_transaction = row.duration_ms is not None and (
             root is None or row.op in STREAMED_TRANSACTION_OPS
         )

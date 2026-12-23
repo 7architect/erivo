@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import orjson
+from pydantic import JsonValue
 
 from erivo.domains.ingest.buffer import Entry
 from erivo.domains.pipeline.scrub import Scrubber
@@ -9,7 +10,7 @@ from erivo.domains.telemetry.models import UserReport
 
 
 def parse_feedback(entry: Entry, scrubber: Scrubber) -> UserReport | None:
-    data = orjson.loads(entry.payload)
+    data: JsonValue = orjson.loads(entry.payload)
     contexts = data.get("contexts") if isinstance(data, dict) else None
     feedback = contexts.get("feedback") if isinstance(contexts, dict) else None
     if not isinstance(feedback, dict):
@@ -30,16 +31,16 @@ def parse_feedback(entry: Entry, scrubber: Scrubber) -> UserReport | None:
     message = fields.get("message", "")
     if not message.strip():
         raise ValueError("Missing feedback message")
-    cleaned = scrubber.scrub({"contexts": {"feedback": fields}})
+    cleaned: dict[str, JsonValue] = scrubber.scrub({"contexts": {"feedback": fields}})
     contexts = cleaned["contexts"]
     if not isinstance(contexts, dict) or not isinstance(contexts["feedback"], dict):
         return None
-    fields = contexts["feedback"]
+    report = contexts["feedback"]
     payload = scrubber.scrub(
         {
-            "name": fields.get("name"),
-            "email": fields.get("contact_email"),
-            "comments": fields["message"],
+            "name": report.get("name"),
+            "email": report.get("contact_email"),
+            "comments": report["message"],
         }
     )
     payload["name"] = (payload["name"] or "")[:512] or None

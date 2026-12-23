@@ -417,7 +417,10 @@
         "stack_message": "Fehlertyp, Stacktrace und normalisierte Meldung",
         "example": "Bei gleichem Stacktrace bilden „ValueError: ungültige E-Mail-Adresse“ und „ValueError: Name fehlt“ standardmäßig ein Problem. Wird die Meldung berücksichtigt, entstehen zwei Probleme.",
         "notice": "Änderungen gelten nur für künftige Ereignisse. Vorhandene Ereignisse bleiben in ihren Gruppen."
-      }
+      },
+      "nameHint": "Beim Umbenennen bleiben URL und DSN unverändert.",
+      "platformHint": "Legt die Standardplattform für die SDK-Anleitung fest.",
+      "activeHint": "Deaktivieren, um keine neuen Ereignisse anzunehmen. Vorhandene Daten bleiben verfügbar."
     },
     "search": "Projekt suchen",
     "setup": "SDK einrichten",
@@ -570,7 +573,8 @@
         "stack": "Nach Fehlertyp und Stacktrace gruppiert",
         "stack_message": "Nach Fehlertyp, Stacktrace und normalisierter Meldung gruppiert",
         "message": "Nach normalisierter Meldung gruppiert"
-      }
+      },
+      "openNew": "Neues Ereignis öffnen"
     },
     "tags": {
       "empty": "Dieses Problem hat keine Tags",
@@ -638,7 +642,11 @@
         "unresolved": "Offen",
         "resolved": "Gelöst",
         "ignored": "Ignoriert"
-      }
+      },
+      "selectedOnPage": "Auf dieser Seite ausgewählt: {{count}}",
+      "more": "Weitere Aktionen",
+      "filters": "Filter",
+      "quickSearches": "Schnellsuche"
     },
     "triage": {
       "resolveNow": "Jetzt als gelöst markieren",

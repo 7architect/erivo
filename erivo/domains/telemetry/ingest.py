@@ -3,6 +3,7 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 import orjson
+from pydantic import JsonValue
 
 from erivo.domains.ingest.buffer import Entry
 from erivo.domains.pipeline.scrub import Scrubber
@@ -35,7 +36,7 @@ SESSION_AGGREGATE_STATUSES = ("exited", "errored", "abnormal", "unhandled", "cra
 
 def parse_session_aggregates(entry: Entry, scrubber: Scrubber) -> list[SessionAggregate]:
     data = _dict(orjson.loads(entry.payload))
-    groups = data.get("aggregates")
+    groups: JsonValue = data.get("aggregates")
     attrs = _dict(data.get("attrs"))
     release = attrs.get("release")
     if not isinstance(groups, list) or not isinstance(release, str) or not release:
@@ -50,7 +51,7 @@ def parse_session_aggregates(entry: Entry, scrubber: Scrubber) -> list[SessionAg
     received = datetime.fromtimestamp(entry.received_ms / 1000, UTC)
     buckets: dict[datetime, dict[str, int]] = {}
     valid_group = False
-    for group in cast(list[object], groups):
+    for group in groups:
         parsed = _session_aggregate_group(_dict(group))
         if parsed is None:
             continue
@@ -100,7 +101,7 @@ def parse_telemetry(entry: Entry, scrubber: Scrubber) -> TelemetryRecord | None:
     if entry.type in ("profile", "profile_chunk"):
         return parse_profile(entry, scrubber)
     try:
-        raw = orjson.loads(entry.payload)
+        raw: JsonValue = orjson.loads(entry.payload)
     except (orjson.JSONDecodeError, TypeError):
         return None
     if not isinstance(raw, dict):
@@ -157,7 +158,7 @@ def _transaction(
 
 def parse_logs(entry: Entry, scrubber: Scrubber) -> list[LogRecord]:
     try:
-        raw = orjson.loads(entry.payload)
+        raw: JsonValue = orjson.loads(entry.payload)
     except (orjson.JSONDecodeError, TypeError):
         return []
     if isinstance(raw, dict) and "items" in raw:
@@ -168,7 +169,7 @@ def parse_logs(entry: Entry, scrubber: Scrubber) -> list[LogRecord]:
             return []
     items = raw if isinstance(raw, list) else [raw]
     received = datetime.fromtimestamp(entry.received_ms / 1000, UTC)
-    logs = []
+    logs: list[LogRecord] = []
     for item in items:
         if isinstance(item, dict):
             record = _log(entry, scrubber.scrub(item), received)
@@ -209,7 +210,7 @@ def _log(entry: Entry, data: dict[str, Any], received: datetime) -> LogRecord | 
 
 
 def _log_attr(attrs: dict[str, Any], key: str) -> str | None:
-    attr = attrs.get(key)
+    attr: JsonValue = attrs.get(key)
     value = attr.get("value") if isinstance(attr, dict) else attr
     return value if isinstance(value, str) else None
 
@@ -321,7 +322,7 @@ def _duration_ms(value: Any) -> int | None:
     return int(millis) if 0 <= millis < 2**63 else None
 
 
-def _dict(value: Any) -> dict[str, Any]:
+def _dict(value: JsonValue) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
@@ -364,7 +365,7 @@ def _time(value: Any, fallback: datetime) -> datetime:
         return fallback
 
 
-def _tags(value: Any) -> dict[str, Any]:
+def _tags(value: JsonValue) -> dict[str, Any]:
     if isinstance(value, dict):
         return value
     if isinstance(value, list):
@@ -376,21 +377,24 @@ def _tags(value: Any) -> dict[str, Any]:
 
 def parse_metrics(entry: Entry, scrubber: Scrubber) -> list[MetricPoint]:
     try:
-        payload = orjson.loads(entry.payload)
+        payload: JsonValue = orjson.loads(entry.payload)
     except (orjson.JSONDecodeError, TypeError):
         return []
-    if not isinstance(payload, dict):
+    if not isinstance(payload, dict) or not isinstance(items := payload.get("items"), list):
         return []
     received = datetime.fromtimestamp(entry.received_ms / 1000, UTC)
     result: list[MetricPoint] = []
-    for item in payload.get("items") or []:
+    for item in items:
         if not isinstance(item, dict):
             continue
         name = str(item.get("name") or "")[:200]
         metric_type = str(item.get("type") or "")
+        raw_value = item.get("value")
+        if not isinstance(raw_value, (int, float, str)):
+            continue
         try:
-            value = float(item["value"])
-        except (KeyError, TypeError, ValueError):
+            value = float(raw_value)
+        except ValueError:
             continue
         if not name or metric_type not in ("counter", "gauge", "distribution"):
             continue

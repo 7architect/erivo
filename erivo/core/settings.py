@@ -43,7 +43,9 @@ class Settings(BaseSettings):
     AI_MODEL: str = ""
     AI_AUTO_INVESTIGATE: bool = False
 
-    AUTOFIX_GITHUB_BINDINGS: dict[int, tuple[int, int]] = Field(default_factory=dict)
+    AUTOFIX_GITHUB_BINDINGS: dict[int, tuple[int, int]] = Field(
+        default_factory=dict[int, tuple[int, int]]
+    )
     AUTOFIX_PROFILES: dict[str, dict[str, str]] = Field(default_factory=dict)
     AUTOFIX_GITHUB_APP_ID: int = 0
     AUTOFIX_GITHUB_PRIVATE_KEY: str = Field(default="", repr=False)
@@ -79,6 +81,8 @@ class Settings(BaseSettings):
     TAG_VALUES_PER_KEY_CAP: int = Field(default=100, ge=1)
 
     EVENT_RETENTION_DAYS: int = Field(default=90, ge=1)
+    REPLAY_RETENTION_DAYS: int | None = Field(default=None, ge=1)
+    PROFILE_RETENTION_DAYS: int | None = Field(default=None, ge=1)
     ISSUE_RETENTION_DAYS: int = Field(default=180, ge=1)
     PARTITION_AHEAD_DAYS: int = Field(default=7, ge=1)
 

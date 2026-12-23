@@ -1,16 +1,18 @@
 import asyncio
-import base64
-import hashlib
 import json
 from datetime import UTC, datetime
-from urllib.parse import quote_plus
+from urllib.parse import parse_qsl, quote_plus, urlsplit
 
 import httpx
 import jwt
+from authlib.oauth2.rfc6749.parameters import prepare_grant_uri, prepare_token_request
+from authlib.oauth2.rfc7636 import create_s256_code_challenge
+from authlib.oidc.core import CodeIDToken
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
-from pydantic import BaseModel, ValidationError
+from joserfc.errors import JoseError
+from pydantic import BaseModel, JsonValue, ValidationError
 
-from erivo.domains.sso.protocol import https_url, invalid, subject_valid, with_query
+from erivo.domains.sso.protocol import https_url, invalid, subject_valid
 from erivo.domains.sso.schemas import BrowserFlow
 
 
@@ -28,7 +30,7 @@ async def _json(
     *,
     data: dict[str, str] | None = None,
     auth: httpx.BasicAuth | None = None,
-) -> object:
+) -> JsonValue:
     try:
         async with (
             asyncio.timeout(10),
@@ -63,31 +65,48 @@ async def authorization_url(
     client: httpx.AsyncClient, flow: BrowserFlow, client_id: str, redirect_uri: str, state: str
 ) -> str:
     config = await _discover(client, flow.issuer)
-    challenge = base64.urlsafe_b64encode(hashlib.sha256(flow.verifier.encode()).digest())
-    return with_query(
-        config.authorization_endpoint,
-        {
-            "client_id": client_id,
-            "redirect_uri": redirect_uri,
-            "response_type": "code",
-            "response_mode": "query",
-            "scope": "openid",
-            "state": state,
-            "nonce": flow.challenge,
-            "code_challenge": challenge.decode().rstrip("="),
-            "code_challenge_method": "S256",
-        },
+    reserved = {
+        "client_id",
+        "redirect_uri",
+        "response_type",
+        "response_mode",
+        "scope",
+        "state",
+        "nonce",
+        "code_challenge",
+        "code_challenge_method",
+    }
+    if any(
+        key in reserved
+        for key, _ in parse_qsl(
+            urlsplit(config.authorization_endpoint).query, keep_blank_values=True
+        )
+    ):
+        raise invalid()
+    return str(
+        prepare_grant_uri(
+            config.authorization_endpoint,
+            client_id,
+            "code",
+            redirect_uri=redirect_uri,
+            response_mode="query",
+            scope="openid",
+            state=state,
+            nonce=flow.challenge,
+            code_challenge=create_s256_code_challenge(flow.verifier),
+            code_challenge_method="S256",
+        )
     )
 
 
-def _signing_key(jwks: object, token: str) -> RSAPublicKey:
+def _signing_key(jwks: JsonValue, token: str) -> RSAPublicKey:
     header = jwt.get_unverified_header(token)
     kid = header.get("kid")
     if header.get("alg") != "RS256" or not isinstance(kid, str) or not kid:
         raise invalid()
-    if not isinstance(jwks, dict) or not isinstance(jwks.get("keys"), list):
+    if not isinstance(jwks, dict) or not isinstance(entries := jwks.get("keys"), list):
         raise invalid()
-    keys = [key for key in jwks["keys"] if isinstance(key, dict) and key.get("kid") == kid]
+    keys = [key for key in entries if isinstance(key, dict) and key.get("kid") == kid]
     if len(keys) != 1:
         raise invalid()
     key = keys[0]
@@ -104,7 +123,7 @@ def _signing_key(jwks: object, token: str) -> RSAPublicKey:
     return public
 
 
-def _subject(token: str, jwks: object, flow: BrowserFlow, client_id: str) -> str:
+def _subject(token: str, jwks: JsonValue, flow: BrowserFlow, client_id: str) -> str:
     try:
         claims = jwt.decode(
             token,
@@ -115,10 +134,16 @@ def _subject(token: str, jwks: object, flow: BrowserFlow, client_id: str) -> str
             options={"require": ["iss", "aud", "sub", "exp", "iat", "nonce"]},
             leeway=30,
         )
-    except (jwt.PyJWTError, ValueError, TypeError, OverflowError, RecursionError):
+        CodeIDToken(
+            claims,
+            jwt.get_unverified_header(token),
+            options={"iss": {"value": flow.issuer}, "aud": {"values": [client_id]}},
+            params={"client_id": client_id, "nonce": flow.challenge},
+        ).validate(leeway=30)
+    except (jwt.PyJWTError, JoseError, ValueError, TypeError, OverflowError, RecursionError):
         raise invalid() from None
     subject = claims.get("sub")
-    audience = claims.get("aud")
+    audience: JsonValue = claims.get("aud")
     needs_azp = "azp" in claims or (isinstance(audience, list) and len(audience) > 1)
     issued, expires = claims.get("iat"), claims.get("exp")
     if (
@@ -151,12 +176,19 @@ async def exchange_code(
         client,
         "POST",
         config.token_endpoint,
-        data={
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": redirect_uri,
-            "code_verifier": flow.verifier,
-        },
+        data=dict(
+            parse_qsl(
+                str(
+                    prepare_token_request(
+                        "authorization_code",
+                        code=code,
+                        redirect_uri=redirect_uri,
+                        code_verifier=flow.verifier,
+                    )
+                ),
+                keep_blank_values=True,
+            )
+        ),
         auth=httpx.BasicAuth(quote_plus(client_id), quote_plus(client_secret)),
     )
     token = response.get("id_token") if isinstance(response, dict) else None

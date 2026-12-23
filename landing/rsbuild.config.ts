@@ -23,10 +23,11 @@ export default defineConfig({
 		assetPrefix: "auto",
 	},
 	dev: {
-		watchFiles: { paths: ["src/**/*.tsx", "src/shared/i18n/*.json", "content/**/*.md"], type: "restart" },
+		watchFiles: { paths: ["src/**/*.tsx", "src/shared/i18n/*.json"], type: "restart" },
 	},
 	server: {
 		port: 4173,
+		publicDir: [{ name: "public" }, { name: ".guides" }],
 		htmlFallback: false,
 	},
 });

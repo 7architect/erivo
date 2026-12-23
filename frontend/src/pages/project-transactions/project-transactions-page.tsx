@@ -13,7 +13,6 @@ import { PageHeader } from "@/components/page-header";
 import { OptionPicker } from "@/components/option-picker";
 import { PeriodSelect } from "@/components/period-select";
 import { RelativeTime } from "@/components/relative-time";
-import { StatCard } from "@/components/stat-card";
 import { useFormatters } from "@/shared/hooks/use-formatters";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/shared/ui/toggle-group";
@@ -59,13 +58,20 @@ export function ProjectTransactionsPage() {
 				actions={<PeriodSelect value={period} options={statsPeriods} onValueChange={(period) => apply({ period, name: null })} />}
 			/>
 			<ErrorAlert error={summary.error ?? list.error} />
-			<div className="grid grid-cols-2 gap-2 sm:gap-4 xl:grid-cols-5 max-sm:[&>*:first-child]:col-span-2">
-				<StatCard label={t("transactions.summary.count")} value={s ? format.number(s.count) : "—"} />
-				<StatCard label="p50" value={format.duration(s?.p50_ms)} />
-				<StatCard label="p95" value={format.duration(s?.p95_ms)} />
-				<StatCard label="p99" value={format.duration(s?.p99_ms)} />
-				<StatCard label={t("transactions.summary.errorRate")} value={s ? format.percent(s.error_rate) : "—"} />
-			</div>
+			<dl className="grid grid-cols-2 gap-3 border-y py-3 sm:grid-cols-5">
+				{[
+					[t("transactions.summary.count"), s ? format.number(s.count) : "—"],
+					["p50", format.duration(s?.p50_ms)],
+					["p95", format.duration(s?.p95_ms)],
+					["p99", format.duration(s?.p99_ms)],
+					[t("transactions.summary.errorRate"), s ? format.percent(s.error_rate) : "—"],
+				].map(([label, value]) => (
+					<div key={label} className="max-sm:first:col-span-2">
+						<dt className="text-xs text-muted-foreground">{label}</dt>
+						<dd className="text-lg font-semibold tabular-nums">{value}</dd>
+					</div>
+				))}
+			</dl>
 			<PerformanceIssues key={`${org}/${project}`} org={org} project={project} />
 			<Card>
 				<CardHeader className="flex flex-wrap items-center justify-between gap-2">

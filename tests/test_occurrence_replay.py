@@ -7,7 +7,7 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import func, select
 from test_occurrences import error_entry
-from testcontainers.postgres import PostgresContainer
+from testcontainers.community.postgres import PostgresContainer
 
 from erivo.core.db import Database
 from erivo.core.settings import Settings

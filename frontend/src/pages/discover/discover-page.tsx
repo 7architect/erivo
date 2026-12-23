@@ -4,7 +4,6 @@ import { useParams } from "react-router";
 import { PlayIcon } from "@solar-icons/react/linear/play";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/shared/ui/button";
-import { Card, CardContent, CardFooter } from "@/shared/ui/card";
 import { Label } from "@/shared/ui/label";
 import type { Query, Saved, Scope } from "./api";
 import { Builder } from "./builder";
@@ -47,14 +46,14 @@ function Workspace({ scope }: { scope: Scope }) {
 				}
 			}} />
 		} />
-		<Card>
-			<CardContent className="min-w-0 space-y-4">
+		<section className="space-y-4 border-b pb-4">
+			<div className="min-w-0 space-y-4">
 				{active && <h2 className="wrap-anywhere font-semibold">{active.name}</h2>}
 				{parent && <Button variant="outline" onClick={() => { execute(parent); setParent(undefined); }}>{t("discover.back")}</Button>}
 				<Builder query={draft} onChange={edit} />
 				{problem && <p role="alert" className="text-sm text-destructive">{t(problem)}</p>}
-			</CardContent>
-			<CardFooter className="flex-wrap justify-between gap-3">
+			</div>
+			<div className="flex flex-wrap justify-between gap-3">
 				<div className="flex items-center gap-2">
 					<Label className="shrink-0 text-muted-foreground">{t("discover.limit")}</Label>
 					<Choice literal label={t("discover.limit")} value={limit} options={Array.from(new Set(["10", "25", "50", "100", limit]))} onChange={(size) => edit({ ...draft, limit: Number(size), offset: 0 })} />
@@ -63,8 +62,8 @@ function Workspace({ scope }: { scope: Scope }) {
 					<Button variant="ghost" onClick={() => { setActive(undefined); setParent(undefined); edit(initial("events")); }}>{t("discover.reset")}</Button>
 					<Button disabled={!!problem} onClick={() => execute(draft)}><PlayIcon />{t("discover.run")}</Button>
 				</div>
-			</CardFooter>
-		</Card>
+			</div>
+		</section>
 		{dirty ? <p role="status" className="text-sm text-muted-foreground">{t("discover.pending")}</p> :
 			<QueryResults key={run} scope={scope} query={draft} onDrill={(next) => { setParent(draft); execute(next); }} />}
 	</div>;

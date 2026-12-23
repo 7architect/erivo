@@ -6,6 +6,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 import orjson
+from pydantic import JsonValue
 
 from erivo.domains.projects.models import Project
 from erivo.domains.suspects.schemas import ChangeRequest
@@ -36,7 +37,7 @@ class Repository:
 
 
 def configured_repository(project: Project) -> Repository | None:
-    settings = project.settings.get("repository")
+    settings: JsonValue = project.settings.get("repository")
     if not isinstance(settings, dict):
         return None
     provider, url = settings.get("provider"), settings.get("url")

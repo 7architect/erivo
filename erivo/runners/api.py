@@ -1,6 +1,6 @@
 import hmac
 import zlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, cast
@@ -108,7 +108,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     container = create_container(settings)
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         async with running(container) as active:
             app.state.container = active
             app.state.ingest = await active.get(IngestController)
@@ -123,6 +123,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         redoc_url=None,
         generate_unique_id_function=operation_id,
     )
+
+    # Match SDK traffic before scanning the management routes under /api/0.
+    def raw_endpoint(kind: str) -> Any:
+        async def endpoint(request: Request) -> Any:
+            request.path_params["kind"] = kind
+            return await request.app.state.ingest(request)
+
+        return endpoint
+
+    for kind in ("envelope", "store", "security"):
+        for suffix in ("", "/"):
+            app.router.routes.append(
+                Route(
+                    f"/api/{{project_id:int}}/{kind}{suffix}",
+                    raw_endpoint(kind),
+                    methods=["POST", "OPTIONS"],
+                )
+            )
 
     for router in (
         identity,
@@ -192,6 +210,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         active = cast("AsyncContainer", request.app.state.container)
         buffer = await active.get(EventBuffer)
         stats = await buffer.stats()
+        stats["high_watermark"] = settings.INGEST_BUFFER_HIGH_WATERMARK
         values = (
             generate_latest().decode()
             + "\n"
@@ -204,23 +223,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"version": "0", "auth": None}
 
     app.include_router(health)
-
-    def raw_endpoint(kind: str) -> Any:
-        async def endpoint(request: Request) -> Any:
-            request.path_params["kind"] = kind
-            return await request.app.state.ingest(request)
-
-        return endpoint
-
-    for kind in ("envelope", "store", "security"):
-        for suffix in ("", "/"):
-            app.router.routes.append(
-                Route(
-                    f"/api/{{project_id:int}}/{kind}{suffix}",
-                    raw_endpoint(kind),
-                    methods=["POST", "OPTIONS"],
-                )
-            )
 
     static_directory = Path(__file__).resolve().parent.parent / "static"
     if static_directory.is_dir():

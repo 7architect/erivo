@@ -1,10 +1,16 @@
 import os
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import httpx
+import orjson
 import pytest
-from sqlalchemy import delete, func, insert, select
+from redis.exceptions import RedisError
+from sqlalchemy import delete, event, func, insert, select, text
+from starlette.applications import Starlette
+from starlette.routing import Route
 
 from erivo.core.crypto import SecretBox
 from erivo.core.db import Database
@@ -13,15 +19,28 @@ from erivo.core.valkey import create_valkey
 from erivo.domains.alerts.models import AlertDelivery, AlertRule, NotificationOutbox
 from erivo.domains.alerts.service import AlertService
 from erivo.domains.events.garbage import collect
-from erivo.domains.events.models import Attachment, Event
-from erivo.domains.events.partitions import PartitionManager
+from erivo.domains.events.models import Attachment, Event, EventReceipt
+from erivo.domains.events.partitions import PartitionManager, partition_name
 from erivo.domains.events.service import EventService
 from erivo.domains.events.storage import LocalStorage
 from erivo.domains.identity.entities import AuthenticatedUser
-from erivo.domains.ingest.buffer import BufferFullError, Entry, ValkeyStreamBuffer
+from erivo.domains.ingest.auth import ProjectKey, ProjectKeyCache
+from erivo.domains.ingest.buffer import (
+    DEAD,
+    GROUP,
+    STREAM,
+    BufferFullError,
+    Entry,
+    ValkeyStreamBuffer,
+)
+from erivo.domains.ingest.controller import IngestController
+from erivo.domains.ingest.limits import RateLimiter
+from erivo.domains.ingest.outcomes import OutcomeSink
 from erivo.domains.ingest.recovery import dead_letters, replay
-from erivo.domains.issues.models import Issue
+from erivo.domains.ingest.service import IngestService
+from erivo.domains.issues.models import Issue, IssueOccurrence, IssueStatBucket, IssueTagValue
 from erivo.domains.organizations.models import Organization
+from erivo.domains.pipeline.repository import PipelineRepository
 from erivo.domains.pipeline.service import IngestPipelineService
 from erivo.domains.pipeline.symbolication import Symbolicator
 from erivo.domains.projects.models import Project
@@ -29,6 +48,8 @@ from erivo.domains.telemetry.models import (
     CheckIn,
     LogRecord,
     MetricPoint,
+    ProfileRecord,
+    ReplaySegment,
     Transaction,
     UptimeMonitor,
 )
@@ -41,8 +62,8 @@ def urls(request):
     if request.param == "lite":
         yield "sqlite+aiosqlite:///:memory:", ""
         return
-    from testcontainers.postgres import PostgresContainer
-    from testcontainers.redis import RedisContainer
+    from testcontainers.community.postgres import PostgresContainer
+    from testcontainers.community.redis import RedisContainer
 
     with (
         PostgresContainer("postgres:17-alpine", driver="asyncpg") as pg,
@@ -252,6 +273,107 @@ async def test_retention_and_orphan_cleanup(resources, tmp_path):
     assert await storage.get(key) == b"file"
 
 
+async def test_recording_retention_caps_follow_project_and_received_at(resources, caplog):
+    database, _, settings = resources
+    now = datetime.now(UTC)
+    async with database.transaction() as session:
+        for project_id in (1, 2):
+            for age in (2, 4, 6):
+                attributes = {
+                    "project_id": project_id,
+                    "timestamp": now - timedelta(days=100),
+                    "received_at": now - timedelta(days=age),
+                    "payload": {},
+                }
+                session.add(ProfileRecord(id=uuid4(), **attributes))
+                session.add(
+                    ReplaySegment(
+                        replay_id=uuid4(), segment_id=age, kind="replay_event", **attributes
+                    )
+                )
+    await PartitionManager(database, settings).cleanup()
+    async with database.session() as session:
+        for model in (ProfileRecord, ReplaySegment):
+            assert list(await session.scalars(select(model.project_id))) == [2, 2, 2]
+
+    settings.REPLAY_RETENTION_DAYS = 3
+    settings.PROFILE_RETENTION_DAYS = 5
+    manager = PartitionManager(database, settings)
+    with caplog.at_level("INFO", logger="erivo.domains.events.partitions"):
+        await manager.cleanup()
+        await manager.cleanup()
+    async with database.session() as session:
+        assert list(await session.scalars(select(ReplaySegment.segment_id))) == [2]
+        assert await session.scalar(select(func.count()).select_from(ProfileRecord)) == 2
+    assert "replay_segments" in caplog.text and "profiles" in caplog.text
+
+
+async def test_partition_drop_respects_longest_project_period(resources):
+    database, _, settings = resources
+    if settings.lite:
+        await PartitionManager(database, settings).maintain()
+        return
+    settings.EVENT_RETENTION_DAYS = 2
+    today = datetime.now(UTC).date()
+    keep, remove = (today - timedelta(days=age) for age in (4, 7))
+    async with database.transaction() as session:
+        project = await session.get(Project, 2)
+        project.retention_days = 5
+        for day in (keep, remove):
+            await session.execute(
+                text(
+                    f"CREATE TABLE {partition_name(day)} PARTITION OF events "
+                    f"FOR VALUES FROM ('{day} 00:00:00+00') "
+                    f"TO ('{day + timedelta(days=1)} 00:00:00+00')"
+                )
+            )
+    manager = PartitionManager(database, settings)
+    await manager.maintain()
+    await manager.maintain()
+    async with database.session() as session:
+        query = text("SELECT to_regclass(:name)")
+        assert await session.scalar(query, {"name": partition_name(keep)}) is not None
+        assert await session.scalar(query, {"name": partition_name(remove)}) is None
+
+
+async def test_s3_gc_after_interrupted_cleanup_keeps_referenced_and_recent(resources, monkeypatch):
+    database, _, settings = resources
+    settings.FILE_STORAGE = "s3"
+    now = datetime.now(UTC)
+    old = now - timedelta(days=2)
+    event_id = uuid4()
+    stream_id = f"{int(old.timestamp() * 1000)}-0"
+    key = f"attachments/1/{event_id.hex}/{stream_id}/" + "a" * 64
+    live = f"attachments/2/{event_id.hex}/{stream_id}/" + "b" * 64
+    async with database.transaction() as session:
+        for project_id, storage_key in [(1, key), (2, live)]:
+            session.add(
+                Attachment(
+                    project_id=project_id,
+                    event_id=event_id,
+                    stream_id=stream_id,
+                    name="example",
+                    storage_key=storage_key,
+                    size=1,
+                )
+            )
+    client = Mock()
+    monkeypatch.setattr("boto3.client", Mock(return_value=client))
+    client.delete_object.side_effect = OSError("remote storage unavailable")
+    with pytest.raises(OSError):
+        await PartitionManager(database, settings).cleanup()
+    client.delete_object.assert_called_once_with(Bucket=settings.S3_BUCKET, Key=key)
+    client.delete_object.reset_mock(side_effect=True)
+    client.get_paginator.return_value.paginate.return_value = [
+        {"Contents": [{"Key": key, "LastModified": old}, {"Key": live, "LastModified": old}]},
+        {"Contents": [{"Key": key[:-1] + "c", "LastModified": now}]},
+    ]
+    assert await collect(database, settings) == 1
+    client.delete_object.assert_not_called()
+    assert await collect(database, settings, apply=True) == 1
+    client.delete_object.assert_called_once_with(Bucket=settings.S3_BUCKET, Key=key)
+
+
 async def test_dead_letter_replay_after_commit_is_idempotent(resources, tmp_path):
     database, redis, settings = resources
     storage = LocalStorage(str(tmp_path))
@@ -295,6 +417,291 @@ async def test_dead_letter_replay_after_commit_is_idempotent(resources, tmp_path
         for table in (MetricPoint, LogRecord):
             assert await session.scalar(select(func.count()).select_from(table)) == 1
     assert await buffer.stats() == {"length": 0, "pending": 0, "dead": 0, "lag_ms": 0}
+
+
+async def test_ingest_retry_after_full_or_unavailable_stream(resources, monkeypatch):
+    _, redis, settings = resources
+    buffer = ValkeyStreamBuffer(redis, "worker", 2)
+    await buffer.initialize()
+    keys = ProjectKeyCache(AsyncMock(return_value=ProjectKey(1, True)))
+    service = IngestService(keys, RateLimiter(redis), buffer, Mock(spec=OutcomeSink))
+    controller = IngestController(settings, service)
+    app = Starlette(
+        routes=[Route("/api/{project_id:int}/{kind}/", controller.__call__, methods=["POST"])]
+    )
+    event_id = uuid4().hex
+    url = "/api/1/envelope/?sentry_key=test"
+    content = (
+        b'{"event_id":"' + event_id.encode() + b'"}\n'
+        b'{"type":"event"}\n{}\n{"type":"attachment","filename":"log"}\ndata'
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://erivo.test"
+    ) as client:
+        with monkeypatch.context() as patch:
+            patch.setattr(redis, "eval", AsyncMock(side_effect=RedisError("offline")))
+            unavailable = await client.post(url, content=content)
+            assert unavailable.status_code == 503 and int(unavailable.headers["Retry-After"]) > 0
+        assert await buffer.put([Entry(1, "log", uuid4().hex, 0, "", b"{}")])
+        full = await client.post(url, content=content)
+        assert full.status_code == 503 and int(full.headers["Retry-After"]) > 0
+        assert (await buffer.stats())["length"] == 1
+        await buffer.ack(await buffer.take(1, 100))
+        for _ in range(2):
+            response = await client.post(url, content=content)
+            assert response.status_code == 200 and response.json()["id"] == event_id
+    entries = await buffer.take(2, 100)
+    assert [entry.type for entry in entries] == ["event", "attachment"]
+    await buffer.ack(entries)
+
+
+async def test_same_attachment_bytes_with_different_names_survive_dedup(resources):
+    _, redis, _ = resources
+    buffer = ValkeyStreamBuffer(redis, "worker", 2)
+    await buffer.initialize()
+    event_id = uuid4().hex
+    for filename in ("first.log", "second.log"):
+        attachment = Entry(1, "attachment", event_id, 0, "", b"same", filename)
+        assert await buffer.put([attachment])
+        assert not await buffer.put([attachment])
+    entries = await buffer.take(2, 100)
+    assert [entry.filename for entry in entries] == ["first.log", "second.log"]
+    await buffer.ack(entries)
+
+
+async def test_local_storage_cleans_partial_write_and_keeps_old_contents(tmp_path, monkeypatch):
+    storage = LocalStorage(str(tmp_path))
+    await storage.put("file", b"before")
+
+    def partial_write(path, data):
+        with path.open("wb") as file:
+            file.write(data[:1])
+            raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_bytes", partial_write)
+        with pytest.raises(OSError, match="disk full"):
+            await storage.put("file", b"new")
+    assert list(tmp_path.iterdir()) == [tmp_path / "file"]
+    assert await storage.get("file") == b"before"
+
+
+async def test_rollback_then_lost_ack_reclaims_once(resources, tmp_path, monkeypatch):
+    database, redis, settings = resources
+    await PartitionManager(database, settings).maintain()
+    storage = LocalStorage(str(tmp_path))
+    buffer = ValkeyStreamBuffer(redis, "old", 20)
+    await buffer.initialize()
+    pipeline = IngestPipelineService(
+        database, buffer, storage, Symbolicator(database, storage, settings), redis, settings
+    )
+    now = int(datetime.now(UTC).timestamp() * 1000)
+    entry = Entry(1, "event", uuid4().hex, now, "", b'{"message":"failure","user":{"id":"a"}}')
+    assert await buffer.put([entry])
+    [delivered] = await buffer.take(1, 100)
+    with monkeypatch.context() as patch:
+        patch.setattr(PipelineRepository, "copy_events", AsyncMock(side_effect=OSError("DB down")))
+        with pytest.raises(OSError, match="DB down"):
+            await pipeline.persist_batch([delivered])
+    async with database.session() as session:
+        for model in (
+            Issue,
+            IssueOccurrence,
+            EventReceipt,
+            Event,
+            IssueStatBucket,
+            NotificationOutbox,
+        ):
+            assert await session.scalar(select(func.count()).select_from(model)) == 0
+    assert (await buffer.stats())["pending"] == 1
+
+    with monkeypatch.context() as patch:
+        patch.setattr(buffer, "ack", AsyncMock(side_effect=RedisError("lost ack")))
+        with pytest.raises(RedisError, match="lost ack"):
+            await pipeline.process([delivered])
+    assert (await buffer.stats())["pending"] == 1
+    async with database.session() as session:
+        issue_id = await session.scalar(select(Issue.id))
+        assert issue_id is not None
+    assert await redis.pfcount(f"users:{issue_id}") == 1
+    assert 0 < await redis.ttl(f"users:{issue_id}") <= settings.ISSUE_RETENTION_DAYS * 86400
+
+    # Age the pending record without sleeping for the production reclaim interval.
+    await redis.xclaim(STREAM, GROUP, "old", 0, [delivered.stream_id], idle=61000, justid=True)
+    replacement = ValkeyStreamBuffer(redis, "replacement", 20)
+    claimed = await replacement.reclaim(10, settings.PIPELINE_MAX_DELIVERIES)
+    assert claimed == [delivered]
+    await IngestPipelineService(
+        database, replacement, storage, Symbolicator(database, storage, settings), redis, settings
+    ).process(claimed)
+    async with database.session() as session:
+        assert await session.scalar(select(Issue.times_seen)) == 1
+        for model in (IssueOccurrence, EventReceipt, Event, IssueStatBucket, NotificationOutbox):
+            assert await session.scalar(select(func.count()).select_from(model)) == 1
+    assert await buffer.stats() == {"length": 0, "pending": 0, "dead": 0, "lag_ms": 0}
+
+
+async def test_attachment_failure_survives_dead_letter_outage(resources, tmp_path, monkeypatch):
+    database, redis, settings = resources
+    storage = LocalStorage(str(tmp_path))
+    buffer = ValkeyStreamBuffer(redis, "worker", 20)
+    await buffer.initialize()
+    pipeline = IngestPipelineService(
+        database, buffer, storage, Symbolicator(database, storage, settings), redis, settings
+    )
+    event_id = uuid4().hex
+    now = int(datetime.now(UTC).timestamp() * 1000)
+    assert await buffer.put(
+        [
+            Entry(1, "log", event_id, now, "", b'{"body":"ok"}'),
+            Entry(1, "attachment", event_id, now, "", b"file", "data"),
+        ]
+    )
+    batch = await buffer.take(2, 100)
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "put", AsyncMock(side_effect=OSError("unavailable")))
+        # Fail the Lua XADD to the dead-letter stream before XACK.
+        await redis.set(DEAD, "wrong type")
+        try:
+            with pytest.raises(RedisError):
+                await pipeline.process(batch)
+        finally:
+            await redis.delete(DEAD)
+        assert (await buffer.stats())["pending"] == 1
+        await pipeline.process(batch[1:])
+    [failed] = await dead_letters(redis, 1)
+    assert failed["eid"] == event_id and failed["t"] == "attachment"
+    assert await replay(redis, failed["id"], 20)
+    await pipeline.process(await buffer.take(1, 100))
+    async with database.session() as session:
+        assert await session.scalar(select(func.count()).select_from(LogRecord)) == 1
+        [attachment] = await session.scalars(select(Attachment))
+        assert attachment.stream_id == batch[1].stream_id
+        assert await storage.get(attachment.storage_key) == b"file"
+    assert await buffer.stats() == {"length": 0, "pending": 0, "dead": 0, "lag_ms": 0}
+
+
+async def test_batched_issue_updates_and_sampling_across_hours(resources, tmp_path):
+    database, redis, settings = resources
+    settings.STORE_PER_ISSUE_HOURLY = 1
+    await PartitionManager(database, settings).maintain()
+    storage = LocalStorage(str(tmp_path))
+    pipeline = IngestPipelineService(
+        database,
+        ValkeyStreamBuffer(redis, "worker", 20),
+        storage,
+        Symbolicator(database, storage, settings),
+        redis,
+        settings,
+    )
+    hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+
+    def entry(group, offset, level, release):
+        when = hour + timedelta(seconds=offset)
+        payload = orjson.dumps(
+            {
+                "message": "test",
+                "fingerprint": [group],
+                "timestamp": when.isoformat(),
+                "level": level,
+                "release": release,
+            }
+        )
+        return Entry(1, "event", uuid4().hex, int(when.timestamp() * 1000), "", payload)
+
+    groups = ["one", "two", "three"]
+    await pipeline.persist_batch([entry(group, -1, "warning", "prior") for group in groups])
+    entries = [
+        item
+        for group in groups
+        for item in (
+            entry(group, 1, "error", None),
+            entry(group, -30, "fatal", "older"),
+            entry(group, 0, "warning", "intermediate"),
+        )
+    ]
+    statements = []
+
+    def trace(conn, cursor, statement, parameters, context, executemany):
+        statements.append(" ".join(statement.lower().split()))
+
+    event.listen(database.engine.sync_engine, "before_cursor_execute", trace)
+    try:
+        await pipeline.persist_batch(entries)
+    finally:
+        event.remove(database.engine.sync_engine, "before_cursor_execute", trace)
+    assert sum(sql.startswith("update issues ") for sql in statements) == 1
+    assert sum(sql.startswith("insert into issue_stat_buckets ") for sql in statements) == 1
+    assert sum(" from events " in sql for sql in statements) == 2
+    await pipeline.persist_batch(entries)
+    async with database.session() as session:
+        issues = (await session.scalars(select(Issue))).all()
+        assert len(issues) == 3
+        for issue in issues:
+            assert (issue.times_seen, issue.level, issue.last_release) == (4, "error", "prior")
+            assert issue.first_seen.replace(tzinfo=UTC) == hour - timedelta(seconds=30)
+            assert issue.last_seen.replace(tzinfo=UTC) == hour + timedelta(seconds=1)
+            buckets = select(IssueStatBucket.count).where(IssueStatBucket.issue_id == issue.id)
+            assert list(await session.scalars(buckets.order_by(IssueStatBucket.bucket))) == [2, 2]
+            assert await session.scalar(select(func.count()).where(Event.issue_id == issue.id)) == 2
+
+
+async def test_batch_tags_preserve_per_issue_cap_and_counts(resources, tmp_path):
+    database, redis, settings = resources
+    settings.TAG_VALUES_PER_KEY_CAP = 2
+    await PartitionManager(database, settings).maintain()
+    storage = LocalStorage(str(tmp_path))
+    pipeline = IngestPipelineService(
+        database,
+        ValkeyStreamBuffer(redis, "worker", 20),
+        storage,
+        Symbolicator(database, storage, settings),
+        redis,
+        settings,
+    )
+    now = datetime.now(UTC).replace(microsecond=0)
+
+    def tagged(project_id, stage, offset):
+        payload = orjson.dumps(
+            {
+                "message": "test",
+                "tags": {"stage": stage, "region": "one"},
+                "timestamp": (now + timedelta(seconds=offset)).isoformat(),
+            }
+        )
+        return Entry(project_id, "event", uuid4().hex, int(now.timestamp() * 1000), "", payload)
+
+    await pipeline.persist_batch([tagged(1, "z", 0), tagged(2, "b", 0)])
+    entries = [
+        tagged(pid, stage, i) for pid in (1, 2) for i, stage in enumerate(("b", "a", "z", "z"), 1)
+    ]
+    statements = []
+
+    def trace(conn, cursor, statement, parameters, context, executemany):
+        if "issue_tag_values" in statement:
+            statements.append(statement.split()[0])
+
+    event.listen(database.engine.sync_engine, "before_cursor_execute", trace)
+    try:
+        await pipeline.persist_batch(entries)
+    finally:
+        event.remove(database.engine.sync_engine, "before_cursor_execute", trace)
+    assert statements == ["SELECT", "INSERT"]
+    await pipeline.persist_batch(entries)
+    async with database.session() as session:
+        rows = await session.execute(select(Issue.project_id, IssueTagValue).join(IssueTagValue))
+        tags = {(pid, tag.key, tag.value): tag for pid, tag in rows}
+        assert {key: tag.count for key, tag in tags.items()} == {
+            (1, "stage", "a"): 1,
+            (1, "stage", "z"): 3,
+            (2, "stage", "a"): 1,
+            (2, "stage", "b"): 2,
+            (1, "region", "one"): 5,
+            (2, "region", "one"): 5,
+        }
+        original = tags[1, "stage", "z"]
+        assert original.first_seen.replace(tzinfo=UTC) == now
+        assert original.last_seen.replace(tzinfo=UTC) == now + timedelta(seconds=4)
 
 
 async def test_replayed_events_do_not_reopen_or_count_twice(resources, tmp_path):

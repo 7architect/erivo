@@ -134,3 +134,82 @@ async def test_write_tools_are_present_when_enabled() -> None:
 
     assert "update_issue" in names
     assert "add_comment" in names
+
+
+@pytest.mark.parametrize(
+    ("name", "params"),
+    [
+        ("get_issue", {}),
+        ("get_issue_context", {}),
+        ("get_latest_investigation", {}),
+        ("get_issue_stats", {}),
+        ("list_issue_events", {}),
+        ("get_event", {"event_id": "latest"}),
+        ("update_issue", {"status": "resolved"}),
+        ("add_comment", {"body": "note"}),
+        ("merge_issues", {"sources": [8]}),
+    ],
+)
+async def test_project_scope_precedes_issue_reads_and_writes(monkeypatch, name, params):
+    path = "/api/0/organizations/demo/issues/7/"
+    clients = install(monkeypatch, {path: {"project": {"slug": "other", "id": "3"}}})
+    tools = McpTools(config(org="demo", project="web", enable_writes=True))
+    with pytest.raises(ToolError, match="project"):
+        await getattr(tools, name)(FakeContext(), 7, **params)
+    assert clients[0].calls == [("GET", path, None)]
+
+
+async def test_scoped_context_keeps_one_project_and_compacts_large_events(monkeypatch):
+    import orjson
+
+    from erivo.mcp.shaping import MAX_TOOL_BYTES
+
+    path = "/api/0/organizations/demo/issues/7/"
+    web = {"slug": "web", "id": "1"}
+    other = {"slug": "private", "id": "2"}
+    clients = install(
+        monkeypatch,
+        {
+            "/api/0/organizations/demo/projects/": [other, web],
+            path: {"project": web, "lastRelease": "v1"},
+            path + "events/": [{"eventID": "a" * 32, "title": "界" * 100_000}],
+            path + "events/" + "a" * 32 + "/": {"message": "界" * 100_000},
+            "/api/0/organizations/demo/releases/v1/": {"version": "v1", "projects": [web, other]},
+        },
+    )
+    tools = McpTools(config(org="demo", project="web"))
+    assert await tools.list_projects(FakeContext()) == [web]
+    result = await tools.get_issue_context(FakeContext(), 7)
+    assert len(orjson.dumps(result)) <= MAX_TOOL_BYTES
+    assert result["truncated"] and result["release"]["projects"] == [web]
+    assert result["issue"]["project"] == web
+    assert ("GET", "/api/0/organizations/demo/releases/v1/", {"project": "web"}) in clients[
+        -1
+    ].calls
+
+
+async def test_read_latest_investigation_does_not_trigger_a_run(monkeypatch):
+    path = "/api/0/organizations/demo/issues/7/investigations/"
+    run = {"status": "completed", "report": {"recommendations": ["compare_releases"]}}
+    clients = install(monkeypatch, {path: [run]})
+    tools = McpTools(config(org="demo"))
+    assert await tools.get_latest_investigation(FakeContext(), 7) == run
+    assert clients[0].calls == [("GET", path, {"limit": 1})]
+    assert await tools.get_latest_investigation(FakeContext(), 8) is None
+    assert "get_latest_investigation" in [t.name for t in await build_server(config()).list_tools()]
+
+
+async def test_monitor_and_release_lists_respect_mcp_project(monkeypatch):
+    org = "/api/0/organizations/demo/"
+    web, other = {"slug": "web"}, {"slug": "other"}
+    clients = install(
+        monkeypatch, {org + "releases/": [{"projects": [web, other]}, {"projects": [other]}]}
+    )
+    tools = McpTools(config(org="demo", project="web"))
+    assert await tools.list_releases(FakeContext()) == [{"projects": [web]}]
+    await tools.list_monitors(FakeContext())
+    assert clients[-1].calls == [("GET", org + "monitors/", {"project": "web"})]
+    await tools.get_monitor_checks(FakeContext(), "job")
+    assert clients[-1].calls == [
+        ("GET", org + "monitors/job/checks/", {"project": "web", "limit": 50})
+    ]

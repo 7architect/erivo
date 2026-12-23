@@ -28,7 +28,7 @@ from erivo.domains.dashboard.service import DashboardService
 from erivo.domains.discover.service import DiscoverService
 from erivo.domains.events.partitions import PartitionManager
 from erivo.domains.events.service import EventService
-from erivo.domains.events.storage import FileStorage, LocalStorage, S3Storage
+from erivo.domains.events.storage import FileStorage, create_storage
 from erivo.domains.fingerprints.service import FingerprintsService
 from erivo.domains.identity.entities import AuthenticatedUser
 from erivo.domains.identity.service import IdentityService
@@ -79,10 +79,8 @@ class AppProvider(Provider):
         await redis.aclose()
 
     @provide
-    def storage(self, settings: Settings) -> FileStorage:
-        if settings.FILE_STORAGE == "local":
-            return LocalStorage(settings.FILE_STORAGE_PATH)
-        return S3Storage(settings)
+    async def storage(self, settings: Settings) -> FileStorage:
+        return await create_storage(settings)
 
     @provide
     async def buffer(self, redis: Redis, settings: Settings) -> AsyncIterator[EventBuffer]:

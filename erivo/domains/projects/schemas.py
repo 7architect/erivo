@@ -76,8 +76,12 @@ class FingerprintRule(BaseModel):
 class GroupingRules(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    stacktrace_rules: list[StacktraceRule] = Field(default_factory=list, max_length=20)
-    fingerprint_rules: list[FingerprintRule] = Field(default_factory=list, max_length=20)
+    stacktrace_rules: list[StacktraceRule] = Field(
+        default_factory=list[StacktraceRule], max_length=20
+    )
+    fingerprint_rules: list[FingerprintRule] = Field(
+        default_factory=list[FingerprintRule], max_length=20
+    )
 
     @classmethod
     def from_settings(cls, settings: dict[str, Any]) -> Self:

@@ -30,7 +30,7 @@ def database_url(request):
     if request.param == "lite":
         yield "sqlite+aiosqlite:///:memory:"
         return
-    from testcontainers.postgres import PostgresContainer
+    from testcontainers.community.postgres import PostgresContainer
 
     with PostgresContainer("postgres:17-alpine", driver="asyncpg") as postgres:
         yield postgres.get_connection_url()

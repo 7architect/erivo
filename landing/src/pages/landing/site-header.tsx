@@ -11,7 +11,8 @@ export function SiteHeader() {
     { href: "#quickstart", label: t("quickstartNav") },
     { href: "#editions", label: "Lite & Pro" },
     { href: guides + "docs/", label: t("docs") },
-    { href: guides + "benchmarks/", label: t("performanceNav") },
+    { href: guides + "docs/benchmarks/", label: t("performanceNav") },
+    { href: "#faq", label: "FAQ" },
   ];
 
   function closeMenu() {
@@ -19,7 +20,7 @@ export function SiteHeader() {
   }
 
   return (
-    <header className="site-header glass">
+    <header className="site-header">
       <a className="site-header-brand" href="#top" aria-label="Erivo">
         <img src={`${assets}img/logo.svg`} alt="" />
       </a>
@@ -32,12 +33,15 @@ export function SiteHeader() {
 
       <div className="site-header-actions">
         <details className="language-picker" onKeyDown={event => {
-          if (event.key === "Escape") event.currentTarget.open = false;
+          if (event.key === "Escape") {
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+          }
         }} onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
         }}>
           <summary className="btn btn-sm btn-ghost" aria-label={t("switchLanguage")}>
-            {language.slice(0, 2).toUpperCase()} ⌄
+            {language.slice(0, 2).toUpperCase()}
           </summary>
           <div>
             {supportedLanguages.map(lang => (
@@ -46,8 +50,8 @@ export function SiteHeader() {
             ))}
           </div>
         </details>
-        <a className="btn btn-sm rounded-full btn-glow" href={repo} aria-label="GitHub">
-          <img className="lg !h-4 !w-4 !opacity-100" src={`${assets}logos/github.svg`} alt="" />
+        <a className="btn btn-sm btn-outline" href={repo} aria-label="GitHub">
+          <img className="size-4 brightness-0 invert" src={`${assets}logos/github.svg`} alt="" />
           <span className="site-header-github-label">GitHub</span>
         </a>
         <details

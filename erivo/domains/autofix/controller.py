@@ -1,5 +1,5 @@
 from dishka.integrations.fastapi import DishkaRoute, FromDishka
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 
 from erivo.domains.autofix.schemas import (
     AutoFixHistoryOut,
@@ -38,11 +38,13 @@ async def update_autofix_settings(
 
 @router.get("/issues/{issue_id}/autofix/")
 async def autofix_history(
+    response: Response,
     issue_id: int,
     user: FromDishka[AuthenticatedUser],
     service: FromDishka[AutoFixSettingsService],
 ) -> AutoFixHistoryOut:
     user.require_scope("event:read", "event:write", "event:admin")
+    response.headers["Cache-Control"] = "no-store"
     return await service.history(user, issue_id)
 
 

@@ -417,7 +417,10 @@
         "stack_message": "Por tipo de erro, pilha de chamadas e mensagem normalizada",
         "example": "Por exemplo, com a mesma pilha de chamadas, «ValueError: e-mail inválido» e «ValueError: nome não informado» formam um só problema por padrão. Se a mensagem for considerada, formam dois.",
         "notice": "A mudança vale só para eventos futuros. Os eventos já recebidos não serão reagrupados."
-      }
+      },
+      "nameHint": "Renomear o projeto mantém a URL e o DSN atuais.",
+      "platformHint": "Define a plataforma padrão no guia de configuração do SDK.",
+      "activeHint": "Desative para parar de receber novos eventos. Os dados existentes continuam disponíveis."
     },
     "search": "Buscar projeto",
     "setup": "Configurar SDK",
@@ -570,7 +573,8 @@
         "stack": "Agrupados por tipo de erro e pilha de chamadas",
         "stack_message": "Agrupados por tipo de erro, pilha de chamadas e mensagem normalizada",
         "message": "Agrupados pela mensagem normalizada"
-      }
+      },
+      "openNew": "Abrir novo evento"
     },
     "tags": {
       "empty": "Problema sem tags",
@@ -638,7 +642,11 @@
         "unresolved": "Em aberto",
         "resolved": "Resolvido",
         "ignored": "Ignorado"
-      }
+      },
+      "selectedOnPage": "Nesta página: {{count}} selecionados",
+      "more": "Mais ações",
+      "filters": "Filtros",
+      "quickSearches": "Buscas rápidas"
     },
     "triage": {
       "resolveNow": "Resolver agora",

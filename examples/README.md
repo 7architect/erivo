@@ -18,7 +18,15 @@ account. Set `CHROMIUM_PATH` to an already installed Chromium if needed.
 | Browser and React errors; session replay | `@sentry/browser` and `@sentry/react` 11.27.0 in Chromium; `@sentry/cli` 3.8.4 for source maps | Error stack, original React TSX line, replay metadata and a playable rrweb snapshot |
 | Express error, logs, cron and classic transaction | `@sentry/node` 11.27.0 | Error, typed log attributes and trace linkage, completed check-in, parent/child spans |
 | FastAPI error, attachment, spans, logs, metrics, sessions, cron and CPU profile | `sentry-sdk` 3.0.1 | Binary attachment download, streamed trace, typed logs, counter/gauge/distribution, individual and aggregate release health, completed check-in, v2 profile samples resolving to a real Python frame |
+| Breakpad | Synthetic x86_64 symbols and native envelope | Matching function, source file and line after HTTP upload and worker symbolication |
 | Legacy store, CSP security report, user feedback and classic profile | Synthetic fixtures, not SDK captures | Error, CSP issue with private URL omitted, legacy `user_report` linked to the issue, v1 samples linked to a transaction |
+
+Run `uv run --locked python -m pytest -q -rs tests/test_native.py` to check compiled symbols.
+The ELF test uses GCC and nm. The Windows tests use Clang and lld-link on the host to build
+an x86_64 PE executable and its PDB from a small C function. Mozilla's `dump_syms` generates
+the corresponding Breakpad file. Put these tools on `PATH` to run all cases. Missing optional
+tools are reported as skips. The tests compare the PE export with the source file and line
+resolved from each symbol file. They never run the Windows executable.
 
 For the Docker-free pytest matrix, run `uv run python -m pytest -q tests/test_sdk_matrix.py`.
 It captures real Python SDK envelopes with an in-memory transport, sends them through the Erivo
@@ -36,7 +44,7 @@ the repository root with the example dependencies and Playwright Chromium instal
 
 ## Go and Java error smoke
 
-This separate check uses `sentry-go` 0.50.1 and Sentry Java 8.69.0. It runs the examples against
+The weekly Extended compatibility workflow and its manual trigger run both examples. This separate check uses `sentry-go` 0.50.1 and Sentry Java 8.69.0. It runs the examples against
 a fresh loopback Erivo Lite instance and verifies the stored exception, stack trace, environment,
 and SDK metadata by event ID. No Node or browser setup is needed. With the Python environment
 ready, use Go 1.26.12 or newer and a JDK (17 or newer) on `PATH`:

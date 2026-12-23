@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { MenuDotsIcon } from "@solar-icons/react/linear/menu-dots";
 import { AltArrowLeftIcon } from "@solar-icons/react/linear/alt-arrow-left";
 import { AltArrowRightIcon } from "@solar-icons/react/linear/alt-arrow-right";
 import {
@@ -30,10 +31,9 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DataTable } from "@/components/data-table";
 import { UserAvatar } from "@/components/user-avatar";
 import { EmptyState } from "@/components/empty-state";
+import { IssuePriority, IssueStatusBadge } from "@/components/issue-cells";
 import { ErrorAlert } from "@/components/error-alert";
-import { Sparkline } from "@/components/overtrue/sparkline";
 import { StatusBadge } from "@/components/status-badge";
-import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/shared/ui/accordion";
 import { EventInspector, tagQuery } from "./event-inspector";
 import { OptionPicker } from "@/components/option-picker";
 import { useIssueFilters } from "./use-issue-filters";
@@ -42,6 +42,7 @@ import { releasesQuery } from "@/entities/release";
 import { apiClient } from "@/shared/api/client";
 import { ApiError, unwrap } from "@/shared/api/unwrap";
 import { AltArrowDownIcon } from "@solar-icons/react/linear/alt-arrow-down";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/shared/ui/accordion";
 import { ButtonGroup } from "@/shared/ui/button-group";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/shared/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/shared/ui/dropdown-menu";
@@ -71,23 +72,33 @@ export function IssueDetailPage() {
 	const location = useLocation();
 	const { params, apply } = useIssueFilters();
 	const fallback = `/o/${org}/issues`;
-	const from = (location.state as { from?: string } | null)?.from;
+	const { from, openedEvent } = (location.state ?? {}) as { from?: string; openedEvent?: string };
 	const backTo = from === fallback || from?.startsWith(fallback + "?") ? from : fallback;
 	const issue = useQuery(issueQuery(org, issueId));
 	const stats = useQuery(issueStatsQuery(issueId));
 	const events = useQuery(issueEventsQuery(org, issueId));
-	const latestId = params.get("event") || events.data?.[0]?.id;
-	const selectedIndex = (events.data ?? []).findIndex(({ id }) => id === latestId);
+	const latestId = events.data?.[0]?.id;
+	const requestedId = params.get("event")?.replaceAll("-", "");
+	const selectedId = requestedId || openedEvent || latestId;
+	// Pin the implicit selection to this history entry, including when returning from a trace.
+	useEffect(() => {
+		if (!requestedId && !openedEvent && latestId) {
+			navigate(location.pathname + location.search + location.hash, {
+				replace: true, preventScrollReset: true, state: { ...location.state, openedEvent: latestId },
+			});
+		}
+	}, [requestedId, openedEvent, latestId, location, navigate]);
+	const selectedIndex = (events.data ?? []).findIndex(({ id }) => id === selectedId);
 	const newer = selectedIndex > 0 ? events.data?.[selectedIndex - 1]?.id : undefined;
 	const older = selectedIndex >= 0 ? events.data?.[selectedIndex + 1]?.id : undefined;
-	const latest = useQuery({ ...issueEventQuery(org, issueId, latestId ?? ""), enabled: Boolean(latestId) });
+	const selected = useQuery({ ...issueEventQuery(org, issueId, selectedId ?? ""), enabled: Boolean(selectedId) });
 	const invalidate = useInvalidateIssues(org);
 
 	const remove = useMutation({
 		mutationFn: () => issueApi.remove(org, issueId),
 		onSuccess: async () => {
 			await invalidate();
-			navigate(backTo);
+			navigate(backTo, { state: { issueId } });
 		},
 	});
 
@@ -106,7 +117,7 @@ export function IssueDetailPage() {
 	}
 
 	const details = useRef<HTMLDivElement>(null);
-	function selectEvent(event?: string) {
+	function selectEvent(event = latestId) {
 		if (details.current && details.current.getBoundingClientRect().top < 0) {
 			details.current.scrollIntoView({ block: "start" });
 		}
@@ -114,22 +125,37 @@ export function IssueDetailPage() {
 		apply({ event, tab: null, compare: compare === event ? null : compare });
 	}
 
+	const summary = data && (
+		<section className="min-w-0 space-y-3">
+			<dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs tabular-nums [&_dd]:mt-0.5 [&_dd]:font-medium [&_dt]:text-muted-foreground">
+				<div><dt>{t("issues.columns.events")}</dt><dd className="text-2xl tracking-tight">{format.number(Number(data.count))}</dd></div>
+				<div><dt>{t("issues.columns.users")}</dt><dd className="text-2xl tracking-tight">{format.number(data.userCount)}</dd></div>
+				<div><dt>{t("issues.detail.firstSeen")}</dt><dd><RelativeTime value={data.firstSeen} /></dd></div>
+				<div><dt>{t("issues.detail.lastSeen")}</dt><dd><RelativeTime value={data.lastSeen} /></dd></div>
+			</dl>
+			<h2 className="border-t pt-3 text-sm font-semibold">{t("issues.detail.frequency")}</h2>
+			{stats.isPending && <Skeleton className="h-28" />}
+			{stats.data && <TimeSeriesChart data={activity} label={t("issues.columns.events")} className="h-40" variant="bars" explore />}
+			<ErrorAlert error={stats.error} title={t("issues.detail.frequency")} />
+		</section>
+	);
+
 	return (
 		<div className="min-w-0 space-y-3">
 			{issue.isPending && <Skeleton className="h-32 w-full" />}
 			<ErrorAlert error={issue.error} />
 			{issue.error && <div className="flex gap-2">
 				<Button variant="outline" onClick={() => issue.refetch()}>{t("common.retry")}</Button>
-				<Button asChild variant="ghost"><Link to={backTo}>{t("issues.backToList")}</Link></Button>
+				<Button asChild variant="ghost"><Link to={backTo} state={{ issueId }}>{t("issues.backToList")}</Link></Button>
 			</div>}
 			{data && (
 				<>
 					<PageHeader
-						className="[&_[data-slot=page-header-heading]]:basis-96 [&_[data-slot=page-header-actions]]:max-w-full [&_[data-slot=page-header-eyebrow]]:flex-wrap"
+						className="[&_[data-slot=page-header-heading]]:basis-96 [&_[data-slot=page-header-actions]]:max-w-full max-sm:[&_[data-slot=page-header-actions]]:w-full [&_[data-slot=page-header-eyebrow]]:flex-wrap"
 						eyebrow={<>
-							<Link className="flex shrink-0 items-center gap-1 hover:text-foreground" to={backTo}><AltArrowLeftIcon />{t("issues.backToList")}</Link>
-							<span className="max-w-full truncate">{data.project.name}</span>
-							<code>{data.shortId}</code>
+							<Link className="flex shrink-0 items-center gap-1 hover:text-foreground" to={backTo} state={{ issueId }}><AltArrowLeftIcon />{t("issues.backToList")}</Link>
+							<span className="max-w-full truncate border-l pl-2">{data.project.name}</span>
+							<code className="text-foreground">{data.shortId}</code>
 							<StatusBadge tone={data.level === "error" || data.level === "fatal" ? "danger" : data.level === "warning" ? "warning" : "neutral"}>{data.level}</StatusBadge>
 						</>}
 						title={data.title}
@@ -138,25 +164,24 @@ export function IssueDetailPage() {
 							? t(`issues.detail.grouping.${grouping}`) : undefined}
 						actions={<>
 							<IssueOwnership key={issueId} org={org} issue={data} />
-							<ConfirmDialog
-								trigger={<Button variant="ghost" size="sm" className="text-muted-foreground hover:text-destructive">{t("issues.delete")}</Button>}
-								title={t("issues.deleteOneTitle")}
-								description={t("issues.deleteDescription")}
-								pending={remove.isPending}
-								onConfirm={() => remove.mutateAsync()}
-							/>
+							<DropdownMenu>
+								<DropdownMenuTrigger asChild>
+									<Button size="icon" variant="ghost" aria-label={t("issues.inbox.actions", { id: data.shortId })}><MenuDotsIcon /></Button>
+								</DropdownMenuTrigger>
+								<DropdownMenuContent align="end" className="w-auto">
+									<ConfirmDialog
+										trigger={<DropdownMenuItem variant="destructive" onSelect={event => event.preventDefault()}>{t("issues.delete")}</DropdownMenuItem>}
+										title={t("issues.deleteOneTitle")}
+										description={t("issues.deleteDescription")}
+										pending={remove.isPending}
+										onConfirm={() => remove.mutateAsync()}
+									/>
+								</DropdownMenuContent>
+							</DropdownMenu>
 						</>}
 					/>
 					<ErrorAlert error={remove.error} />
-					<div className="flex flex-wrap items-center justify-between gap-3">
-						<IssueStatusActions key={issueId} org={org} issue={data} />
-						<dl className="grid grid-cols-2 gap-x-5 gap-y-1 text-xs tabular-nums sm:flex sm:flex-wrap [&_dd]:font-medium [&_dt]:text-muted-foreground">
-							<div><dt>{t("issues.columns.events")}</dt><dd>{format.number(Number(data.count))}</dd></div>
-							<div><dt>{t("issues.columns.users")}</dt><dd>{format.number(data.userCount)}</dd></div>
-							<div><dt>{t("issues.detail.firstSeen")}</dt><dd><RelativeTime value={data.firstSeen} /></dd></div>
-							<div><dt>{t("issues.detail.lastSeen")}</dt><dd><RelativeTime value={data.lastSeen} /></dd></div>
-						</dl>
-					</div>
+					<IssueStatusActions key={issueId} org={org} issue={data} />
 				</>
 			)}
 			{data && (
@@ -171,41 +196,30 @@ export function IssueDetailPage() {
 						<TabsTrigger value="reports">{t("issues.tabs.reports")}</TabsTrigger>
 					</TabsList>
 					<TabsContent ref={details} value="details" className="min-w-0 scroll-mt-(--header-height) space-y-2">
-						<Accordion type="single" collapsible className="rounded-lg border bg-card px-3">
-							<AccordionItem value="activity">
-								<AccordionTrigger className="min-w-0 items-center gap-3 py-1.5 text-xs">
-									{t("issues.detail.frequency")}
-									{stats.isPending ? <Skeleton className="h-6 w-24" /> : stats.data && <>
-										<strong className="tabular-nums">{format.number(activity.reduce((sum, point) => sum + point.value, 0))}</strong>
-										<Sparkline data={activity.map(point => point.value)} label={t("issues.detail.frequency")} className="h-6 min-w-0 w-24 sm:w-44" />
-									</>}
-								</AccordionTrigger>
-								<AccordionContent className="h-auto">
-									{stats.data && <TimeSeriesChart data={activity} label={t("issues.columns.events")} className="h-40" variant="bars" explore />}
-								</AccordionContent>
-							</AccordionItem>
-						</Accordion>
-						<ErrorAlert error={stats.error} title={t("issues.detail.frequency")} />
-						{Boolean(events.data?.length) && <div className="sticky top-(--header-height) z-10 flex min-w-0 items-center gap-2 bg-background py-1">
+						{Boolean(events.data?.length) && <div className="sticky top-(--header-height) z-10 flex min-w-0 flex-wrap items-center gap-2 border-b bg-background py-2">
 							<h2 className="hidden text-sm font-semibold sm:block">{t("issues.detail.selectedEvent")}</h2>
 							<Button size="icon" variant="outline" aria-label={t("issues.detail.newerEvent")} title={t("issues.detail.newerEvent")} disabled={!newer} onClick={() => selectEvent(newer)}><AltArrowLeftIcon /></Button>
-							<div className="min-w-0 [&>button]:max-w-full">
+							<div className="min-w-0 max-sm:flex-1 [&>button]:max-w-full">
 								<OptionPicker label={t("issues.detail.selectedEvent")} placeholder={t("issues.detail.latestEvent")}
 									items={(events.data ?? []).map(event => ({ value: event.id, label: eventLabel(event) }))}
-									values={latestId ? [latestId] : []} onChange={([event]) => selectEvent(event)} />
+									values={selectedId ? [selectedId] : []} onChange={([event]) => selectEvent(event)} />
 							</div>
 							<Button size="icon" variant="outline" aria-label={t("issues.detail.olderEvent")} title={t("issues.detail.olderEvent")} disabled={!older} onClick={() => selectEvent(older)}><AltArrowRightIcon /></Button>
+							{latestId && latestId !== selectedId && <Button size="sm" variant="secondary" onClick={() => selectEvent(latestId)}>
+								{t(requestedId ? "issues.detail.latestEvent" : "issues.detail.openNew")}
+							</Button>}
 							{selectedIndex >= 0 && <span className="ml-auto text-xs whitespace-nowrap text-muted-foreground tabular-nums" aria-live="polite">
 								<span className="hidden sm:inline">{t("issues.detail.eventPosition", { index: selectedIndex + 1, count: events.data?.length })}</span>
 								<span className="sm:hidden">{selectedIndex + 1}/{events.data?.length}</span>
 							</span>}
 						</div>}
-						{(!latestId && events.isPending || latestId && latest.isPending) && <Skeleton className="h-40" />}
+						{(!selectedId && events.isPending || selectedId && selected.isPending) && <Skeleton className="h-40" />}
 						<ErrorAlert error={events.error} title={t("issues.detail.eventsFailed")} />
-						<ErrorAlert error={latest.error} title={t("issues.detail.eventFailed")} />
-						{(events.error || latest.error) && <Button variant="outline" onClick={() => events.error ? events.refetch() : latest.refetch()}>{t("common.retry")}</Button>}
-						{latest.data && latestId && <EventInspector key={latestId} event={latest.data} project={data.project.slug} org={org} issueId={issueId} events={events.data ?? []} />}
-						{!latestId && !events.isPending && !events.error && <EmptyState title={t("issues.detail.noEvents")} description={t("issues.detail.noStoredEvents")} />}
+						<ErrorAlert error={selected.error} title={t("issues.detail.eventFailed")} />
+						{(events.error || selected.error) && <Button variant="outline" onClick={() => events.error ? events.refetch() : selected.refetch()}>{t("common.retry")}</Button>}
+						{selected.data && selectedId && <EventInspector key={selectedId} summary={summary} event={selected.data} project={data.project.slug} org={org} issueId={issueId} events={events.data ?? []} />}
+						{!selectedId && !events.isPending && !events.error && <EmptyState title={t("issues.detail.noEvents")} description={t("issues.detail.noStoredEvents")} />}
+						{!selected.data && summary}
 					</TabsContent>
 					<TabsContent value="analysis" className="min-w-0">
 						{tab === "analysis" && <IssueAnalysis key={issueId} issueId={Number(data.id)} />}
@@ -387,22 +401,22 @@ function IssueOwnership({ org, issue }: { org: string; issue: Issue }) {
 	const assignee = issue.assignedTo;
 	const value = assignee ? `${assignee.type}:${assignee.id}` : "none";
 	return (
-		<div className="flex min-w-0 max-w-full flex-wrap gap-2">
+		<div className="flex min-w-0 max-w-full flex-wrap gap-2 max-sm:flex-1">
 			<DropdownMenu>
 				<DropdownMenuTrigger asChild>
 					<Button variant="outline" disabled={update.isPending}>
-						<span className="text-muted-foreground">{t("issues.fields.priority")}</span>
-						<span className={issue.priority === "high" ? "text-destructive" : undefined}>{t(`triage.${issue.priority}`)}</span>
+						<span className="text-muted-foreground max-sm:sr-only">{t("issues.fields.priority")}</span>
+						<IssuePriority priority={issue.priority} />
 						<AltArrowDownIcon />
 					</Button>
 				</DropdownMenuTrigger>
 				<DropdownMenuContent>
 					{(["high", "medium", "low"] as const).map(priority => (
-						<DropdownMenuItem key={priority} disabled={issue.priority === priority} onSelect={() => update.mutate({ priority })}>{t(`triage.${priority}`)}</DropdownMenuItem>
+						<DropdownMenuItem key={priority} disabled={issue.priority === priority} onSelect={() => update.mutate({ priority })}><IssuePriority priority={priority} /></DropdownMenuItem>
 					))}
 				</DropdownMenuContent>
 			</DropdownMenu>
-			<div className="min-w-0 max-w-full [&>button]:max-w-full [&>button]:w-52">
+			<div className="min-w-0 max-w-full max-sm:flex-1 [&>button]:max-w-full [&>button]:w-52">
 				<OptionPicker label={t("issues.columns.assignee")} placeholder={t("issues.unassigned")} disabled={update.isPending}
 					values={[value]} allowClear={false}
 					items={[
@@ -473,8 +487,8 @@ function IssueStatusActions({ org, issue }: { org: string; issue: Issue }) {
 	}
 	return (
 		<div className="min-w-0 space-y-1.5">
-			<div className="flex flex-wrap items-center gap-2" role="group" aria-label={t("triage.conditions")}>
-				<span role="status"><StatusBadge tone={status === "resolved" ? "success" : "neutral"}>{t(`issues.inbox.status.${status}`)}</StatusBadge></span>
+			<div className="flex flex-wrap items-center gap-1.5 sm:gap-2 max-sm:[&_button]:px-2" role="group" aria-label={t("triage.conditions")}>
+				<span role="status"><IssueStatusBadge status={status} /></span>
 				{status !== "unresolved" && <Button size="sm" variant="outline" disabled={update.isPending} onClick={() => update.mutate({ status: "unresolved" })}>{t("issues.inbox.reopen")}</Button>}
 				<ButtonGroup aria-label={t("issues.inbox.resolve")}>
 					<Button size="sm" variant="outline" disabled={update.isPending || (status === "resolved" && !conditional)} onClick={() => update.mutate({ status: "resolved" })}>{t("issues.triage.resolveNow")}</Button>

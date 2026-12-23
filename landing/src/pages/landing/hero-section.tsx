@@ -1,43 +1,44 @@
-import { CopyButton } from "@/components/copy-button";
-import { liteCommand } from "./lite-command";
 import { useState } from "react";
 import { useLanding } from "./use-landing";
 
 export function HeroSection() {
-  const { assets, screenshot, guides, t } = useLanding();
+  const { assets, guides, t } = useLanding();
   const [selected, select] = useState(0);
   const views = [
-    { file: "overview-" + screenshot, label: t("overviewAlt") },
+    { file: "queue", label: t("searchAlt") },
     { file: "stack", label: t("stackAlt") },
-    { file: "dashboard-" + screenshot, label: t("dashboardsAlt") },
+    { file: "trace", label: t("traceAlt") },
+    { file: "overview", label: t("overviewAlt") },
   ];
+  const image = assets + "screens/" + views[selected].file + ".webp";
 
   return (
-    <section className="hero pt-32 md:pt-40 text-center">
-      <div className="beam" aria-hidden="true" />
-      <div className="relative z-10 mx-auto max-w-[1200px] px-5 md:px-8">
-        <h1 className="h-hero metal mx-auto max-w-[760px] text-balance">{t("heroTitle")}</h1>
-        <p className="mx-auto mt-5 max-w-[560px] text-balance text-lg text-blue-100/85">{t("heroBody")}</p>
-        <div className="lite-install">
-          <code>{liteCommand}</code>
-          <CopyButton code={liteCommand} />
-        </div>
-        <div className="mx-auto mt-5 flex flex-wrap items-center justify-center gap-3">
-          <a className="btn btn-glow rounded-full min-h-12 px-6" href={guides + "docs/"}>{t("install")} →</a>
-          <a className="btn glass rounded-full min-h-12 px-6" href={guides + "docs/migration/"}>{t("migration")}</a>
-        </div>
-        <div className="mt-12 mb-4 flex flex-wrap justify-center gap-1">
-          {views.map(({ file, label }, index) => (
-            <button type="button" className="preview-tab" key={file} aria-pressed={selected === index}
-              onClick={() => select(index)}>{label}</button>
-          ))}
-        </div>
-        <div className="relative mx-auto max-w-[1100px]">
-          <div className="tilt" id="tilt">
-            <img className="shot w-full" src={assets + "img/" + views[selected].file + ".webp"}
-              width="1440" height="1040" alt={views[selected].label} />
+    <section className="product-intro">
+      <div className="intro-copy">
+        <div className="hero-message">
+          <h1>{t("heroTitle")} <span>{t("heroAccent")}</span></h1>
+          <p>{t("heroBody")}</p>
+          <div className="hero-actions">
+            <a className="btn btn-install" href="#quickstart">{t("install")}</a>
+            <a className="btn btn-outline" href={guides + "docs/migration/"}>{t("migration")}</a>
           </div>
         </div>
+        <div className="hero-orbit" aria-hidden="true">
+          <img src={assets + "img/orbit.webp"} width="1280" height="1280" alt="" fetchPriority="high" />
+        </div>
+      </div>
+      <div className="product-preview">
+        <div className="preview-controls">
+          {views.map(({ file, label }, index) => (
+            <button type="button" className="preview-tab" key={file} aria-pressed={selected === index}
+              onClick={() => select(index)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <a className="preview-shot" href={image}>
+          <img key={image} src={image} width="1440" height="900" alt={views[selected].label} />
+        </a>
       </div>
     </section>
   );

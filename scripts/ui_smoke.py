@@ -1,12 +1,15 @@
+import json
 import os
 import re
 import secrets
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
-from playwright.sync_api import Page, expect, sync_playwright
+from playwright.sync_api import Page, Route, expect, sync_playwright
+from seed_telemetry import replay_snapshot, send
 
 BASE = "http://127.0.0.1:8431"
 
@@ -38,19 +41,62 @@ def check_languages(page: Page) -> None:
     page.get_by_role("button", name="Interface language").click()
     expect(page.get_by_role("menuitemradio")).to_have_count(7)
     screenshot(page, "languages")
-    page.get_by_text("简体中文", exact=True).click()
-    expect(page.locator("html")).to_have_attribute("lang", "zh-CN")
-    page.reload()
-    expect(page.locator("h1")).to_contain_text("登录")
-    page.get_by_role("button", name="界面语言").click()
-    page.get_by_role("menuitemradio", name="English").click()
-    expect(page.locator("html")).to_have_attribute("lang", "en")
+    dictionaries = Path(__file__).resolve().parents[1] / "frontend/src/shared/i18n"
+    for language in ("zh-CN", "de", "fr", "es", "pt-BR", "ru", "en"):
+        messages = json.loads((dictionaries / f"{language}.json").read_text())
+        page.locator(f'[role="menuitemradio"][lang="{language}"]').click()
+        expect(page.locator("html")).to_have_attribute("lang", language)
+        page.reload()
+        expect(page.locator("html")).to_have_attribute("lang", language)
+        expect(page.locator("h1")).to_have_text(messages["auth"]["loginTitle"])
+        if language != "en":
+            page.get_by_role("button", name=messages["account"]["language"]).click()
 
 
-def send_message(text: str) -> str:
+def send_message(text: str, trace: str, replay: str) -> str:
     marker = re.search(r"ErivoTest[a-z0-9]+", text)
     dsn = re.search(r"http://(\w+)@127\.0\.0\.1:8431/(\d+)", text)
     assert marker and dsn, "Missing test message or project DSN"
+    envelope = f"{BASE}/api/{dsn[2]}/envelope/?sentry_key={dsn[1]}"
+    now = datetime.now(UTC)
+    ms = int(now.timestamp() * 1000)
+    with httpx.Client() as client:
+        send(
+            client,
+            envelope,
+            "transaction",
+            {
+                "type": "transaction",
+                "transaction": "POST /checkout",
+                "start_timestamp": (now - timedelta(milliseconds=200)).isoformat(),
+                "timestamp": now.isoformat(),
+                "contexts": {
+                    "trace": {"trace_id": trace, "span_id": uuid4().hex[:16], "op": "http.server"}
+                },
+            },
+        )
+        segment = {"replay_id": replay, "segment_id": 0, "timestamp": now.isoformat()}
+        send(client, envelope, "replay_event", {**segment, "trace_ids": [trace]})
+        send(
+            client,
+            envelope,
+            "replay_recording",
+            {
+                **segment,
+                "events": [
+                    {"type": 4, "timestamp": ms, "data": {"width": 900, "height": 510}},
+                    {
+                        "type": 2,
+                        "timestamp": ms + 20,
+                        "data": {
+                            "node": replay_snapshot("checkout"),
+                            "initialOffset": {"top": 0, "left": 0},
+                        },
+                    },
+                    {"type": 4, "timestamp": ms + 1000, "data": {"width": 720, "height": 510}},
+                ],
+            },
+        )
     httpx.post(
         f"{BASE}/api/{dsn[2]}/store/",
         params={"sentry_key": dsn[1]},
@@ -59,6 +105,7 @@ def send_message(text: str) -> str:
             "message": marker[0],
             "level": "error",
             "platform": "javascript",
+            "contexts": {"trace": {"trace_id": trace}, "replay": {"replay_id": replay}},
         },
     ).raise_for_status()
     return marker[0]
@@ -80,6 +127,37 @@ def check_no_horizontal_overflow(page: Page) -> None:
     assert max(widths["document"], widths["body"]) <= widths["viewport"], (page.url, widths)
 
 
+def check_event_selection(page: Page) -> None:
+    issue_url = page.url
+    page.get_by_role("button", name=re.compile("^Actions for ")).click()
+    page.get_by_role("menuitem", name="Delete", exact=True).click()
+    dialog = page.get_by_role("alertdialog", name="Delete issue?")
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(dialog).to_be_hidden()
+    page.keyboard.press("Escape")
+    event_id = page.locator("main aside code").first
+    expect(event_id).to_have_text(re.compile(r"[a-f0-9]{32}"))
+    original = event_id.inner_text()
+    incoming = uuid4().hex
+
+    def prepend_event(route: Route) -> None:
+        events = route.fetch().json()
+        new = {**events[0], "id": incoming, "eventID": incoming}
+        route.fulfill(json=[new, *events])
+
+    page.route("**/issues/*/events/?*", prepend_event, times=1)
+    page.reload()
+    open_new = page.get_by_role("button", name="Open new event", exact=True)
+    expect(open_new).to_be_visible()
+    expect(event_id).to_have_text(original)
+    page.route(
+        f"**/events/{incoming}/", lambda route: route.fulfill(json={"id": incoming}), times=1
+    )
+    open_new.click()
+    expect(event_id).to_have_text(incoming)
+    expect(page).to_have_url(f"{issue_url}?event={incoming}")
+
+
 def check_issue_workflow(page: Page, org: str, marker: str) -> None:
     issue_url = page.url.split("?", 1)[0]
     issues_url = f"{BASE}/o/{org}/issues"
@@ -91,11 +169,27 @@ def check_issue_workflow(page: Page, org: str, marker: str) -> None:
 
     page.goto(issues_url)
     expect(issue_link).to_be_visible()
+    page.get_by_role("button", name="Unresolved", exact=True).click()
+    expect(page.get_by_text("All statuses", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Reset filters", exact=True).click()
+    search = page.get_by_role("combobox", name="Search issues", exact=True)
+    expect(search).to_have_value("is:unresolved")
     unresolved = f"is:unresolved {marker}"
     search_issues(page, unresolved)
     expect(issue_link).to_be_visible()
+    row = issue_link.locator("xpath=ancestor::tr")
+    expect(
+        row.get_by_role("img", name="Events in the last 24 hours: 1", exact=True)
+    ).to_be_visible()
+    row.get_by_role("checkbox").click()
+    expect(page.get_by_role("group", name="Selected on this page: 1")).to_be_visible()
+    page.get_by_role("button", name="Clear selection", exact=True).click()
     issue_link.click()
     expect(page).to_have_url(issue_url)
+    expect(issue_heading).to_be_visible()
+    page.go_back()
+    expect(issue_link).to_be_focused()
+    issue_link.click()
     expect(issue_heading).to_be_visible()
     expect(status).to_have_text("Unresolved")
 
@@ -133,8 +227,115 @@ def check_issue_workflow(page: Page, org: str, marker: str) -> None:
         expect(page).to_have_url(issues_url)
         expect(issue_link).to_be_visible()
         check_no_horizontal_overflow(page)
+        page.get_by_role("button", name="Toggle sidebar", exact=True).click()
+        sidebar.get_by_role("button", name="Switch project").click()
+        page.get_by_role("option", name="Checkout", exact=True).click()
+        expect(page).to_have_url(f"{BASE}/o/{org}/p/checkout")
+        expect(sidebar).to_be_hidden()
     finally:
         page.set_viewport_size(desktop_viewport)
+
+
+def check_investigation(page: Page, org: str, marker: str, trace: str, replay: str) -> None:
+    project = f"{BASE}/o/{org}/p/checkout"
+    page.goto(f"{project}/discover")
+    page.get_by_role("button", name="View records", exact=True).click()
+    details = page.get_by_role("button", name="Details", exact=True)
+    details.click()
+    dialog = page.get_by_role("dialog", name="Errors")
+    expect(dialog.get_by_role("button", name="Event payload")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(details).to_be_focused()
+    details.press("Enter")
+    dialog.get_by_role("link", name=re.compile(r"Open issue #\d+")).click()
+    expect(page.get_by_role("heading", name=marker)).to_be_visible()
+    expect(page).to_have_url(re.compile(r"/issues/\d+\?event=[a-f\d-]+$"))
+    page.get_by_role("link", name="Session replay", exact=True).click()
+    expect(page).to_have_url(f"{project}/replays/{replay}")
+    expect(page.get_by_role("button", name="Play", exact=True)).to_be_visible()
+    frame = page.locator("main iframe")
+    expect(frame).to_be_visible()
+    sandbox = frame.get_attribute("sandbox")
+    assert sandbox is not None and "allow-scripts" not in sandbox.split()
+    expect(frame.content_frame.locator("h1")).to_have_text("[Filtered]")
+    page.get_by_role("tab", name="Segments").click()
+    page.get_by_role("tab", name="Playback").click()
+    endpoint = f"**/api/0/projects/{org}/checkout/traces/{trace}/**"
+    page.route(endpoint, lambda route: route.fulfill(status=503, json={"detail": "Unavailable"}))
+    page.get_by_role("link", name=trace, exact=True).click()
+    expect(page.get_by_text("Unavailable", exact=True)).to_be_visible()
+    page.unroute(endpoint)
+    page.get_by_role("button", name="Retry", exact=True).click()
+    expect(page.get_by_role("link", name="POST /checkout", exact=True)).to_be_visible()
+    page.get_by_role("tab", name="Timeline").click()
+    expect(page.get_by_text("Service map", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Only checkout", exact=True).click()
+    page.reload()
+    expect(page.get_by_role("tab", name="Timeline")).to_have_attribute("aria-selected", "true")
+    expect(page.get_by_role("button", name="Only checkout", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    page.goto(f"{project}/discover")
+    page.get_by_role("combobox", name="Data source").select_option("transactions")
+    page.get_by_role("tab", name="Records", exact=True).click()
+    page.get_by_role("button", name="Run query", exact=True).click()
+    details.click()
+    link = page.get_by_role("dialog").get_by_role("link", name="Open trace")
+    expect(link).to_have_attribute("href", f"/o/{org}/p/checkout/traces/{UUID(trace)}")
+
+
+def check_management(page: Page, org: str) -> None:
+    page.goto(f"{BASE}/o/{org}/p/checkout/alerts")
+    expect(page.get_by_text("No rules", exact=True)).to_be_visible()
+    page.get_by_role("tab", name="Incidents").click()
+    expect(page.get_by_text("No incidents", exact=True)).to_be_visible()
+    page.get_by_role("tab", name="Deliveries").click()
+    expect(page.get_by_text("No deliveries yet", exact=True)).to_be_visible()
+    page.goto(f"{BASE}/o/{org}/teams")
+    create = page.get_by_role("button", name="Create team")
+    create.click()
+    page.fill("#team-name", "Payments")
+    page.fill("#team-slug", "payments")
+    page.get_by_role("dialog").get_by_role("button", name="Create", exact=True).click()
+    expect(create).to_be_focused()
+    page.get_by_role("tab", name="Project access").click()
+    access = page.get_by_role("table", name="Project access")
+    expect(access).to_contain_text("Payments")
+    expect(access).to_contain_text("checkout")
+    search = page.get_by_role("textbox", name="Find a project")
+    search.fill("unknown")
+    expect(access).to_contain_text("No matches")
+    page.get_by_role("button", name="Clear", exact=True).click()
+    expect(search).to_be_focused()
+    expect(access).to_contain_text("checkout")
+
+
+def check_dashboards(page: Page, org: str) -> None:
+    page.goto(f"{BASE}/o/{org}/dashboards")
+    page.get_by_role("link", name=re.compile("Service overview")).click()
+    page.fill("#dashboard-name", "API health")
+    page.get_by_role("button", name="Save", exact=True).click()
+    heading = page.get_by_role("heading", name="API health", exact=True)
+    back = page.get_by_role("link", name="Back to dashboards")
+    expect(heading).to_be_visible()
+    back.click()
+    mine = page.get_by_role("tab", name="Mine")
+    search = page.get_by_role("textbox", name="Search dashboards and widgets")
+    mine.click()
+    expect(mine).to_have_attribute("aria-selected", "true")
+    search.fill("API")
+    page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get("query") == ["API"])
+    page.get_by_role("link", name=re.compile("API health")).click()
+    expect(heading).to_be_visible()
+    page.reload()
+    back.click()
+    expect(mine).to_have_attribute("aria-selected", "true")
+    expect(search).to_have_value("API")
+    search.fill("unknown")
+    expect(page.get_by_text("No matches", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Reset filters").click()
+    expect(search).to_have_value("")
+    expect(page.get_by_role("link", name=re.compile("API health"))).to_be_visible()
 
 
 def check_setup(page: Page) -> None:
@@ -152,7 +353,9 @@ def check_setup(page: Page) -> None:
     expect(dialog).to_contain_text("Waiting for your test message")
     page.wait_for_timeout(800)
     screenshot(page, "setup-after")
-    marker = send_message(dialog.text_content() or "")
+    trace = uuid4().hex
+    replay = uuid4().hex
+    marker = send_message(dialog.text_content() or "", trace, replay)
     expect(dialog).to_contain_text("Test message processed", timeout=20000)
     screenshot(page, "received")
     dialog.get_by_role("link", name="View issue").click()
@@ -160,7 +363,11 @@ def check_setup(page: Page) -> None:
     page.wait_for_url("**/issues/*")
     page.wait_for_timeout(800)
     screenshot(page, "issue")
+    check_event_selection(page)
     check_issue_workflow(page, org, marker)
+    check_investigation(page, org, marker, trace, replay)
+    check_management(page, org)
+    check_dashboards(page, org)
     page.goto(f"{BASE}/account")
     expect(page.get_by_text("Account security", exact=True)).to_be_visible()
     screenshot(page, "security")

@@ -9,7 +9,6 @@ import { DataTable } from "@/components/data-table";
 import { ErrorAlert } from "@/components/error-alert";
 import { PageHeader } from "@/components/page-header";
 import { ProjectAvatar } from "@/components/project-avatar";
-import { StatCard } from "@/components/stat-card";
 import { StatusBadge } from "@/components/status-badge";
 import { TraceViewer } from "@/components/trace-viewer";
 import { useFormatters } from "@/shared/hooks/use-formatters";
@@ -29,7 +28,7 @@ export function TraceDetailPage() {
 	const { params, apply } = useUrlFilters();
 	const scope = params.get("scope") === "project" ? "project" : "organization";
 	const timeline = params.get("view") === "timeline";
-	const { data, isPending, error } = useQuery({
+	const { data, isPending, isFetching, error, refetch } = useQuery({
 		...traceQuery(org, project, traceId, scope),
 		enabled: !timeline,
 	});
@@ -102,7 +101,7 @@ export function TraceDetailPage() {
 	];
 
 	return (
-		<div className="space-y-6">
+		<div className="space-y-3">
 			<PageHeader className="max-sm:flex-col" title={t("traces.title")} description={<span className="font-mono break-all">{traceId}</span>} actions={
 				<>
 					<CopyButton value={traceId} />
@@ -122,23 +121,24 @@ export function TraceDetailPage() {
 			</ButtonGroup>
 			<Tabs value={timeline || noTransactions ? "timeline" : "waterfall"}
 				onValueChange={(value) => apply({ view: value === "timeline" ? value : null })}>
-				<TabsList className="max-w-full">
+				<TabsList className="max-w-full" aria-label={t("traces.title")}>
 					<TabsTrigger value="waterfall" disabled={noTransactions}>{t("traces.waterfall")}</TabsTrigger>
 					<TabsTrigger value="timeline">{t("traceTimeline.title")}</TabsTrigger>
 				</TabsList>
 				<TabsContent value="timeline" className="min-w-0 pt-2">
 					<TraceTimeline key={`${org}:${project}:${traceId}:${scope}`} org={org} project={project} traceId={traceId} scope={scope} />
 				</TabsContent>
-				<TabsContent value="waterfall" className="min-w-0 space-y-6 pt-2">
+				<TabsContent value="waterfall" className="min-w-0 space-y-3 pt-1">
 					<ErrorAlert error={error} />
-					{isPending && <Skeleton className="h-24 w-full" />}
-					{data && (
+					{error && <Button variant="outline" disabled={isFetching} onClick={() => void refetch()}>{t("common.retry")}</Button>}
+					{isPending && <Skeleton className="h-5 w-full" role="status" aria-label={t("common.loading")} />}
+					{data && !error && (
 						<>
-							<div className="grid gap-4 sm:grid-cols-3">
-								<StatCard label={t("traces.projects")} value={format.number(new Set(rows.map((item) => item.project_slug)).size)} />
-								<StatCard label={t("traces.transactions")} value={format.number(data.transaction_count)} />
-								<StatCard label={t("traces.totalDuration")} value={format.duration(data.total_duration_ms)} />
-							</div>
+							<dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm tabular-nums [&_dd]:font-medium [&_dt]:text-muted-foreground">
+								<div className="flex gap-2"><dt>{t("traces.projects")}</dt><dd>{format.number(new Set(rows.map((item) => item.project_slug)).size)}</dd></div>
+								<div className="flex gap-2"><dt>{t("traces.transactions")}</dt><dd>{format.number(data.transaction_count)}</dd></div>
+								<div className="flex gap-2"><dt>{t("traces.totalDuration")}</dt><dd>{format.duration(data.total_duration_ms)}</dd></div>
+							</dl>
 							<TraceViewer key={`${project}:${traceId}:${scope}`} transactions={waterfall} service={project}
 								selected={params.get("span")} onSelect={(span) => apply({ span, item: null, transaction: null }, true)} />
 						</>

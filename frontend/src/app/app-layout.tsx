@@ -32,10 +32,10 @@ export function AppLayout() {
 	const layout = [...matches].reverse().map((item) => (item.handle as RouteHandle | undefined)?.layout).find(Boolean) ?? "page";
 	const active = navGroups.flatMap((group) => group.items).find((item) => isNavItemActive(item, pathname));
 	const crumbs: Crumb[] = [];
-	const projectSwitcher = org && project && <ProjectSwitcher org={org} project={project.slug} pathname={inProject ? pathname : `/o/${org}/projects`} />;
+	const projectSwitcher = org && <ProjectSwitcher org={org} project={project?.slug} />;
 	if (org && inProject && project) {
 		const [, , , , , section] = pathname.split("/");
-		crumbs.push({ node: projectSwitcher, title: project.name, path: section ? `/o/${org}/p/${project.slug}` : undefined });
+		crumbs.push({ node: <ProjectSwitcher org={org} project={project.slug} pathname={pathname} />, title: project.name, path: section ? `/o/${org}/p/${project.slug}` : undefined });
 		if (section) {
 			const sectionPath = `/o/${org}/p/${project.slug}/${section === "traces" ? "transactions" : section}`;
 			crumbs.push({ title: t(`projects.tabs.${projectSections[section] ?? section}`), path: pathname === sectionPath ? undefined : sectionPath });

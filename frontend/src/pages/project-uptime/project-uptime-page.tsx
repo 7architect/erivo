@@ -67,9 +67,9 @@ export function ProjectUptimePage() {
 				<EmptyTitle>{t(monitors.data?.length ? "common.noResults" : "uptime.empty")}</EmptyTitle>
 				{!monitors.data?.length && <EmptyDescription>{t("watch.empty")}</EmptyDescription>}
 			</Empty>}
-			<ItemGroup>
+			<ItemGroup className="gap-0 divide-y empty:hidden border-y">
 				{filtered?.map((row) => (
-					<Item key={row.id} role="listitem" variant="outline" className="grid gap-4 bg-card p-4 md:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]">
+					<Item key={row.id} role="listitem" className="grid gap-3 rounded-none border-0 px-1 py-3 md:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_1fr_1fr_auto]">
 						<div className="min-w-0 space-y-1">
 							<div className="flex flex-wrap items-center gap-2">
 								<Button variant="link" className="h-auto max-w-full p-0 text-left whitespace-normal wrap-anywhere" onClick={() => apply({ monitor: row.slug })}>{row.name}</Button>

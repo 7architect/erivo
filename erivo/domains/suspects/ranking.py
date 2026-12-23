@@ -1,10 +1,11 @@
 import re
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 from urllib.parse import urlsplit
 
 import orjson
 import zstandard
+from pydantic import JsonValue
 
 from erivo.domains.suspects.provider import ChangedFile, Commit, Repository
 from erivo.domains.suspects.schemas import Evidence, Suspect
@@ -19,11 +20,11 @@ class Frame:
     line: int | None
 
 
-def stack_frames(payload: bytes | dict[str, Any]) -> list[Frame]:
+def stack_frames(payload: bytes | dict[str, JsonValue]) -> list[Frame]:
     if isinstance(payload, bytes):
         try:
             raw = zstandard.ZstdDecompressor().decompress(payload, max_output_size=8 * 1024 * 1024)
-            event = orjson.loads(raw)
+            event: JsonValue = orjson.loads(raw)
         except (zstandard.ZstdError, ValueError):
             return []
     else:
@@ -44,7 +45,7 @@ def stack_frames(payload: bytes | dict[str, Any]) -> list[Frame]:
     return list(dict.fromkeys(preferred or [frame for frame, _ in reversed(frames)]))[:12]
 
 
-def _crashed_threads(threads: Any) -> list[tuple[Frame, bool]]:
+def _crashed_threads(threads: JsonValue) -> list[tuple[Frame, bool]]:
     if not isinstance(threads, dict) or not isinstance(values := threads.get("values"), list):
         return []
     return [
@@ -55,7 +56,7 @@ def _crashed_threads(threads: Any) -> list[tuple[Frame, bool]]:
     ]
 
 
-def _stack(stack: Any) -> list[tuple[Frame, bool]]:
+def _stack(stack: JsonValue) -> list[tuple[Frame, bool]]:
     if not isinstance(stack, dict) or not isinstance(frames := stack.get("frames"), list):
         return []
     result: list[tuple[Frame, bool]] = []

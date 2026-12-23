@@ -5,7 +5,7 @@ import orjson
 
 from erivo.domains.ingest.buffer import Entry
 from erivo.domains.pipeline.scrub import Scrubber
-from erivo.domains.telemetry.ingest import parse_telemetry
+from erivo.domains.telemetry.ingest import parse_metrics, parse_telemetry
 from erivo.domains.telemetry.models import LogRecord, Transaction
 
 
@@ -65,3 +65,11 @@ def test_log_scrubs_secret_attributes():
     assert isinstance(record, LogRecord)
     assert record.attributes["token"] == "[Filtered]"
     assert record.attributes["service"] == "web"
+
+
+def test_metric_batch_rejects_invalid_items_without_losing_valid_samples():
+    assert not parse_metrics(entry("trace_metric", {"items": 1}), Scrubber())
+    valid = {"name": "latency", "type": "gauge", "value": "1.25"}
+    batch = {"items": [None, {**valid, "value": {}}, valid]}
+    (point,) = parse_metrics(entry("trace_metric", batch), Scrubber())
+    assert point.value == 1.25

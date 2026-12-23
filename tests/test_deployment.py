@@ -42,3 +42,69 @@ def test_production_validation(field: str, value: object) -> None:
     with pytest.raises(ValidationError) as failure:
         Settings.model_validate({**config.model_dump(), field: value})
     assert config.SECRET_KEY not in str(failure.value)
+
+
+async def test_ingest_metrics_expose_the_effective_queue_limit_only_to_operators(tmp_path):
+    import httpx
+
+    from erivo.domains.ingest.buffer import Entry, EventBuffer
+    from erivo.runners.api import create_app
+
+    settings = Settings(
+        DATABASE_URL=f"sqlite+aiosqlite:///{tmp_path / 'monitor.db'}",
+        VALKEY_URL="",
+        SERVER_ROLE="api",
+        METRICS_TOKEN="test-operator",
+        INGEST_BUFFER_HIGH_WATERMARK=5,
+    )
+    app = create_app(settings)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api,
+    ):
+        assert (await api.get("/metrics")).status_code == 401
+        buffer = await app.state.container.get(EventBuffer)
+        await buffer.put([Entry(1, "event", "a" * 32, 1, "", b"{}")])
+        response = await api.get("/metrics", headers={"Authorization": "Bearer test-operator"})
+        assert response.status_code == 200
+        assert "erivo_stream_length 1" in response.text.splitlines()
+        assert "erivo_stream_high_watermark 5" in response.text.splitlines()
+
+
+def test_pro_api_startup_skips_unused_backends():
+    import subprocess
+    import sys
+
+    # A fresh interpreter keeps imports by other tests out of this check.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import asyncio
+import sys
+from erivo.runners import main
+from erivo.runners.api import create_app
+from erivo.core.settings import Settings
+from erivo.domains.events.storage import FileStorage, LocalStorage
+from redis.asyncio import Redis
+
+async def check():
+    settings = Settings(_env_file=None, SERVER_ROLE="api", FILE_STORAGE="local",
+                        VALKEY_URL="redis://localhost:6379/0")
+    app = create_app(settings)
+    container = app.state.dishka_container
+    try:
+        assert isinstance(await container.get(FileStorage), LocalStorage)
+        await container.get(Redis)
+    finally:
+        await container.close()
+
+asyncio.run(check())
+unused = {"fakeredis", "boto3", "procrastinate", "sqlglot", "onelogin", "authlib"}
+assert not (unused & sys.modules.keys()), unused & sys.modules.keys()
+""",
+        ],
+        env={},
+        check=True,
+    )

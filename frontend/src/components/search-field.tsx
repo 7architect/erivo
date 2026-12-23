@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import { useRef, type ComponentProps } from "react";
 import { MagnifierIcon } from "@solar-icons/react/linear/magnifier";
 import { CloseCircleIcon } from "@solar-icons/react/linear/close-circle";
 import { useTranslation } from "react-i18next";
@@ -19,10 +19,12 @@ export function SearchField({
 	className?: string;
 }) {
 	const { t } = useTranslation();
+	const input = useRef<HTMLInputElement>(null);
 	return (
 		<InputGroup className={className}>
 			<InputGroupAddon><MagnifierIcon aria-hidden="true" /></InputGroupAddon>
 			<InputGroupInput
+				ref={input}
 				aria-label={label}
 				placeholder={label}
 				value={value}
@@ -31,7 +33,11 @@ export function SearchField({
 			/>
 			{value && (
 				<InputGroupAddon align="inline-end">
-					<InputGroupButton size="icon-xs" aria-label={t("common.clear")} onClick={() => onClear ? onClear() : onChange("")}>
+					<InputGroupButton size="icon-xs" aria-label={t("common.clear")} onClick={() => {
+						input.current?.focus();
+						if (onClear) onClear();
+						else onChange("");
+					}}>
 						<CloseCircleIcon />
 					</InputGroupButton>
 				</InputGroupAddon>

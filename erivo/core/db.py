@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -55,17 +55,17 @@ class Database:
         )
 
     @asynccontextmanager
-    async def session(self) -> AsyncIterator[AsyncSession]:
+    async def session(self) -> AsyncGenerator[AsyncSession]:
         async with self.session_factory() as session:
             yield session
 
     @asynccontextmanager
-    async def transaction(self) -> AsyncIterator[AsyncSession]:
+    async def transaction(self) -> AsyncGenerator[AsyncSession]:
         async with self.session_factory.begin() as session:
             yield session
 
     @asynccontextmanager
-    async def analytics_session(self) -> AsyncIterator[AsyncSession]:
+    async def analytics_session(self) -> AsyncGenerator[AsyncSession]:
         async with self.session() as session:
             if self._settings.ANALYTICS_ENGINE == "duckdb":
                 await session.execute(text("SET LOCAL duckdb.force_execution = true"))

@@ -417,7 +417,10 @@
         "stack_message": "Error type, stack trace and normalized message",
         "example": "For example, ValueError: Invalid email and ValueError: Missing name with the same stack trace form one issue by default. Including the message creates two issues.",
         "notice": "Changes apply only to future events. Existing events won’t be regrouped."
-      }
+      },
+      "nameHint": "Renaming the project keeps its URL and DSN unchanged.",
+      "platformHint": "Sets the default platform in the SDK setup guide.",
+      "activeHint": "Turn off to stop accepting new events. Existing data stays available."
     },
     "search": "Find a project",
     "setup": "Set up the SDK",
@@ -570,7 +573,8 @@
         "stack": "Grouped by error type and stack trace",
         "stack_message": "Grouped by error type, stack trace and normalized message",
         "message": "Grouped by normalized message"
-      }
+      },
+      "openNew": "Open new event"
     },
     "tags": {
       "empty": "The issue has no tags",
@@ -638,7 +642,11 @@
         "unresolved": "Unresolved",
         "resolved": "Resolved",
         "ignored": "Ignored"
-      }
+      },
+      "selectedOnPage": "Selected on this page: {{count}}",
+      "more": "More actions",
+      "filters": "Filters",
+      "quickSearches": "Quick searches"
     },
     "triage": {
       "resolveNow": "Resolve now",

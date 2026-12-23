@@ -1,0 +1,44 @@
+site_name: Erivo
+theme:
+  name: material
+  font: false
+  logo: icon.svg
+  favicon: favicon.png
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: black
+      accent: blue
+      toggle:
+        icon: material/weather-night
+        name: Dark
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: blue
+      toggle:
+        icon: material/weather-sunny
+        name: Light
+  features:
+    - navigation.expand
+    - navigation.footer
+    - navigation.top
+    - search.highlight
+    - search.suggest
+    - content.code.copy
+extra_css:
+  - guide.css
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+      slugify: !!python/name:markdown.extensions.toc.slugify_unicode
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.superfences
+validation:
+  links:
+    anchors: warn
+    unrecognized_links: warn

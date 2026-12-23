@@ -38,8 +38,14 @@ export function DashboardsPage() {
 	const dashboards = list.data ?? [];
 	const selected = dashboards.find((item) => String(item.id) === dashboardId);
 	const path = `/o/${org}/dashboards`;
-	const [search, setSearch] = useState("");
-	const [scope, setScope] = useState("all");
+	const { params, apply } = useUrlFilters();
+	const search = params.get("query") ?? "";
+	const filter = params.get("scope");
+	const scope = filter === "mine" || filter === "shared" ? filter : "all";
+	const library = new URLSearchParams();
+	if (search) library.set("query", search);
+	if (scope !== "all") library.set("scope", scope);
+	const filters = library.size ? `?${library}` : "";
 	const term = search.trim().toLocaleLowerCase();
 	const matches = dashboards.filter((item) => {
 		if (scope === "mine" && item.user_id !== user.data?.id) return false;
@@ -60,7 +66,7 @@ export function DashboardsPage() {
 	</>;
 
 	if (dashboardId) return <div className="space-y-4">
-		<Link className="text-sm text-muted-foreground hover:underline" to={path}>{t("dashboards.back")}</Link>
+		<Link className="text-sm text-muted-foreground hover:underline" to={path + filters}>{t("dashboards.back")}</Link>
 		{feedback}
 		{selected ? <DashboardDetail org={org} dashboard={selected} owned={selected.user_id === user.data?.id} />
 			: list.isSuccess && <EmptyState title={t("common.noResults")} />}
@@ -92,25 +98,25 @@ export function DashboardsPage() {
 				</div>
 			</section>
 			<section className="space-y-4 border-t pt-5">
-				<h2 className="flex items-center gap-2 text-sm font-semibold">{t("dashboards.ui.library")}
+				<h2 className="flex items-center gap-2 text-sm font-semibold" aria-live="polite" aria-atomic="true">{t("dashboards.ui.library")}
 					{list.data && <Badge variant="secondary">{matches.length}</Badge>}
 				</h2>
 				{feedback}
 				{dashboards.length > 0 && <>
 					<div className="flex flex-wrap items-center justify-between gap-3">
-						<Tabs value={scope} onValueChange={setScope}>
+						<Tabs value={scope} onValueChange={(value) => apply({ scope: value === "all" ? null : value })}>
 							<TabsList aria-label={t("dashboards.ui.library")}>
 								<TabsTrigger value="all">{t("dashboards.ui.all")}</TabsTrigger>
 								<TabsTrigger value="mine" disabled={!user.data}>{t("dashboards.ui.mine")}</TabsTrigger>
 								<TabsTrigger value="shared">{t("dashboards.shared")}</TabsTrigger>
 							</TabsList>
 						</Tabs>
-						<SearchField className="max-w-sm" label={t("dashboards.ui.search")} value={search} onChange={setSearch} />
+						<SearchField className="max-w-sm" label={t("dashboards.ui.search")} value={search} onChange={(query) => apply({ query: query || null }, true)} />
 					</div>
 					<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
 						{matches.map((item) => {
 							const widgets = parseWidgets(item);
-							return <Link key={item.id} to={`${path}/${item.id}`} className="group min-w-0 rounded-xl outline-offset-2">
+							return <Link key={item.id} to={`${path}/${item.id}${filters}`} className="group min-w-0 rounded-xl outline-offset-2">
 								<Card className="h-full gap-3 transition-colors group-hover:border-ring">
 									<CardContent className="flex h-full flex-col gap-3">
 										<div className="flex items-center justify-between gap-2">
@@ -128,7 +134,7 @@ export function DashboardsPage() {
 						})}
 					</div>
 					{!matches.length && <EmptyState title={t("common.noResults")} action={
-						<Button variant="outline" onClick={() => { setSearch(""); setScope("all"); }}>{t("common.resetFilters")}</Button>
+						<Button variant="outline" onClick={() => apply({ query: null, scope: null })}>{t("common.resetFilters")}</Button>
 					} />}
 				</>}
 				{list.isSuccess && !dashboards.length && <EmptyState title={t("dashboards.empty")} description={t("dashboards.emptyDescription")} />}

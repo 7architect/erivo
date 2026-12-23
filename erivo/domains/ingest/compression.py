@@ -48,12 +48,10 @@ async def read_body(request: Request, limit: int) -> bytes:
         data.extend(chunk)
         if len(data) > limit:
             raise TooLargeError("request too large")
+    encoding = request.headers.get("content-encoding", "identity").lower()
+    if encoding in ("identity", ""):
+        return bytes(data)
     try:
-        return await asyncio.to_thread(
-            decompress,
-            bytes(data),
-            request.headers.get("content-encoding", "identity").lower(),
-            limit,
-        )
+        return await asyncio.to_thread(decompress, bytes(data), encoding, limit)
     except (zlib.error, brotli.error, zstandard.ZstdError) as exc:
         raise EnvelopeError("invalid compression") from exc

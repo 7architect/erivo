@@ -36,12 +36,18 @@ dependencies = [
     "pyotp>=2.9.0",
     "croniter>=6",
     "pyjwt[crypto]>=2.10",
-    "signxml>=4.2",
     "defusedxml>=0.7",
     "pyyaml>=6.0.2",
+    "authlib>=1.9",
+    "joserfc>=1.8",
+    "python3-saml>=1.16",
+    "sqlglot>=30.41",
+    "scim2-models>=0.12.7",
+    "sse-starlette>=3.7",
 ]
 [dependency-groups]
 dev = [
+    "signxml>=4.2",
     "pytest>=8.3",
     "pytest-asyncio>=0.26",
     "pytest-cov>=6",
@@ -53,6 +59,7 @@ dev = [
     "psutil>=7",
     "matplotlib>=3.11.2",
     "types-pyyaml>=6.0.12.20261217",
+    "types-lxml>=2026.2.16",
 ]
 [tool.uv]
 package = false
@@ -75,6 +82,8 @@ max-complexity = 10
 "erivo/domains/releases/service.py" = ["C901"]
 "migrations/*" = ["E501"]
 "scripts/*" = ["C901", "PERF401", "RUF001", "S", "T201"]
+# OneLogin public class names are fixed by the upstream library.
+"typings/onelogin/saml2/*.pyi" = ["N801"]
 [tool.pyright]
 include = ["erivo"]
 typeCheckingMode = "strict"
@@ -88,6 +97,7 @@ reportUnknownLambdaType = "warning"
 reportUnusedFunction = "warning"
 reportDeprecated = "warning"
 [tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
 asyncio_mode = "auto"
 markers = ["integration: requires Docker"]
 [tool.importlinter]
@@ -99,3 +109,8 @@ type = "forbidden"
 source_modules = ["erivo.domains.ingest"]
 forbidden_modules = ["sqlalchemy", "asyncpg"]
 allow_indirect_imports = true
+[[tool.importlinter.contracts]]
+name = "MCP uses the management API"
+type = "forbidden"
+source_modules = ["erivo.mcp"]
+forbidden_modules = ["erivo.core", "erivo.domains", "sqlalchemy", "asyncpg", "redis"]

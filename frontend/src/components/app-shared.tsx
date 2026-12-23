@@ -34,7 +34,7 @@ export type SidebarNavItem = {
 
 export type SidebarNavGroup = {
 	label: string;
-	project?: string;
+	project?: string | null;
 	items: SidebarNavItem[];
 };
 
@@ -97,6 +97,8 @@ export function useNavGroups(org?: string, project?: { slug: string; name: strin
 				},
 			],
 		});
+	} else {
+		groups.push({ label: t("nav.groups.projectExplore"), project: null, items: [] });
 	}
 	groups.push({
 		label: t("nav.groups.organization"),

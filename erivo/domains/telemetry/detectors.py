@@ -13,21 +13,7 @@ from pydantic import BaseModel, Field
 _N_PLUS_ONE_COUNT = 5
 _N_PLUS_ONE_US = 50_000
 _SLOW_SQL_US = 1_000_000
-_MAX_SQL_LENGTH = 8192
 _MAX_INSIGHTS = 20
-_SQL_COMMANDS = frozenset({"select", "insert", "update", "delete", "replace", "merge", "with"})
-
-_WORD = re.compile(r"[^\W\d][\w$]*")
-_LITERAL = re.compile(
-    r"(?:[bBeEnNxX]|[uU]&)?'(?:[^'\\]|''|\\.)*'"
-    r"|(?:0[xX][0-9a-fA-F]+|0[bB][01]+|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(?!\w)"
-    r"|\$[0-9]+|\?[0-9]*|%s|%\(\w+\)s|:[^\W\d]\w*|@[A-Za-z_]\w*",
-    re.DOTALL,
-)
-_IDENTIFIER = re.compile(r'"(?:[^"\\]|""|\\.)*"|`(?:[^`\\]|``|\\.)*`')
-_DOLLAR_QUOTE = re.compile(r"\$(?:[^\W\d]\w*)?\$")
-_COMMENT_EDGE = re.compile(r"/\*|\*/")
-_OPERATOR = re.compile(r"::|:=|->>|->|#>>|#>|<=|>=|<>|!=|\|\||&&|[-+*/%<>=!|&^~#@.,();:]")
 
 
 class PerformanceInsight(BaseModel):
@@ -139,7 +125,12 @@ def _query_span(span: dict[str, object], span_id: str) -> _QuerySpan | None:
             if isinstance(candidate, str) and candidate:
                 statement = candidate
                 break
-    if not isinstance(statement, str) or (query := _normalize_sql(statement)) is None:
+    if not isinstance(statement, str):
+        return None
+
+    from erivo.domains.telemetry.sql_normalization import normalize_sql
+
+    if (query := normalize_sql(statement)) is None:
         return None
     parent = span.get("parent_span_id")
     return _QuerySpan(span_id, parent if isinstance(parent, str) else None, query, start, end)
@@ -170,70 +161,6 @@ def _timestamp_us(value: object) -> int | None:
     if not -62_135_596_800 <= value <= 253_402_300_799:
         return None
     return round(value * 1_000_000)
-
-
-def _comment_end(sql: str, offset: int) -> int:
-    depth = 1
-    for edge in _COMMENT_EDGE.finditer(sql, offset + 2):
-        depth += 1 if edge[0] == "/*" else -1
-        if depth == 0:
-            return edge.end()
-    raise ValueError("unclosed SQL comment")
-
-
-def _sql_tokens(sql: str) -> Iterator[str]:
-    offset = 0
-    while offset < len(sql):
-        if sql[offset].isspace():
-            offset += 1
-        elif sql.startswith("--", offset):
-            newline = sql.find("\n", offset + 2)
-            offset = len(sql) if newline == -1 else newline + 1
-        elif sql.startswith("/*", offset):
-            if sql.startswith(("/*!", "/*M!", "/*+"), offset):
-                raise ValueError("SQL comment contains executable text or a hint")
-            offset = _comment_end(sql, offset)
-        elif delimiter := _DOLLAR_QUOTE.match(sql, offset):
-            end = sql.find(delimiter[0], delimiter.end())
-            if end == -1:
-                raise ValueError("unclosed dollar-quoted SQL string")
-            offset = end + len(delimiter[0])
-            yield "?"
-        else:
-            token, offset = _sql_token(sql, offset)
-            yield token
-
-
-def _sql_token(sql: str, offset: int) -> tuple[str, int]:
-    if match := _LITERAL.match(sql, offset):
-        return "?", match.end()
-    if match := _WORD.match(sql, offset):
-        word = match[0].lower()
-        return ("?" if word in {"true", "false"} else word), match.end()
-    if match := _IDENTIFIER.match(sql, offset):
-        return match[0], match.end()
-    if match := _OPERATOR.match(sql, offset):
-        return match[0], match.end()
-    raise ValueError("unsupported SQL token")
-
-
-def _normalize_sql(sql: str) -> str | None:
-    if len(sql) > _MAX_SQL_LENGTH or sql.rstrip().endswith(("...", "…")):
-        return None
-    try:
-        tokens = list(_sql_tokens(sql))
-    except ValueError:
-        return None
-    if tokens and tokens[-1] == ";":
-        tokens.pop()
-    if len(tokens) < 2 or tokens[0] not in _SQL_COMMANDS or tokens[-1] == "." or ";" in tokens:
-        return None
-    parts = [tokens[0]]
-    for previous, token in pairwise(tokens):
-        if previous not in {"(", "."} and token not in {")", ".", ","}:
-            parts.append(" ")
-        parts.append(token)
-    return "".join(parts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -295,13 +222,14 @@ def detect_performance_findings(
             )
         )
 
-    fcp = measurements.get("fcp")
-    fcp_ms = fcp.get("value") if isinstance(fcp, dict) else None
+    measurement = measurements.get("fcp")
+    fcp = cast(dict[str, object], measurement) if isinstance(measurement, dict) else {}
+    fcp_ms = fcp.get("value")
     if (
         not isinstance(fcp_ms, (int, float))
         or isinstance(fcp_ms, bool)
         or not 0 < fcp_ms <= 600_000
-        or (isinstance(fcp, dict) and fcp.get("unit") not in (None, "millisecond"))
+        or fcp.get("unit") not in (None, "millisecond")
     ):
         fcp_ms = None
     for span_id, span in unique.items():

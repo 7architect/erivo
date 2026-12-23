@@ -49,13 +49,13 @@ def _extract(project: Project, release: str, payload: bytes) -> Evidence:
             raw = stream.read(MAX_EVENT_BYTES + 1)
         if len(raw) > MAX_EVENT_BYTES:
             raise ExecutionError("event_too_large")
-        data = orjson.loads(raw)
+        data: object = orjson.loads(raw)
         if not isinstance(data, dict):
             raise ExecutionError("invalid_event")
         # Retained payloads predate changes to the project's scrubbing policy.
         config = project.settings.get("scrub")
         scrubber = Scrubber(cast("dict[str, Any]", config) if isinstance(config, dict) else None)
-        event = cast("dict[str, Any]", scrubber.scrub(data))
+        event = cast("dict[str, Any]", scrubber.scrub(cast("dict[str, Any]", data)))
     except (zstandard.ZstdError, orjson.JSONDecodeError, RecursionError) as exc:
         raise ExecutionError("invalid_event") from exc
 

@@ -1,3 +1,4 @@
+import logging
 import re
 from datetime import UTC, date, datetime, timedelta
 
@@ -11,7 +12,7 @@ from erivo.domains.alerts.models import AlertDelivery, NotificationOutbox, Notif
 from erivo.domains.autofix.models import PATCH_TTL
 from erivo.domains.autofix.repository import AutoFixRepository
 from erivo.domains.events.models import Attachment, Event, EventReceipt
-from erivo.domains.events.storage import LocalStorage, S3Storage
+from erivo.domains.events.storage import create_storage
 from erivo.domains.issues.models import Issue, IssueOccurrence, IssueStatBucket
 from erivo.domains.outcomes.models import Outcome
 from erivo.domains.projects.models import Project
@@ -28,6 +29,7 @@ from erivo.domains.telemetry.models import (
 )
 
 PARTITION = re.compile(r"^events_(\d{8})$")
+logger = logging.getLogger(__name__)
 
 
 def partition_name(day: date) -> str:
@@ -86,7 +88,14 @@ class PartitionManager:
             periods = list(await session.scalars(select(days).distinct()))
         for period in periods:
             async with self._database.transaction() as session:
-                expired = await self._expire_period(session, now, period)
+                expired, deleted = await self._expire_period(session, now, period)
+            if expired or deleted:
+                logger.info(
+                    "retention_committed days=%d deleted_rows=%s expired_attachment_keys=%d",
+                    period,
+                    deleted,
+                    len(expired),
+                )
             if expired:
                 await self._remove_files(expired)
 
@@ -100,7 +109,9 @@ class PartitionManager:
                 delete(NotificationOutbox).where(NotificationOutbox.processed_at < issue_cutoff)
             )
 
-    async def _expire_period(self, session: AsyncSession, now: datetime, days: int) -> set[str]:
+    async def _expire_period(
+        self, session: AsyncSession, now: datetime, days: int
+    ) -> tuple[set[str], dict[str, int]]:
         projects = select(Project.id).where(
             func.coalesce(Project.retention_days, self._settings.EVENT_RETENTION_DAYS) == days
         )
@@ -117,6 +128,8 @@ class PartitionManager:
             )
             .execution_options(synchronize_session=False)
         )
+        deleted: dict[str, int] = {}
+        connection = await session.connection()
         for model in (
             LogRecord,
             CheckIn,
@@ -131,11 +144,21 @@ class PartitionManager:
             IssueOccurrence,
             Event,
         ):
-            await session.execute(
-                delete(model)
-                .where(model.project_id.in_(projects), model.received_at < cutoff)
-                .execution_options(synchronize_session=False)
+            # Recording limits may shorten, but never extend, project retention.
+            model_cutoff = cutoff
+            if model is ReplaySegment and self._settings.REPLAY_RETENTION_DAYS:
+                model_cutoff = now - timedelta(days=min(days, self._settings.REPLAY_RETENTION_DAYS))
+            elif model is ProfileRecord and self._settings.PROFILE_RETENTION_DAYS:
+                model_cutoff = now - timedelta(
+                    days=min(days, self._settings.PROFILE_RETENTION_DAYS)
+                )
+            result = await connection.execute(
+                delete(model).where(
+                    model.project_id.in_(projects), model.received_at < model_cutoff
+                )
             )
+            if result.rowcount > 0:
+                deleted[model.__tablename__] = result.rowcount
         await session.execute(
             delete(Outcome).where(Outcome.project_id.in_(projects), Outcome.bucket < cutoff)
         )
@@ -167,14 +190,12 @@ class PartitionManager:
             )
             .returning(Attachment.storage_key)
         )
-        return set(await session.scalars(expired))
+        return set(await session.scalars(expired)), deleted
 
     async def _remove_files(self, keys: set[str]) -> None:
-        storage = (
-            LocalStorage(self._settings.FILE_STORAGE_PATH)
-            if self._settings.FILE_STORAGE == "local"
-            else S3Storage(self._settings)
-        )
+        if not keys:
+            return
+        storage = await create_storage(self._settings)
         pending = list(keys)
         for start in range(0, len(pending), 500):
             batch = pending[start : start + 500]

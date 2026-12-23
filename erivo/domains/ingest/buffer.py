@@ -117,6 +117,10 @@ class ValkeyStreamBuffer:
             digest = hashlib.sha256()
             for entry in entries:
                 digest.update(f"{entry.type}:{len(entry.payload)}:".encode())
+                if entry.type == "attachment":
+                    filename = entry.filename.encode()
+                    digest.update(f"{len(filename)}:".encode())
+                    digest.update(filename)
                 digest.update(entry.payload)
             key = f"{key}:{digest.hexdigest()}"
 
@@ -219,7 +223,7 @@ class ValkeyStreamBuffer:
         if oldest:
             timestamp = oldest[0][0].split(b"-")[0]
             lag_ms = max(0, int(time.time() * 1000) - int(timestamp))
-        pending_count = int(pending["pending"]) if isinstance(pending, dict) else 0
+        pending_count = int(pending["pending"]) if pending else 0
         return {
             "length": int(length),
             "pending": pending_count,

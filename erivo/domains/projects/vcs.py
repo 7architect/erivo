@@ -4,6 +4,7 @@ from typing import Any, cast
 from urllib.parse import quote, urlsplit
 
 import httpx
+from pydantic import JsonValue
 
 from erivo.domains.projects.models import Project
 
@@ -27,7 +28,7 @@ class CommitInfo:
 
 
 def repository_config(project: Project) -> RepositoryConfig | None:
-    repository = project.settings.get("repository")
+    repository: JsonValue = project.settings.get("repository")
     if not isinstance(repository, dict):
         return None
     provider = str(repository.get("provider") or "").lower()

@@ -22,7 +22,7 @@ from erivo.api.errors import install_errors
 from erivo.core.crypto import SecretBox
 from erivo.domains.autofix.gateway import Gateway
 from erivo.domains.autofix.gateway_controller import router
-from erivo.domains.autofix.github import GitHubApp, Snapshot
+from erivo.domains.autofix.github import GitHubApp, GitHubError, Snapshot
 from erivo.domains.autofix.models import AutoFixRun
 from erivo.domains.autofix.queue import AutoFixQueue
 from erivo.domains.autofix.runtime import ExecutionRef, ExecutionStatus
@@ -100,7 +100,7 @@ async def add_event(db):
         )
 
 
-@pytest.mark.parametrize("scenario", ["ok", "analyze", "restart", "failed", "missing"])
+@pytest.mark.parametrize("scenario", ["ok", "analyze", "restart", "retry", "failed", "missing"])
 async def test_full_service(resources, scenario):
     api, configs, db, settings, _ = resources
     mode = "analyze" if scenario == "analyze" else "draft_pr"
@@ -113,6 +113,11 @@ async def test_full_service(resources, scenario):
     github = create_autospec(GitHubApp, instance=True)
     github.snapshot.return_value = Snapshot("org/project", "main", "a" * 40, "b" * 40, FILES, FILES)
     github.publish.return_value = "https://github.com/org/project/pull/3"
+    if scenario == "retry":
+        github.publish.side_effect = [
+            GitHubError("github_http_503", True),
+            github.publish.return_value,
+        ]
     service = AutoFixService(db, settings, configs, queue, box, github)
 
     class Dependencies(Provider):
@@ -138,6 +143,18 @@ async def test_full_service(resources, scenario):
                         update(AutoFixRun).values(due_at=now - timedelta(seconds=1))
                     )
             await service.batch(lambda _: nullcontext(jobs))
+            if scenario == "retry":
+                pending = await queue.current(run_id)
+                assert pending.status == "queued" and pending.state["phase"] == "publish"
+                assert pending.state["input"].startswith("enc:") and "report" not in str(
+                    pending.state
+                )
+                async with db.transaction() as session:
+                    await session.execute(update(AutoFixRun).values(due_at=now))
+                await service.batch(lambda _: pytest.fail("unexpected second runner"))
+                assert [call.args[1:] for call in github.publish.await_args_list] == [
+                    (github.snapshot.return_value, CHANGES, run_id, 12)
+                ] * 2
     finally:
         await container.close()
     run = await queue.current(run_id)
@@ -147,7 +164,10 @@ async def test_full_service(resources, scenario):
     )
     assert len(jobs.cleaned) == len(jobs.started)
     assert run.status == ("failed" if scenario in ("failed", "missing") else "succeeded")
-    if scenario in ("restart", "ok"):
+    if scenario == "retry":
+        assert run.summary == "report" and run.state["check_status"] == "passed"
+        assert run.pr_url == github.publish.return_value
+    elif scenario in ("restart", "ok"):
         github.publish.assert_awaited_once()
         assert run.pr_url == github.publish.return_value
     else:

@@ -1,116 +1,35 @@
-from bisect import bisect_right
-from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 
-import orjson
-
-ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-DIGITS = {character: index for index, character in enumerate(ALPHABET)}
-
-
-def vlq(segment: str) -> list[int]:
-    values: list[int] = []
-    value = 0
-    shift = 0
-    for character in segment:
-        digit = DIGITS[character]
-        value |= (digit & 31) << shift
-        if digit & 32:
-            shift += 5
-            if shift > 50:
-                raise ValueError("VLQ overflow")
-        else:
-            values.append(-(value >> 1) if value & 1 else value >> 1)
-            value = 0
-            shift = 0
-    if shift:
-        raise ValueError("truncated VLQ")
-    return values
-
-
-@dataclass(frozen=True, slots=True)
-class Mapping:
-    column: int
-    source: int | None
-    line: int = 0
-    original_column: int = 0
-    name: int | None = None
+from symbolic.sourcemap import SourceMapView
 
 
 class SourceMap:
+    """Adapt Symbolic's zero-based positions to the event's one-based coordinates."""
+
     def __init__(self, raw: bytes) -> None:
-        data = cast("dict[str, Any]", orjson.loads(raw))
-        if data["version"] != 3 or "sections" in data:
-            raise ValueError("unsupported sourcemap")
-
-        self.sources: list[str] = data["sources"]
-        self.names: list[str] = data.get("names", [])
-        self.contents: list[str] = data.get("sourcesContent") or []
-        self.root: str = data.get("sourceRoot") or ""
-
-        self.lines: list[list[Mapping]] = []
-        self.columns: list[list[int]] = []
-        source = 0
-        line = 0
-        column = 0
-        name = 0
-
-        for encoded_line in data["mappings"].split(";"):
-            generated = 0
-            mappings: list[Mapping] = []
-            for part in filter(None, encoded_line.split(",")):
-                values = vlq(part)
-                generated += values[0]
-                if len(values) == 1:
-                    mappings.append(Mapping(generated, None))
-                    continue
-                if len(values) not in (4, 5):
-                    raise ValueError("invalid mapping segment")
-                source += values[1]
-                line += values[2]
-                column += values[3]
-                if len(values) == 5:
-                    name += values[4]
-                mappings.append(
-                    Mapping(
-                        generated,
-                        source,
-                        line,
-                        column,
-                        name if len(values) == 5 else None,
-                    )
-                )
-            self.lines.append(mappings)
-            self.columns.append([mapping.column for mapping in mappings])
-
-        self.size = len(raw) + sum(len(line) * 112 for line in self.lines)
+        self._view = SourceMapView.from_json_bytes(raw)
+        # Keep the existing conservative cache accounting for decoded mapping tokens.
+        self.size = len(raw) + len(self._view) * 112
 
     def lookup(self, line: int, column: int) -> dict[str, Any] | None:
-        if not 1 <= line <= len(self.lines):
+        if line < 1:
             return None
-        index = bisect_right(self.columns[line - 1], max(0, column - 1)) - 1
-        if index < 0:
+        token = self._view.lookup(line - 1, max(0, column - 1))
+        if token is None or token.dst_line != line - 1 or token.src is None:
             return None
-        mapping = self.lines[line - 1][index]
-        if mapping.source is None or not 0 <= mapping.source < len(self.sources):
-            return None
-
-        filename = self.sources[mapping.source]
-        if self.root:
-            filename = f"{self.root.rstrip('/')}/{filename}"
         result: dict[str, Any] = {
-            "filename": filename,
-            "lineno": mapping.line + 1,
-            "colno": mapping.original_column + 1,
+            "filename": token.src,
+            "lineno": token.src_line + 1,
+            "colno": token.src_col + 1,
         }
-        if mapping.name is not None and 0 <= mapping.name < len(self.names):
-            result["function"] = self.names[mapping.name]
-        if mapping.source < len(self.contents) and self.contents[mapping.source]:
-            lines = self.contents[mapping.source].splitlines()
-            if 0 <= mapping.line < len(lines):
-                result.update(
-                    context_line=lines[mapping.line],
-                    pre_context=lines[max(0, mapping.line - 5) : mapping.line],
-                    post_context=lines[mapping.line + 1 : mapping.line + 6],
-                )
+        if token.name is not None:
+            result["function"] = token.name
+        source = self._view.get_sourceview(token.src_id) if token.src_id is not None else None
+        if source is not None and 0 <= token.src_line < len(source):
+            index = token.src_line
+            result.update(
+                context_line=source[index],
+                pre_context=source[max(0, index - 5) : index],
+                post_context=source[index + 1 : min(len(source), index + 6)],
+            )
         return result

@@ -92,7 +92,7 @@
     "overview": "Обзор",
     "dashboards": "Дашборды",
     "live": "Live",
-    "issues": "Issues",
+    "issues": "Ошибки",
     "releases": "Релизы",
     "logs": "Логи",
     "stats": "Статистика",
@@ -104,12 +104,12 @@
     "workspace": "Рабочее пространство",
     "organizations": "Организации",
     "account": "Аккаунт",
-    "performance": "Performance",
+    "performance": "Производительность",
     "metrics": "Метрики",
     "profiles": "Профили",
-    "replays": "Replays",
+    "replays": "Записи сессий",
     "crons": "Cron-мониторы",
-    "uptime": "Uptime",
+    "uptime": "Доступность",
     "alerts": "Алерты",
     "projectSettings": "Настройки проекта",
     "search": "Поиск и команды",
@@ -316,11 +316,11 @@
       "keys": "Ключи",
       "ownership": "Ownership",
       "alerts": "Алерты",
-      "transactions": "Performance",
+      "transactions": "Производительность",
       "metrics": "Метрики",
-      "replays": "Replays",
+      "replays": "Записи сессий",
       "profiles": "Профили",
-      "uptime": "Uptime",
+      "uptime": "Доступность",
       "debugFiles": "Debug-файлы",
       "settings": "Настройки",
       "discover": "Discover",
@@ -417,7 +417,10 @@
         "stack_message": "По типу ошибки, стеку вызовов и нормализованному сообщению",
         "example": "Например, при одинаковом стеке «ValueError: неверный email» и «ValueError: не указано имя» по умолчанию попадут в одну группу. Если учитывать сообщение, получится две группы.",
         "notice": "Изменения затронут только будущие события. Уже полученные события останутся в своих группах."
-      }
+      },
+      "nameHint": "При переименовании проекта его адрес и DSN не меняются.",
+      "platformHint": "Определяет, для какой платформы показывать инструкции по подключению SDK.",
+      "activeHint": "При отключении новые события не принимаются. Сохранённые данные остаются доступны."
     },
     "search": "Найти проект",
     "setup": "Подключить SDK",
@@ -469,7 +472,7 @@
     }
   },
   "issues": {
-    "title": "Issues",
+    "title": "Ошибки",
     "description": "Группы ошибок с поиском, фильтрами и массовыми действиями",
     "search": "Поиск issues",
     "searchPlaceholder": "is:unresolved level:error release:app@1.2 browser:\"Chrome\"",
@@ -504,7 +507,7 @@
       "delete": "Удалить представление"
     },
     "columns": {
-      "issue": "Issue",
+      "issue": "Ошибка",
       "level": "Уровень",
       "status": "Статус",
       "project": "Проект",
@@ -566,7 +569,8 @@
         "stack": "События сгруппированы по типу ошибки и стеку вызовов",
         "stack_message": "События сгруппированы по типу ошибки, стеку вызовов и нормализованному сообщению",
         "message": "События сгруппированы по нормализованному сообщению"
-      }
+      },
+      "openNew": "Открыть новое"
     },
     "tags": {
       "empty": "У issue нет тегов",
@@ -644,7 +648,11 @@
         "unresolved": "Не решена",
         "resolved": "Решена",
         "ignored": "Игнорируется"
-      }
+      },
+      "selectedOnPage": "Выбрано на странице: {{count}}",
+      "more": "Другие действия",
+      "filters": "Фильтры",
+      "quickSearches": "Быстрые запросы"
     },
     "triage": {
       "resolveNow": "Решить сейчас",
@@ -1047,7 +1055,7 @@
     "noPoints": "За выбранный период нет точек"
   },
   "transactions": {
-    "title": "Performance",
+    "title": "Производительность",
     "description": "Транзакции и сводка p50 / p95 / p99",
     "empty": "Транзакций за период нет",
     "latencyP95": "Задержка p95",
@@ -1059,7 +1067,7 @@
     "release": "Релиз",
     "summary": {
       "count": "Транзакций",
-      "errorRate": "Error rate"
+      "errorRate": "Доля ошибок"
     },
     "columns": {
       "name": "Имя",
@@ -1082,7 +1090,7 @@
   },
   "traces": {
     "sql": "SQL-запрос",
-    "title": "Trace",
+    "title": "Трассировка",
     "transactions": "Транзакций",
     "totalDuration": "Общая длительность",
     "empty": "В trace нет транзакций",
@@ -1117,7 +1125,7 @@
     "projectLogs": "Логи трассы в проекте {{project}}"
   },
   "replays": {
-    "title": "Replays",
+    "title": "Записи сессий",
     "description": "Записи сессий пользователей",
     "detail": "Replay",
     "empty": "Replays нет",
@@ -1201,7 +1209,7 @@
     "chunk": "ID фрагмента"
   },
   "uptime": {
-    "title": "Uptime",
+    "title": "Доступность",
     "description": "HTTP-проверки доступности сервисов",
     "create": "Добавить монитор",
     "createDescription": "Проверка выполняется с заданным интервалом",

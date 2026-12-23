@@ -1,6 +1,8 @@
 import re
 from typing import Any
 
+from pydantic import JsonValue
+
 SENSITIVE_KEY = re.compile(
     r"(password|passwd|secret|token|authorization|cookie|api[_-]?key|"
     r"access[_-]?key|private[_-]?key|session|credit[_-]?card|card[_-]?number|ssn)",
@@ -9,7 +11,7 @@ SENSITIVE_KEY = re.compile(
 FILTERED = "[Filtered]"
 
 
-def redact_event(value: Any) -> Any:
+def redact_event(value: JsonValue) -> Any:
     if isinstance(value, dict):
         return {
             key: FILTERED if SENSITIVE_KEY.search(str(key)) else redact_event(item)

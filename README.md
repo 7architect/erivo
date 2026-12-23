@@ -1,201 +1,93 @@
 # Erivo
 
-[Documentation](https://yaroslavlky.github.io/erivo/docs/) · [Production guide](https://yaroslavlky.github.io/erivo/docs/production/) · [Move from Sentry](https://yaroslavlky.github.io/erivo/docs/migration/) · [Apache 2.0](LICENSE)
+Self-hosted error tracking for applications that use Sentry SDKs. Group exceptions into issues, inspect the failing line and follow a request through traces and logs. You control where the data lives and how long to keep it.
 
-![Erivo is open-source, self-hosted error tracking compatible with Sentry SDKs. Triage issues, follow trace waterfalls, run Erivo Lite in one container, and query telemetry through MCP.](docs/assets/erivo-overview.webp)
+[Website](https://yaroslavlky.github.io/erivo/) · [Documentation](https://yaroslavlky.github.io/erivo/docs/) · [Документация на русском](https://yaroslavlky.github.io/erivo/ru/docs/) · [Migration from Sentry](https://yaroslavlky.github.io/erivo/docs/migration/) · [License](LICENSE)
 
-Erivo is a self-hosted error tracker that accepts telemetry from existing Sentry SDKs. Point your SDK at Erivo by changing its DSN. You run the server and set your own limits. Erivo is free and open source, with no usage fees or outbound product telemetry.
+[![Erivo issue list with example errors, priorities, affected users and hourly activity](landing/public/assets/screens/queue.webp)](https://yaroslavlky.github.io/erivo/docs/features/)
 
-## Quick start
+## Run Erivo locally
 
-### Lite
-
-With Docker installed, run this on your computer. No checkout or environment file is required.
+With Docker running, start **Lite** on your own machine.
 
 ```sh
-docker run -d --name erivo --restart unless-stopped -p 127.0.0.1:8000:8000 -v erivo-data:/data ghcr.io/yaroslavlky/erivo:latest
+docker run -d --name erivo \
+  --restart unless-stopped \
+  -p 127.0.0.1:8000:8000 \
+  -v erivo-data:/data \
+  ghcr.io/yaroslavlky/erivo:latest
 ```
 
-Open [localhost:8000](http://localhost:8000), create the administrator account, then create an organization and project. Use **Connect SDK** to check your first event. The first visitor can claim a fresh instance. Keep the port on loopback and complete setup on a trusted machine.
+1. Open [localhost:8000](http://localhost:8000) and create the first administrator account. Keep the port private during setup.
+2. Create an organization, then create a project under **Projects**.
+3. Choose **Connect SDK** and copy your project DSN.
 
-The named volume contains SQLite, files and the generated encryption key. Back up the entire volume while stopped, including hidden files. Resume with `docker start erivo`. Pending events in the in-memory queue can be lost on restart. [Lifecycle and upgrades](landing/content/en/installation.md).
+Already created the container? Run `docker start erivo`. To build from this checkout instead, run `docker compose -f compose.lite.yaml up -d --build`.
 
-For development from a checkout, use `docker compose -f compose.lite.yaml up -d --build`. This profile explicitly enables ordinary registration. Add `--profile demo` before `up` only on a private test machine.
+## Send your first error
 
-### Pro
-
-Pro uses PostgreSQL 17 and Valkey Streams. Compose runs migrations before starting `api`, `worker`, and `beat`.
+Run this example on the same machine in a Python virtual environment. Replace the entire example DSN with the one from your project.
 
 ```sh
-cp .env.example .env
-# Set SECRET_KEY, PUBLIC_URL, and POSTGRES_PASSWORD.
-docker compose up -d --build
-docker compose exec api python -m erivo create-admin --email admin@example.com
-```
-
-Open `http://localhost:8000/`. To run all roles in one process, use the single profile.
-
-```sh
-docker compose --profile single up -d --build all
-```
-
-For heavy analytics on PostgreSQL, you can add `pg_duckdb`.
-
-```sh
-docker compose -f compose.yaml -f compose.analytics.yaml --profile single up -d --build
-```
-
-### Versioned images
-
-Every `vX.Y.Z` tag builds and publishes `ghcr.io/yaroslavlky/erivo` to GitHub Container Registry. The same image runs both Lite and Pro. The `latest` tag follows successful image builds on `main`. Release tags publish version aliases separately. Pin a compatible version or digest for repeatable deployments. Version 0.1.0 predates automatic Lite setup.
-
-```sh
-docker pull ghcr.io/yaroslavlky/erivo:0.1.0
-ERIVO_IMAGE=ghcr.io/yaroslavlky/erivo:0.1.0 docker compose -f compose.lite.yaml up -d
-```
-
-`ERIVO_IMAGE` pins the image for Pro (`compose.yaml`) and Lite (`compose.lite.yaml`). Omit `--build` when running a pulled image. GHCR packages start private; make the package public in its GitHub settings if anonymous pulls are needed.
-
-### Send a test event
-
-Create a project and copy its DSN from the project settings or from `keys[0].dsn.public` in the API response. Replace the sample DSN below with yours.
-
-Python:
-
-```python
+python -m pip install sentry-sdk
+export SENTRY_DSN='http://PUBLIC_KEY@localhost:8000/1'
+python - <<'PY'
+import os
 import sentry_sdk
 
-sentry_sdk.init(dsn="http://PUBLIC_KEY@localhost:8000/1", release="app@1")
-sentry_sdk.capture_message("Demo error")
+sentry_sdk.init(dsn=os.environ["SENTRY_DSN"], environment="test", release="shop@1")
+try:
+    raise ValueError("Order total is missing")
+except ValueError:
+    sentry_sdk.capture_exception()
 sentry_sdk.flush(timeout=5)
+PY
 ```
 
-JavaScript:
+Open **Issues** and search for `Order total`. Open the matching row to inspect the stack. Run the example again and refresh the list. The event count should increase on the same issue.
 
-```js
-import * as Sentry from "@sentry/browser";
+[Connect another SDK](https://yaroslavlky.github.io/erivo/docs/platforms/) · [Troubleshoot missing events](https://yaroslavlky.github.io/erivo/docs/troubleshooting/) · [SDK compatibility checks](examples/README.md)
 
-Sentry.init({ dsn: "http://PUBLIC_KEY@localhost:8000/1", release: "app@1" });
-Sentry.captureException(new Error("Demo error"));
-```
+## Choose a deployment
 
-The OpenAPI reference is at `http://localhost:8000/docs`.
+| | Lite | Pro |
+| --- | --- | --- |
+| Best for | Local development and small installations | Shared services and independent worker scaling |
+| Storage | SQLite and files in one volume | PostgreSQL, local or S3-compatible file storage |
+| Ingestion | In-memory buffer, pending events can be lost on restart | Valkey Streams with worker retries and delivery receipts |
+| Setup | [One container](https://yaroslavlky.github.io/erivo/docs/installation/) | [Deploy behind HTTPS](https://yaroslavlky.github.io/erivo/docs/production/) |
 
-## What you can do
+Both profiles use the same image. For Lite, stop the container and back up the entire volume, including the hidden encryption key. For Pro, back up the database, files and secrets together. Pin a tested image version or digest before upgrading a shared instance.
 
-- Triage incoming errors individually or in bulk. Set priority, assign a person or team, snooze by time or impact, and resolve in a release or commit. Inspect grouping rules, fingerprints and sample events; split merged groups when their history is attributable.
-- Open **Analysis** for affected users, changes over time, similar issues, and GitHub or GitLab suspect commits. [Local investigations](docs/ai.md) work without an external model. Import a supported subset of CODEOWNERS after reviewing the proposed assignments.
-- [AutoFix](docs/autofix/README.md) can analyze new issues in batches using Hermes on Kubernetes and open a GitHub draft pull request after a regression check. It requires explicit project opt-in.
-- Follow a trace across accessible projects, including errors, logs, transactions and spans. Query errors, logs, transactions or metrics in **Discover**, compare time windows and save queries. Track performance issues and p95 regressions.
-- Watch masked rrweb recordings, explore sampled profiles and profile chunks, compare release health and record deployments. Upload source maps and native debug files.
-- Monitor scheduled jobs and uptime. Configure alert conditions, escalation and recovery, and deliver notifications through email, Slack, Telegram, webhooks, Jira Cloud, Linear or PagerDuty.
-- Restrict private projects to teams, review administrative changes in the audit log and configure [OIDC, SAML and SCIM](docs/sso.md). Live updates use `/api/stream/{org}/`.
+## Investigate and respond
 
-Issue search supports terms such as these, alongside project, environment, and time filters.
+- **[Suggest a fix](docs/autofix/README.md).** Opt into a read-only GitHub snapshot and a model to get a downloadable patch in Analysis. Kubernetes is optional for isolated tests or Hermes. Draft PRs require separate write access.
+- **Triage.** Compare affected users, assign owners and resolve issues in a release. Inspect [the stack trace](landing/public/assets/screens/stack.webp) and compare individual events. Counts can exceed the number of stored payloads because of sampling.
+- **Trace a request.** Follow [spans across projects](landing/public/assets/screens/trace.webp), filter logs by trace ID and inspect related replays or profiles when available.
+- **Monitor services.** Track errors, latency and SDK metrics on dashboards. Set up uptime checks, scheduled jobs and alert rules for your team.
+- **Integrate.** Use the [management API](https://yaroslavlky.github.io/erivo/docs/api/) or open `/docs` on your instance for its OpenAPI reference. The separate [MCP server](docs/architecture.md#mcp) supports scoped access. Writes require explicit opt-in and matching token scopes.
 
-```text
-is:unresolved level:error release:app@1.2 environment:production assigned:me has:user
-browser:"Chrome 120" !tag:canary payment*
-```
+Erivo supports a subset of Sentry protocols. Test your SDK version, source maps, alerts and release tooling in staging before switching a production DSN. The [migration tool](https://yaroslavlky.github.io/erivo/docs/migration/) can copy selected metadata. It does not replay historical events.
 
-<details>
-<summary>Interface screenshots</summary>
+## Develop locally
 
-![Organization overview with an ingestion chart, recent issues, and latency percentiles](design/screenshots/04-overview.png)
-
-![Dashboard editor with a live chart preview and a formula for the acceptance rate](design/screenshots/19-dashboard-edit.png)
-
-![Issue search with tag suggestions and 24-hour activity charts](design/screenshots/55-issues-tag-values.png)
-
-![Stack trace with Shiki syntax highlighting, the failing line, and frame variables](design/screenshots/56-stack-source.png)
-
-</details>
-
-[All interface screenshots](design/screenshots/README.md)
-
-### Release uploads from CI
-
-Create a scoped API token and point `sentry-cli` at Erivo. The SDK smoke test uses sentry-cli 3.8.4 with a real React build and verifies the recovered TSX line.
+Use Python 3.13, [uv](https://docs.astral.sh/uv/) and Node.js 24. From the repository root, build the SPA and start the API.
 
 ```sh
-docker compose exec api python -m erivo create-token \
-  --email admin@example.com --name ci \
-  --scopes org:read,project:read,project:releases
-
-export SENTRY_URL=http://localhost:8000
-export SENTRY_AUTH_TOKEN=TOKEN_FROM_RESPONSE
-export SENTRY_ORG=demo
-export SENTRY_PROJECT=app
+uv sync --locked
+npm ci --prefix frontend
+npm run build --prefix frontend
+uv run python -m erivo run
 ```
 
-### MCP
-
-Cursor, Claude Code, and other MCP clients can query issues, traces, logs, releases, and dashboards through the management API. The separate `python -m erivo mcp` process supports `streamable-http`, `stdio`, and `sse`. Set `MCP_ORG` and `MCP_PROJECT` to narrow access. Writes require `MCP_ENABLE_WRITES=true` and the corresponding API scopes. Issue context omits raw payloads and attachments, and excludes email, IP address, and request headers by default.
-
-[MCP setup](docs/architecture.md#mcp)
-
-## How it works
-
-```text
-Sentry SDK → Starlette ingest → Valkey Streams → worker → PostgreSQL → API / SSE / MCP
-```
-
-Ingest accepts Sentry envelopes and legacy store requests, with per-key rate limits and quotas. It returns `200` after the buffer write, `429` on a rate limit, and `503` when the buffer is full. The worker scrubs and groups events before writing them. Durable receipts prevent duplicate counts on redelivery. By default, Erivo keeps 25 full payloads per issue per hour. Further events still update issue counts.
-
-One image runs all roles. The worker handles the pipeline and alert delivery. The `beat` role handles maintenance, retention, and scheduled checks. Pro partitions events by day and can keep attachments and debug files on local disk or in S3-compatible storage. Lite uses SQLite and an in-process queue that resets on restart.
-
-Erivo hashes passwords and API tokens, encrypts alert credentials, and can mask email and IP addresses per project. Health endpoints are available at `/health/live` and `/health/ready`. Prometheus metrics at `/metrics` require a bearer token.
-
-## Benchmarks
-
-These measurements used one machine with 24 logical cores and 30 GB RAM, running `SERVER_ROLE=all`, PostgreSQL 17, and Valkey 8 in Docker.
-
-| Workload | Throughput | Latency |
-| --- | ---: | --- |
-| Ingest, 5 clients | 866 requests/s | p50 5.1 ms, p99 16.7 ms |
-| Pipeline, batch size 250 | 1,287 events/s | |
-| Issues API, 20 concurrent requests | 267 requests/s | p99 168 ms |
-| Issue detail API | 290 requests/s | p99 206 ms |
-| Stats API | 413 requests/s | p99 101 ms |
-
-| Profile | Ingest req/s | Issues req/s | Analytics on 300k rows | App RSS |
-| --- | ---: | ---: | ---: | ---: |
-| Lite | 706 | 254 | 274 ms | 200 MiB |
-| Pro | 653 | 409 | 234 ms | 193 MiB |
-| Pro + pg_duckdb | 679 | 412 | 141 ms | 193 MiB |
-
-In this profile comparison, `pg_duckdb` sped up the heavy `GROUP BY` by about 1.7× and used more PostgreSQL memory. Plain PostgreSQL makes sense at smaller volumes. [Benchmark results](speed-test/README.md) · [Profile comparison](speed-test/profiles.md) · [GlitchTip comparison](speed-test/comparison/README.md)
-
-## Compatibility and deployment
-
-- The Sentry management API is partial. Teams, Discover and release health use Erivo contracts. `stats_v2` is incomplete. Profile chunks are supported, not all native trace formats.
-- The repo has Python and JavaScript examples and envelope fixtures. Go and Java SDKs still need CI coverage with real SDKs. Native symbolication has been tested with ELF. PDB, PE, and Breakpad still need tests with real files.
-- Project retention affects cleanup. Test policy changes on a backup. Inspect orphaned attachments with `python -m erivo.domains.events.garbage` before using its deletion mode.
-- The [multi-node deployment](deploy/ha/README.md) and [scale check](docs/scale.md) cover application replicas, not automatic failover of PostgreSQL or Valkey. MCP uses a single token. OAuth and hosted multi-tenant MCP are pending.
-- Before a public deployment, put Erivo behind a TLS reverse proxy, rotate secrets, restrict egress, verify SSRF protections, and load-test your setup.
-
-[Verification and open limitations](docs/architecture.md#проверка-и-открытые-ограничения)
-
-## Development
-
-The backend uses Python 3.13, FastAPI, SQLAlchemy, and Alembic.
+For frontend development, run `npm run dev --prefix frontend` in another terminal. The development server proxies API calls to port 8000.
 
 ```sh
-make check        # format, lint, import-linter, pyright, tests
-make test         # unit
-make integration  # PostgreSQL 17 + Valkey 8 via Testcontainers
-make migrate      # Alembic
-make speed-test   # ingest, pipeline, API, resources
+make check
+make test
+make integration  # requires Docker
 ```
 
-The admin UI in `frontend/` uses React 19, Rsbuild, and shadcn/ui. The dev server listens on port 3000 and proxies `/api` to `127.0.0.1:8000`. The build goes to `erivo/static` by default, where the backend serves it at `/`.
+[Architecture](docs/architecture.md) · [Storage and recovery](docs/operations.md) · [SSO and provisioning](docs/sso.md) · [Benchmarks](https://yaroslavlky.github.io/erivo/docs/benchmarks/) · [Website and docs development](landing/README.md)
 
-```sh
-cd frontend
-npm install
-npm run dev
-npm run build
-npm run api:update  # refresh openapi.json and client types from create_app().openapi()
-```
-
-[Specification](docs/specification.md) · [Architecture](docs/architecture.md) · [Landing page](landing/README.md)
+Erivo is licensed under the [Apache License 2.0](LICENSE).

@@ -1,7 +1,6 @@
 name: backend
 on:
-  push:
-    branches: [main]
+  workflow_call:
   pull_request:
 permissions:
   contents: read
@@ -10,7 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --locked
       - run: make check
       - run: make integration
+      - run: uvx --with mkdocs-mermaid2-plugin==1.2.3 mkdocs@1.6.1 build --strict

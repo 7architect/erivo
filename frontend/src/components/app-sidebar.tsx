@@ -38,8 +38,8 @@ export function AppSidebar({ org, pathname, navGroups, projectSwitcher }: {
 			<SidebarContent className="overscroll-contain pb-3 [scrollbar-width:thin]">
 				<nav aria-label={t("nav.navigation")}>
 					{navGroups.map((group) => {
-						const switcher = group.project ? projectSwitcher : null;
-						if (!isMobile || !group.label || navGroups.length === 1) {
+						const switcher = group.project !== undefined ? projectSwitcher : null;
+						if (!isMobile || switcher || !group.label || navGroups.length === 1) {
 							return <NavGroup key={group.label} {...group} pathname={pathname} switcher={switcher} />;
 						}
 						const active = group.items.some((item) => isNavItemActive(item, pathname));
@@ -48,12 +48,11 @@ export function AppSidebar({ org, pathname, navGroups, projectSwitcher }: {
 								<CollapsibleTrigger asChild>
 									<Button variant="ghost" className="group/section h-11 w-full justify-start gap-2 px-4 text-sidebar-foreground">
 										{group.label}
-										{group.project && <span className="truncate text-xs text-muted-foreground">{group.project}</span>}
 										<AltArrowDownIcon className="ml-auto text-muted-foreground transition-transform group-aria-expanded/section:rotate-180" />
 									</Button>
 								</CollapsibleTrigger>
 								<CollapsibleContent>
-									<NavGroup {...group} label="" pathname={pathname} switcher={switcher} />
+									<NavGroup {...group} label="" pathname={pathname} />
 								</CollapsibleContent>
 							</Collapsible>
 						);

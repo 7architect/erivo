@@ -1,9 +1,8 @@
 import asyncio
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dishka import AsyncContainer
-from procrastinate import App, PsycopgConnector, RetryStrategy
 from sqlalchemy.engine import make_url
 
 from erivo.core.settings import Settings
@@ -16,6 +15,9 @@ from erivo.domains.outcomes.service import OutcomeService
 from erivo.domains.performance.service import PerformanceService
 from erivo.domains.telemetry.uptime import UptimeService
 
+if TYPE_CHECKING:
+    from procrastinate import App
+
 logger = logging.getLogger(__name__)
 
 
@@ -23,6 +25,8 @@ async def create_jobs(
     container: AsyncContainer,
     periodic: bool,
 ) -> tuple[Any, Any]:
+    from procrastinate import App, PsycopgConnector, RetryStrategy
+
     settings = await container.get(Settings)
     conninfo = (
         make_url(settings.DATABASE_URL)
@@ -83,7 +87,7 @@ async def create_jobs(
     return app, deliver_task
 
 
-def _register_monitors(app: App, container: AsyncContainer, periodic: bool) -> None:
+def _register_monitors(app: "App", container: AsyncContainer, periodic: bool) -> None:
     @app.task(name="monitors.check", queue="maintenance")
     async def monitors(timestamp: int = 0) -> None:
         service = await container.get(UptimeService)

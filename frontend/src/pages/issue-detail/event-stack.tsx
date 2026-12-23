@@ -3,14 +3,12 @@ import { useTranslation } from "react-i18next";
 import { CodeSquareIcon } from "@solar-icons/react/linear/code-square";
 import { useCopy } from "@siberiacancode/reactuse";
 import { HighlightedCode } from "@/components/highlighted-code";
-import { EmptyState } from "@/components/empty-state";
 import { JsonView } from "@/components/json-view";
 import { codeLanguage } from "@/shared/lib/highlighter";
 import { asRecord, records } from "@/shared/lib/records";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/shared/ui/accordion";
 import { Badge } from "@/shared/ui/badge";
 import { Button } from "@/shared/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 
 function text(value: unknown) {
 	return typeof value === "string" && value ? value : undefined;
@@ -67,6 +65,16 @@ export function EventStack({ event }: { event: Record<string, unknown> }) {
 	const sections = exceptions.reverse().map(stackSection);
 	const hidden = sections.reduce((count, section) => count + section.frames.length - section.focus.length, 0);
 	const hasFrames = sections.some(section => section.frames.length);
+	if (!hasFrames) {
+		const log = asRecord(event.logentry);
+		const message = text(event.message) ?? text(log?.formatted) ?? text(log?.message) ?? sections.find(section => section.title)?.title;
+		return (
+			<section className="space-y-2 border-b py-3">
+				{message && <p className="font-medium whitespace-pre-wrap wrap-anywhere">{message}</p>}
+				<p className="text-sm text-muted-foreground">{t("issues.detail.noStack")}</p>
+			</section>
+		);
+	}
 	function copyStack() {
 		copy(sections.map(({ title, frames }) => [title, ...frames.map(frame =>
 			[frame.name, frame.location].filter(Boolean).join(" · "),
@@ -74,20 +82,20 @@ export function EventStack({ event }: { event: Record<string, unknown> }) {
 	}
 
 	return (
-		<Card size="sm" className="min-w-0">
-			<CardHeader className="flex flex-wrap items-center justify-between gap-2">
-				<CardTitle className="flex items-center gap-2"><CodeSquareIcon className="size-4 text-primary" />{t("issues.detail.stackTrace")}</CardTitle>
+		<section className="min-w-0 space-y-3 border-b py-3">
+			<header className="flex flex-wrap items-center justify-between gap-2">
+				<h2 className="flex items-center gap-2 text-base font-semibold tracking-tight"><CodeSquareIcon className="size-4 text-primary" />{t("issues.detail.stackTrace")}</h2>
 				<div className="flex flex-wrap gap-2">
 					{hidden > 0 && <Button size="xs" variant="outline" aria-pressed={showAll} onClick={() => setShowAll(!showAll)}>
 						{t(showAll ? "issues.detail.hideOtherFrames" : "issues.detail.showOtherFrames")} · {hidden}
 					</Button>}
-					{hasFrames && <Button size="xs" variant="outline" onClick={copyStack}>{t(copied ? "common.copied" : "issues.detail.stackCopy")}</Button>}
+					<Button size="xs" variant="outline" onClick={copyStack}>{t(copied ? "common.copied" : "issues.detail.stackCopy")}</Button>
 				</div>
-			</CardHeader>
-			<CardContent className="min-w-0 space-y-4">
+			</header>
+			<div className="min-w-0 space-y-4">
 				{sections.map(({ title, frames, focus, first }, index) => (
 					<section key={index} className="min-w-0 space-y-2">
-						{title && <h3 className="border-l-2 border-destructive pl-2 font-medium wrap-anywhere">{title}</h3>}
+						{title && <h3 className="border-l-2 border-destructive bg-destructive/5 px-3 py-2 font-mono text-[13px] font-medium wrap-anywhere">{title}</h3>}
 						{frames.length > 0 && <Accordion type="multiple" defaultValue={[first.id]} className="rounded-lg border bg-background">
 							{(showAll ? frames : focus).map(frame => (
 								<AccordionItem key={frame.id} value={frame.id} className="min-w-0 px-2 data-open:bg-primary/5 sm:px-3">
@@ -115,8 +123,7 @@ export function EventStack({ event }: { event: Record<string, unknown> }) {
 						</Accordion>}
 					</section>
 				))}
-				{!hasFrames && <EmptyState title={t("issues.detail.noStack")} />}
-			</CardContent>
-		</Card>
+			</div>
+		</section>
 	);
 }

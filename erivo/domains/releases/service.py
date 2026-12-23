@@ -8,6 +8,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 import orjson
+from pydantic import JsonValue
 
 from erivo.api.errors import DomainError, not_found
 from erivo.core.db import Database
@@ -48,7 +49,7 @@ MAX_CHUNK_BYTES = 1024 * 1024
 
 def _debug_id_from_sourcemap(data: bytes) -> str | None:
     try:
-        payload = orjson.loads(data)
+        payload: JsonValue = orjson.loads(data)
     except orjson.JSONDecodeError:
         return None
     if not isinstance(payload, dict):
@@ -86,9 +87,8 @@ def unpack_bundle(data: bytes) -> list[tuple[str, str | None, dict[str, str], by
                 raise ValueError("manifest file missing")
             meta = cast("dict[str, Any]", raw_meta)
             content = archive.read(path)
-            headers = {
-                str(key).lower(): str(value) for key, value in (meta.get("headers") or {}).items()
-            }
+            raw_headers: dict[str, object] = meta.get("headers") or {}
+            headers = {str(key).lower(): str(value) for key, value in raw_headers.items()}
             name = meta.get("url") or path
             debug_id = headers.get("debug-id") or meta.get("debug_id")
             if not debug_id and (name.endswith(".map") or meta.get("type") == "source_map"):

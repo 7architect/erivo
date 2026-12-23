@@ -40,7 +40,7 @@ export function AppShell({
 					data-layout={layout}
 					className={cn(
 						"flex w-full min-w-0 flex-1 flex-col scroll-mt-(--header-height) outline-none",
-						layout !== "explorer" && "gap-5 px-(--gutter) pt-5 pb-10",
+						layout !== "explorer" && "gap-5 px-(--gutter) pt-4 pb-10 sm:pt-6",
 						layout === "page" && "mx-auto max-w-[110rem]",
 						layout === "explorer" && "min-h-0 overflow-clip",
 					)}

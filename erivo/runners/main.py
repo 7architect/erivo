@@ -6,12 +6,7 @@ import logging
 import signal
 import sys
 
-from erivo.core.container import create_container
-from erivo.core.db import Database
 from erivo.core.settings import Settings
-from erivo.domains.identity.repository import IdentityRepository
-from erivo.domains.identity.service import IdentityService
-from erivo.runners.lifecycle import running
 
 
 class JsonFormatter(logging.Formatter):
@@ -33,6 +28,9 @@ def configure_logging() -> None:
 
 
 async def background(settings: Settings) -> None:
+    from erivo.core.container import create_container
+    from erivo.runners.lifecycle import running
+
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for signal_number in (signal.SIGTERM, signal.SIGINT):
@@ -45,6 +43,9 @@ async def background(settings: Settings) -> None:
 async def manage_account(
     settings: Settings, command: str, email: str, password: str, clear_factor: bool
 ) -> None:
+    from erivo.core.container import create_container
+    from erivo.domains.identity.service import IdentityService
+
     container = create_container(settings)
     try:
         service = await container.get(IdentityService)
@@ -59,6 +60,11 @@ async def manage_account(
 
 
 async def create_token(settings: Settings, email: str, name: str, scopes: list[str]) -> None:
+    from erivo.core.container import create_container
+    from erivo.core.db import Database
+    from erivo.domains.identity.repository import IdentityRepository
+    from erivo.domains.identity.service import IdentityService
+
     container = create_container(settings)
     try:
         database = await container.get(Database)

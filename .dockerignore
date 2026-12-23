@@ -24,3 +24,6 @@ deploy
 frontend/.env*
 **/node_modules
 **/.env.*
+
+.agents
+site

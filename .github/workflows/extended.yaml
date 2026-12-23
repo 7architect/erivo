@@ -1,0 +1,47 @@
+name: Extended compatibility
+on:
+  schedule:
+    - cron: "27 3 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  languages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: examples/go/go.mod
+          cache-dependency-path: examples/go/go.sum
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: uv sync --locked
+      - run: go -C examples/go mod download
+      - run: |
+          jar="$RUNNER_TEMP/sentry.jar"
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/io/sentry/sentry/8.69.0/sentry-8.69.0.jar -o "$jar"
+          .venv/bin/python scripts/sdk_languages.py both --java-jar "$jar"
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: docker pull postgres:17-alpine
+      - run: docker pull valkey/valkey:8-alpine
+      - run: .venv/bin/python -u -m scripts.scale_check --events 256 --groups 64 --concurrency 16
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t erivo:smoke .
+      - run: test "$(docker image inspect erivo:smoke --format '{{.Architecture}}')" = arm64
+      - run: deploy/scripts/smoke-lite.sh erivo:smoke
+      - run: deploy/scripts/smoke.sh erivo:smoke

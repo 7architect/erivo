@@ -65,8 +65,6 @@ class _Binding:
 def runtime_config(settings: Settings) -> KubernetesConfig:
     if len(settings.SECRET_KEY.strip()) < 32:
         raise ValueError("AutoFix requires a private SECRET_KEY of at least 32 characters")
-    if not settings.AUTOFIX_GITHUB_APP_ID or not settings.AUTOFIX_GITHUB_PRIVATE_KEY:
-        raise ValueError("Configure the AutoFix GitHub App before enabling scheduling")
     return KubernetesConfig(
         namespace=settings.AUTOFIX_NAMESPACE,
         gateway_url=settings.AUTOFIX_GATEWAY_URL,
@@ -88,7 +86,8 @@ class AutoFixSettingsService:
     def _binding(self, project: Project) -> _Binding | None:
         ids = self._settings.AUTOFIX_GITHUB_BINDINGS.get(project.id)
         repo = configured_repository(project)
-        if (
+        # In split Pro installations only beat holds the GitHub App private key.
+        if (self._settings.lite or self._settings.SERVER_ROLE != "api") and (
             self._settings.AUTOFIX_GITHUB_APP_ID <= 0
             or not self._settings.AUTOFIX_GITHUB_PRIVATE_KEY.strip()
         ):

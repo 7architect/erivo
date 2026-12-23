@@ -10,3 +10,6 @@ data/
 .idea/
 .openidea/
 erivo/static/
+/.agents/skills/*/
+!/.agents/skills/erivo-*/
+/site/

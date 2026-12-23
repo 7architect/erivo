@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshIcon } from "@solar-icons/react/linear/refresh";
 import { EmptyState } from "@/components/empty-state";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
-import { useParams } from "react-router";
+import { Link, useLocation, useParams } from "react-router";
 import {
 	issueApi,
 	issueFilterValuesQuery,
@@ -21,6 +21,9 @@ import { releasesQuery } from "@/entities/release";
 import { meQuery } from "@/entities/session";
 import { CursorPagination } from "@/components/cursor-pagination";
 import { OptionPicker } from "@/components/option-picker";
+import { useIsMobile } from "@/shared/hooks/use-mobile";
+import { CloseCircleIcon } from "@solar-icons/react/linear/close-circle";
+import { FilterIcon } from "@solar-icons/react/linear/filter";
 import { useUrlFilters } from "@/shared/hooks/use-url-filters";
 import { apiClient } from "@/shared/api/client";
 import { ApiError, unwrap } from "@/shared/api/unwrap";
@@ -77,6 +80,11 @@ function IssueList({ org }: { org: string }) {
 	};
 	const [searchRevision, setSearchRevision] = useState(0);
 	const [viewOpen, setViewOpen] = useState(false);
+	const mobile = useIsMobile();
+	const [filtersOpen, setFiltersOpen] = useState(false);
+	const location = useLocation();
+	const results = useRef<HTMLDivElement>(null);
+	const restored = useRef<string | null>(null);
 
 	const list = useQuery(issuesQuery(org, filters, cursor));
 	const { data, isPending, error } = list;
@@ -96,6 +104,15 @@ function IssueList({ org }: { org: string }) {
 	const activeView = views.find((view) => String(view.id) === viewId);
 	const invalid = error instanceof ApiError && error.code === "invalid_query" ? error.message : undefined;
 	const rows = data?.items ?? [];
+	useLayoutEffect(() => {
+		const id = window.history.state?.focusedIssue ?? location.state?.issueId;
+		if (!id || list.isFetching || restored.current === location.key) return;
+		restored.current = location.key;
+		const link = document.getElementById(`issue-link-${id}`);
+		const target = link ?? results.current;
+		target?.focus({ preventScroll: true });
+		target?.scrollIntoView({ block: link ? "center" : "start" });
+	}, [location, list.isFetching]);
 	const platforms = [...new Set([...allProjects.map((project) => project.platform), ...rows.map((row) => row.platform)])]
 		.flatMap((value) => value ? [{ value, label: value }] : []);
 	const applyView = (id: string) => {
@@ -124,115 +141,119 @@ function IssueList({ org }: { org: string }) {
 		setSearchRevision((value) => value + 1);
 		apply({ query: null, project: null, environment: null, period: null, sort: null, view: null });
 	}
+	const sortPicker = (
+		<Select value={sort} onValueChange={(value) => apply({ sort: value, view: null })}>
+			<SelectTrigger aria-label={t("common.sort")} className="w-auto"><SelectValue /></SelectTrigger>
+			<SelectContent>
+				{issueSorts.map((item) => <SelectItem key={item} value={item}>{t(`issues.sort.${item}`)}</SelectItem>)}
+			</SelectContent>
+		</Select>
+	);
 	return (
 		<div className="min-w-0 space-y-3 sm:space-y-4">
 			<PageHeader
 				title={t("issues.title")}
-				actions={
-					<Button variant="outline" onClick={() => setViewOpen(true)}>
-						{t("issues.views.save")}
+				className="items-center [&_[data-slot=page-header-actions]]:min-w-0 [&_[data-slot=page-header-actions]]:max-w-full [&_button]:max-w-full"
+				actions={<>
+					{views.length > 0 && <OptionPicker
+						label={t("issues.views.title")}
+						placeholder={t("issues.views.title")}
+						items={views.map((view) => ({ value: String(view.id), label: `${view.name} · ${t(view.shared ? "dashboards.shared" : "dashboards.personal")}` }))}
+						values={viewId ? [viewId] : []}
+						onChange={([id]) => id ? applyView(id) : apply({ view: null })}
+					/>}
+					{activeView && activeView.user_id === user?.id && (
+						<ConfirmDialog
+							trigger={<Button variant="ghost" size="sm">{t("issues.views.delete")}</Button>}
+							title={t("issues.views.delete")}
+							pending={deleteView.isPending}
+							onConfirm={() => deleteView.mutateAsync(activeView.id)}
+						/>
+					)}
+					<Button variant="outline" onClick={() => setViewOpen(true)}>{t("issues.views.save")}</Button>
+					<Button variant="ghost" size="icon" aria-label={t("common.refresh")} title={t("common.refresh")} disabled={list.isFetching} onClick={() => void list.refetch()}>
+						<RefreshIcon className={list.isFetching ? "motion-safe:animate-spin" : undefined} />
 					</Button>
-				}
+				</>}
 			/>
 			<section aria-label={t("issues.search")} className="space-y-2 [&_button]:max-w-full">
-				<div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_auto] items-center gap-1.5 max-sm:[&>button]:min-w-0 max-sm:[&>button]:gap-1 max-sm:[&>button]:px-1.5 max-sm:[&>button]:text-xs sm:flex sm:flex-wrap sm:gap-2">
-					<OptionPicker
-						label={t("projects.select")}
-						placeholder={t("projects.all")}
-						items={allProjects.map((project) => ({ value: project.slug, label: project.name }))}
-						values={projects}
-						onChange={(project) => apply({ project, environment: null, view: null })}
-						multiple
-					/>
-					<OptionPicker
-						label={t("issues.environment")}
-						placeholder={t("issues.allEnvironments")}
-						items={allEnvironments.map((value) => ({ value, label: value }))}
-						values={environments}
-						onChange={(environment) => apply({ environment, view: null })}
-						multiple
-					/>
-					<PeriodSelect value={period} options={[...statsPeriods, "all"] as const} onValueChange={(period) => apply({ period, view: null })} />
-					<div className="col-span-full ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2 empty:hidden">
-						{views.length > 0 && <OptionPicker
-							label={t("issues.views.title")}
-							placeholder={t("issues.views.title")}
-							items={views.map((view) => ({ value: String(view.id), label: `${view.name} · ${t(view.shared ? "dashboards.shared" : "dashboards.personal")}` }))}
-							values={viewId ? [viewId] : []}
-							onChange={([id]) => id ? applyView(id) : apply({ view: null })}
-						/>}
-						{activeView && activeView.user_id === user?.id && (
-							<ConfirmDialog
-								trigger={<Button variant="ghost" size="sm">{t("issues.views.delete")}</Button>}
-								title={t("issues.views.delete")}
-								pending={deleteView.isPending}
-								onConfirm={() => deleteView.mutateAsync(activeView.id)}
-							/>
-						)}
-					</div>
+				<div className="flex flex-wrap items-center gap-2">
+					{mobile && <Button variant="outline" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>
+						<FilterIcon />{t("issues.inbox.filters")}
+					</Button>}
+					{!mobile || filtersOpen ? <>
+						<OptionPicker
+							label={t("projects.select")}
+							placeholder={t("projects.all")}
+							items={allProjects.map((project) => ({ value: project.slug, label: project.name }))}
+							values={projects}
+							onChange={(project) => apply({ project, environment: null, view: null })}
+							multiple
+						/>
+						<OptionPicker
+							label={t("issues.environment")}
+							placeholder={t("issues.allEnvironments")}
+							items={allEnvironments.map((value) => ({ value, label: value }))}
+							values={environments}
+							onChange={(environment) => apply({ environment, view: null })}
+							multiple
+						/>
+						<PeriodSelect value={period} options={[...statsPeriods, "all"] as const} onValueChange={(period) => apply({ period, view: null })} />
+						{mobile && sortPicker}
+					</> : <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+						{[...projects, ...environments, t(`periods.${period}`), t(`issues.sort.${sort}`)].join(" · ")}
+					</span>}
+					{query === defaultQuery && <Button variant="secondary" size="sm" onClick={() => apply({ query: "", view: null })}>
+						{t("issues.status.unresolved")} <CloseCircleIcon />
+					</Button>}
+					{!query && <span className="text-sm text-muted-foreground">{t("issues.allStatuses")}</span>}
+					{(!quiet || sort !== "date" || viewId || cursor) && <Button variant="ghost" size="sm" className="ml-auto text-muted-foreground" onClick={reset}>{t("common.resetFilters")}</Button>}
 				</div>
-				<IssueSearch
-					revision={searchRevision}
-					org={org}
-					projects={projects}
-					query={query}
-					isPreset={presets.some((preset) => preset.query === query)}
-					onApply={(next) => apply({ query: next, view: null })}
-					invalid={invalid}
-					tags={tags}
-					assignees={[...teamOptions, ...members.map((member) => ({ value: String(member.id), label: member.email }))]}
-					releases={releases.map((release) => ({ value: release.version, label: release.version }))}
-					platforms={platforms}
-				/>
-				<div className="flex flex-wrap items-center gap-1">
-					{presets.map((preset) => (
-						<Button key={preset.query} type="button" variant={query === preset.query ? "secondary" : "ghost"} size="sm" aria-pressed={query === preset.query} onClick={() => {
-							setSearchRevision((value) => value + 1);
-							apply({ query: preset.query, view: null });
-						}}>
-							{t(preset.label)}
-						</Button>
-					))}
-					<Button type="button" variant="ghost" size="sm" className="ml-auto text-muted-foreground" onClick={reset}>{t("common.resetFilters")}</Button>
+				<div className="flex items-start gap-2">
+					<IssueSearch
+						revision={searchRevision}
+						org={org}
+						projects={projects}
+						query={query}
+						presets={presets.map(({ query, label }) => ({ value: query, label: t(label) }))}
+						onApply={(next) => apply({ query: next, view: null })}
+						invalid={invalid}
+						tags={tags}
+						assignees={[...teamOptions, ...members.map((member) => ({ value: String(member.id), label: member.email }))]}
+						releases={releases.map((release) => ({ value: release.version, label: release.version }))}
+						platforms={platforms}
+					/>
+					{!mobile && sortPicker}
 				</div>
 			</section>
-			<div className="flex flex-wrap items-center gap-2">
-				<h2 className="mr-auto text-sm font-semibold">{t("issues.results")}</h2>
+			<div role="region" aria-label={t("issues.results")} ref={results} tabIndex={-1} className="scroll-mt-24 focus-visible:ring-2 focus-visible:ring-ring">
 				<span className="sr-only" role="status">{list.isFetching ? t("common.loading") : data && t("common.pageRows", { count: rows.length })}</span>
-				<Button variant="ghost" size="icon" aria-label={t("common.refresh")} title={t("common.refresh")} disabled={list.isFetching} onClick={() => void list.refetch()}>
-					<RefreshIcon className={list.isFetching ? "motion-safe:animate-spin" : undefined} />
-				</Button>
-				<Select value={sort} onValueChange={(value) => apply({ sort: value, view: null })}>
-					<SelectTrigger aria-label={t("common.sort")} className="w-auto"><SelectValue /></SelectTrigger>
-					<SelectContent>
-						{issueSorts.map((item) => <SelectItem key={item} value={item}>{t(`issues.sort.${item}`)}</SelectItem>)}
-					</SelectContent>
-				</Select>
+				{!invalid && (!isPending && !error && !rows.length ? (
+					<EmptyState
+						title={cursor ? t("issues.empty") : allTime ? t("issues.emptyTitle") : quiet ? t("issues.inbox.quiet") : t("issues.empty")}
+						description={cursor || quiet ? undefined : allTime ? t("issues.emptyDescription") : t("issues.inbox.noMatches")}
+						action={cursor ? (
+							<Button variant="outline" onClick={() => apply({})}>{t("issues.inbox.firstPage")}</Button>
+						) : allTime ? (
+							<Button asChild variant="outline"><Link to={`/o/${org}/projects`}>{t("nav.projects")}</Link></Button>
+						) : (
+							<Button variant="outline" onClick={() => apply({ query: "", project: null, environment: null, period: "all", view: null })}>{t("issues.inbox.showAll")}</Button>
+						)}
+					/>
+				) : (
+					<IssueTable
+						key={params.toString()}
+						org={org}
+						rows={rows}
+						members={members}
+						teams={teamOptions}
+						userId={user?.id}
+						isLoading={isPending}
+						error={error}
+						onRetry={() => void list.refetch()}
+					/>
+				))}
 			</div>
-
-			{!invalid && (!isPending && !error && !rows.length ? (
-				<EmptyState
-					title={cursor ? t("issues.empty") : allTime ? t("issues.emptyTitle") : quiet ? t("issues.inbox.quiet") : t("issues.empty")}
-					description={cursor || quiet ? undefined : allTime ? t("issues.emptyDescription") : t("issues.inbox.noMatches")}
-					action={cursor ? (
-						<Button variant="outline" onClick={() => apply({})}>{t("issues.inbox.firstPage")}</Button>
-					) : !allTime && (
-						<Button variant="outline" onClick={() => apply({ query: "", project: null, environment: null, period: "all", view: null })}>{t("issues.inbox.showAll")}</Button>
-					)}
-				/>
-			) : (
-				<IssueTable
-					key={params.toString()}
-					org={org}
-					rows={rows}
-					members={members}
-					teams={teamOptions}
-					userId={user?.id}
-					isLoading={isPending}
-					error={error}
-					onRetry={() => void list.refetch()}
-				/>
-			))}
 			<CursorPagination previous={data?.previous} next={data?.next} count={data?.items.length} href={cursorHref} />
 			<SaveViewDialog
 				open={viewOpen}

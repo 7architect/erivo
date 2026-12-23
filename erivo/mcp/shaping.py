@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, TypeGuard
 
 import orjson
 
@@ -6,6 +6,20 @@ MAX_TOOL_BYTES = 256 * 1024
 MAX_FRAMES = 30
 MAX_BREADCRUMBS = 50
 MAX_SPANS = 200
+
+
+def _object(value: object) -> TypeGuard[dict[str, Any]]:
+    return isinstance(value, dict)
+
+
+def _array(value: object) -> TypeGuard[list[object]]:
+    return isinstance(value, list)
+
+
+def _records(value: object) -> list[dict[str, Any]]:
+    if not _array(value):
+        return []
+    return [row for row in value if _object(row)]
 
 
 def compact_event(event: dict[str, Any]) -> dict[str, Any]:
@@ -31,14 +45,14 @@ def compact_event(event: dict[str, Any]) -> dict[str, Any]:
     }
 
     exception = event.get("exception")
-    if isinstance(exception, dict):
+    if _object(exception):
         result["exception"] = {
-            "values": [_compact_exception(value) for value in exception.get("values", [])]
+            "values": [_compact_exception(value) for value in _records(exception.get("values"))]
         }
 
     breadcrumbs = event.get("breadcrumbs")
-    if isinstance(breadcrumbs, dict):
-        values = breadcrumbs.get("values") or []
+    if _object(breadcrumbs):
+        values = _records(breadcrumbs.get("values"))
         result["breadcrumbs"] = [
             {
                 key: item[key]
@@ -49,11 +63,12 @@ def compact_event(event: dict[str, Any]) -> dict[str, Any]:
         ]
 
     tags = event.get("tags")
-    if isinstance(tags, dict):
+    if _object(tags):
         result["tags"] = tags
 
-    trace = (event.get("contexts") or {}).get("trace")
-    if isinstance(trace, dict):
+    contexts = event.get("contexts")
+    trace = contexts.get("trace") if _object(contexts) else None
+    if _object(trace):
         result["trace"] = {
             key: trace[key]
             for key in ("trace_id", "span_id", "parent_span_id", "op", "status")
@@ -61,13 +76,13 @@ def compact_event(event: dict[str, Any]) -> dict[str, Any]:
         }
 
     request = event.get("request")
-    if isinstance(request, dict):
+    if _object(request):
         result["request"] = {
             key: request[key] for key in ("url", "method", "status_code") if key in request
         }
 
     user = event.get("user")
-    if isinstance(user, dict):
+    if _object(user):
         result["user"] = {key: user[key] for key in ("id",) if key in user}
 
     return fit(result)
@@ -76,8 +91,8 @@ def compact_event(event: dict[str, Any]) -> dict[str, Any]:
 def _compact_exception(value: dict[str, Any]) -> dict[str, Any]:
     result = {key: value[key] for key in ("type", "value", "module", "mechanism") if key in value}
     stacktrace = value.get("stacktrace")
-    if isinstance(stacktrace, dict):
-        frames = stacktrace.get("frames") or []
+    if _object(stacktrace):
+        frames = _records(stacktrace.get("frames"))
         result["stacktrace"] = {
             "frames": [
                 {
@@ -122,7 +137,7 @@ def compact_transaction(transaction: dict[str, Any]) -> dict[str, Any]:
         if key in transaction
     }
     spans = transaction.get("spans")
-    if isinstance(spans, list):
+    if _array(spans):
         result["spans"] = [
             {
                 key: span[key]
@@ -138,7 +153,7 @@ def compact_transaction(transaction: dict[str, Any]) -> dict[str, Any]:
                 )
                 if key in span
             }
-            for span in spans[:MAX_SPANS]
+            for span in _records(spans[:MAX_SPANS])
         ]
         result["span_count"] = len(spans)
     return fit(result)
@@ -156,27 +171,31 @@ def fit(payload: dict[str, Any]) -> dict[str, Any]:
     if len(orjson.dumps(payload)) <= MAX_TOOL_BYTES:
         return payload
 
-    payload = dict(payload)
+    payload = {**payload, "truncated": True}
+    if "recent_events" in payload:
+        payload["recent_events"] = []
+        if len(orjson.dumps(payload)) > MAX_TOOL_BYTES:
+            payload["latest_event"] = None
     if "breadcrumbs" in payload:
         payload["breadcrumbs"] = payload["breadcrumbs"][-10:]
     if "events" in payload:
         payload["events"] = payload["events"][:2]
-    for value in (payload.get("exception") or {}).get("values", []):
+    for value in _records(payload.get("exception", {}).get("values")):
         stacktrace = value.get("stacktrace")
-        if isinstance(stacktrace, dict):
-            stacktrace["frames"] = (stacktrace.get("frames") or [])[-10:]
+        if _object(stacktrace):
+            stacktrace["frames"] = _records(stacktrace.get("frames"))[-10:]
     if "spans" in payload:
         payload["spans"] = payload["spans"][:50]
     if len(orjson.dumps(payload)) <= MAX_TOOL_BYTES:
-        payload["truncated"] = True
         return payload
 
+    summary = payload.get("issue") or payload
     return {
         "truncated": True,
         "reason": "response exceeded MCP size limit",
         "summary": {
-            key: payload[key]
+            key: str(summary[key])[:1024]
             for key in ("eventID", "id", "title", "message", "level", "timestamp")
-            if key in payload
+            if isinstance(summary.get(key), (int, float, str))
         },
     }
