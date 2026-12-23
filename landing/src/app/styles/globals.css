@@ -10,51 +10,15 @@
   --color-info: #008cff; --color-success: #3ddc97; --color-warning: #f5b942; --color-error: #ff6b6b;
   --radius-selector: 999px; --radius-field: 12px; --radius-box: 12px; --border: 1px;
 }
-:root { --ease: cubic-bezier(.22,1,.36,1); }
-html { scroll-behavior: smooth; scroll-padding-top: 96px; font-family: "Geist","Inter",system-ui,sans-serif; }
-body { background: #030303; color: #a0a8ba; font-size: 15px; line-height: 1.6; }
-:focus-visible { outline: 2px solid #65dcff; outline-offset: 2px; }
-.h-hero { font-size: clamp(2.25rem, 6vw, 4rem); line-height: 1.05; letter-spacing: -.055em; font-weight: 400; }
-.h-sec  { font-size: clamp(2rem, 4.4vw, 3rem); line-height: 1.1; letter-spacing: -.045em; font-weight: 400; }
-.metal { background: linear-gradient(180deg,#fff 0%,#a8b5d2 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.glass { background: rgba(12,24,48,.45); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,.14); }
-.hero { position: relative; overflow: hidden; background: radial-gradient(ellipse at 50% 30%, #103a80 0%, #071326 40%, #030303 85%); }
-.hero::before { content:""; position:absolute; inset:0; opacity:.6; animation: tw 9s ease-in-out infinite alternate;
-  background-image: radial-gradient(1px 1px at 12% 18%,#8dbaff,transparent),radial-gradient(1.5px 1.5px at 28% 62%,#8dbaff,transparent),radial-gradient(1px 1px at 41% 12%,#fff,transparent),radial-gradient(2px 2px at 63% 24%,#8dbaff,transparent),radial-gradient(1px 1px at 77% 55%,#fff,transparent),radial-gradient(1.5px 1.5px at 88% 14%,#8dbaff,transparent),radial-gradient(1px 1px at 8% 80%,#8dbaff,transparent),radial-gradient(1px 1px at 93% 72%,#fff,transparent),radial-gradient(1.5px 1.5px at 52% 8%,#8dbaff,transparent); }
-.beam { position:absolute; left:50%; top:0; bottom:0; width:2px; transform:translateX(-50%); animation: pulse 8s ease-in-out infinite;
-  background: linear-gradient(180deg,transparent,#c0f4ff 55%,#008cff); box-shadow: 0 0 24px 6px rgba(0,140,255,.55), 0 0 140px 50px rgba(7,104,255,.28); }
-.flare { position:absolute; left:50%; bottom:6%; width:min(70%,820px); height:2px; transform:translateX(-50%); background: radial-gradient(ellipse,#c0f4ff,transparent 70%); filter: blur(1px); opacity:.7; }
-.hero::after { content:""; position:absolute; inset:auto 0 0 0; height:220px; background: linear-gradient(180deg,transparent,#030303); pointer-events:none; }
-@keyframes pulse { 50% { opacity:.65 } } @keyframes tw { to { opacity:.3 } }
-.shot { border-radius: 20px; border: 1px solid rgba(120,170,255,.3); background:#060a12; box-shadow: 0 -12px 70px rgba(0,100,255,.22), 0 30px 80px rgba(0,0,0,.8);
-  -webkit-mask-image: linear-gradient(to bottom,#000 0,#000 55%,transparent 100%); mask-image: linear-gradient(to bottom,#000 0,#000 55%,transparent 100%); }
-.btn-glow { background: linear-gradient(180deg,#4788ff,#1251eb); border: 1px solid rgba(150,200,255,.35); color:#fff; box-shadow: 0 0 24px rgba(0,104,255,.35), inset 0 1px 2px rgba(255,255,255,.25); transition: all 250ms var(--ease); }
-.btn-glow:hover { transform: translateY(-1px); filter: brightness(1.15); box-shadow: 0 0 30px rgba(0,104,255,.45); }
-.bento { position:relative; overflow:hidden; background:#050505; border:1px solid rgba(255,255,255,.07); border-radius:12px; padding:24px; transition: border-color 250ms var(--ease), box-shadow 250ms var(--ease); }
-.bento:hover { border-color: rgba(100,160,255,.35); box-shadow: 0 0 32px rgba(0,104,255,.12); }
-.bento::after { content:""; position:absolute; inset:auto 0 0 0; height:50%; pointer-events:none; background: linear-gradient(0deg,rgba(0,104,255,.35),transparent 80%); }
-.bento img.ui { border-radius:10px 10px 0 0; border:1px solid rgba(120,170,255,.25); border-bottom:0; object-fit:cover; object-position:top left; width:100%; }
-.logo { height:26px; width:auto; filter: brightness(0) invert(1); opacity:.45; transition: opacity 250ms; } .logo:hover { opacity:.9; }
-.lg { filter: brightness(0) invert(1); opacity:.7; height:20px; width:20px; }
-@media (prefers-reduced-motion: reduce) { .hero::before,.beam { animation:none } html { scroll-behavior:auto } * { transition:none !important } }
-@keyframes up{from{opacity:0;transform:translateY(20px)}}
-@keyframes float{50%{transform:translateY(-8px)}}
-@keyframes mq{to{transform:translateX(-50%)}}
-@keyframes dash{to{stroke-dashoffset:-24}}
-@keyframes row{from{opacity:0;transform:translateY(-8px)}}
-.st{animation:up .9s var(--ease) both;animation-delay:calc(var(--i)*120ms)}
-html.js .rv{opacity:0;transform:translateY(24px);transition:opacity .7s var(--ease),transform .7s var(--ease)}
-html.js .rv.in{opacity:1;transform:none}
-header.s{background:rgba(3,3,3,.6);backdrop-filter:blur(12px);border-bottom:1px solid rgba(255,255,255,.06)}
-.tilt{transition:transform .4s var(--ease);transform-style:preserve-3d;will-change:transform}
-.chip{position:absolute;z-index:20;text-align:left;border-radius:14px;padding:12px 14px;font-size:12px;background:rgba(12,24,48,.62);backdrop-filter:blur(16px);border:1px solid rgba(180,210,255,.18);box-shadow:0 24px 60px rgba(0,0,0,.6),0 0 40px rgba(0,104,255,.18),inset 0 1px 0 rgba(255,255,255,.1);animation:float 7s ease-in-out infinite}
-.marq-wrap{-webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
-.marq{animation:mq 38s linear infinite}.marq-wrap:hover .marq{animation-play-state:paused}.marq li{margin-right:3rem}
-.bento::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .3s;background:radial-gradient(420px circle at var(--mx,50%) var(--my,0%),rgba(40,117,255,.16),transparent 60%)}
-.bento:hover::before{opacity:1}
-.flow{stroke-dasharray:4 8;animation:dash 1s linear infinite}
-.bar{transform-origin:left;transform:scaleX(0);transition:transform 1.2s var(--ease)}.in .bar{transform:scaleX(1)}
-.draw{stroke-dasharray:1;stroke-dashoffset:1}.in .draw{stroke-dashoffset:0;transition:stroke-dashoffset 2.2s var(--ease)}
-.fadein{opacity:0;transition:opacity .8s 1.6s}.in .fadein{opacity:1}
-.live-row{animation:row .5s var(--ease)}
-@media (prefers-reduced-motion:reduce){.st,.chip,.marq,.flow,.live-row{animation:none}html.js .rv{opacity:1;transform:none}.bar{transform:none}.draw{stroke-dashoffset:0}.fadein{opacity:1}}
+
+html {
+  scroll-padding-top: 84px;
+  font-family: "Geist", "Inter", system-ui, sans-serif;
+  background: #0a0c10;
+}
+
+body { color: #b7bfcc; line-height: 1.6; }
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  html { scroll-behavior: smooth; }
+}

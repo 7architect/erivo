@@ -1,29 +1,37 @@
 # Configuration
 
-Keep settings in a private `.env` next to your Compose file. Verify that every changed variable is passed to the intended service in the [Compose definition](https://github.com/yaroslavlky/erivo/blob/main/compose.yaml).
+For Pro, edit the private `.env` beside `compose.yaml`. Check the [service environment](https://github.com/yaroslavlky/erivo/blob/main/compose.yaml) before adding a setting. Compose forwards only the variables defined for each service. Recreate affected containers and run the [deployment checks](production.md).
 
-## Access and credentials
+## Server and access
 
-| Key | Purpose |
-|---|---|
-| `PUBLIC_URL` | Public HTTPS origin for DSNs. Use a dedicated hostname. |
-| `FRONTEND_ORIGINS` | JSON list of trusted management UI origins. |
-| `SECRET_KEY` | Encryption key. Preserve it when restoring channel credentials. |
-| `METRICS_TOKEN` | Bearer token for the Prometheus scraper. |
-| `EMAIL_URL` | SMTP connection URL. Test delivery and restrict relay permissions. |
+| Setting | What to set |
+| --- | --- |
+| `PUBLIC_URL` | External origin used in links and DSNs, such as `https://errors.example.org`. Production requires HTTPS and no path prefix. |
+| `SECRET_KEY` | Keep the generated encryption key stable and back it up with the database. Losing it can make stored credentials unreadable. |
+| `FRONTEND_ORIGINS` | JSON list of trusted browser UI origins. Avoid wildcards. |
+| `EMAIL_URL` | SMTP connection for invitations and password resets. Test with a mailbox you control. |
+| `METRICS_TOKEN` | Private bearer token for `/metrics`. Store it separately from project DSNs. |
 
-Keep `ENABLE_USER_REGISTRATION`, `ENABLE_DOCS` and `ALLOW_PRIVATE_WEBHOOKS` disabled on public servers. Limit outbound traffic and mask personal data at the SDK before transmission.
+Keep `ENABLE_USER_REGISTRATION`, `ENABLE_DOCS` and `ALLOW_PRIVATE_WEBHOOKS` disabled on a public server. Review outbound access before enabling integrations.
 
-## Throughput and retention
+## Retention and volume
 
-- `INGEST_MAX_ENVELOPE_BYTES` caps request size. Align proxy limits with your largest legitimate attachment.
-- `INGEST_BUFFER_HIGH_WATERMARK` controls queue pressure. Measure worker lag before increasing it.
-- `STORE_PER_ISSUE_HOURLY` limits full payloads per issue each hour. Counts can exceed available payloads.
-- `EVENT_RETENTION_DAYS` and `ISSUE_RETENTION_DAYS` govern cleanup. Validate deletion on a test project before shortening either window.
-- Use `REPLAY_RETENTION_DAYS` and `PROFILE_RETENTION_DAYS` to shorten retention for recordings and profiles. Both settings are optional and cannot extend project retention.
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `EVENT_RETENTION_DAYS` | 90 | Default event lifetime, subject to project settings |
+| `ISSUE_RETENTION_DAYS` | 180 | Retention for inactive issues |
+| `STORE_PER_ISSUE_HOURLY` | 25 | Full event examples stored per issue per hour. Occurrence counts can keep growing. |
+| `REPLAY_RETENTION_DAYS`, `PROFILE_RETENTION_DAYS` | Unset | Optional shorter lifetimes, in whole days, capped by event retention |
+
+!!! warning "Shorter retention affects existing data"
+    The next cleanup can remove older data. Test your restore process before reducing retention.
+
+## Request sizes
+
+The default Compose limits are 20 MiB per envelope, 1 MiB per event and 20 MiB per attachment. Check `INGEST_MAX_ENVELOPE_BYTES`, `INGEST_MAX_EVENT_BYTES` and `INGEST_MAX_ATTACHMENT_BYTES` together. A 20 MiB attachment plus envelope headers can exceed the envelope limit. A reverse proxy may impose a smaller cap.
 
 ## File storage
 
-Use a persistent volume for local files. For S3, set `FILE_STORAGE=s3`, `S3_BUCKET`, `S3_ENDPOINT` and dedicated access credentials. Test uploads, retrieval, lifecycle and restore before switching. Changing the backend does not migrate existing files.
+For local storage, keep the mounted volume. For S3 configure `FILE_STORAGE=s3`, `S3_BUCKET`, `S3_ENDPOINT`, `S3_ACCESS_KEY` and `S3_SECRET_KEY`. Changing the setting leaves existing files in their old location. Plan a separate transfer, verify reads and writes, and include a synchronized bucket snapshot in recovery drills.
 
-See [all runtime settings](https://github.com/yaroslavlky/erivo/blob/main/erivo/core/settings.py).
+[Full settings reference](https://github.com/yaroslavlky/erivo/blob/main/erivo/core/settings.py)

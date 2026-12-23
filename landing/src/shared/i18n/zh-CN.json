@@ -46,7 +46,7 @@
   "flowStorage": "存储",
   "flowApi": "MCP 工具",
   "quickstartTitle": "发送第一个错误",
-  "quickstartBody": "打开 localhost:8000，创建管理员账户，然后使用 DSN 连接项目。",
+  "quickstartBody": "运行 Docker 命令，打开 localhost:8000，创建账户和项目。将示例中的 DSN 替换为项目的 DSN，运行代码，然后在错误列表中查找“Hello Erivo”。",
   "editionsTitle": "选择部署方式",
   "editionStorage": "数据库",
   "editionQueue": "队列",
@@ -61,13 +61,10 @@
   "faqPrice": "费用是多少？",
   "faqPriceAnswer": "你只需要承担自己的基础设施费用。Erivo 不按事件或用户收费。",
   "footer": "自托管错误跟踪",
-  "overviewAlt": "项目概览",
+  "overviewAlt": "概览",
   "title": "在自己的服务器上跟踪错误",
   "description": "将 Sentry SDK 连接到 Erivo。从异常报告追查到具体代码行，在同一个界面查看链路和日志。",
-  "traceAlt": "追踪请求",
-  "replayAlt": "会话回放和性能剖析",
-  "stackAlt": "查看源代码",
-  "flamegraphAlt": "会话回放和性能剖析",
-  "searchAlt": "查找反复出现的问题",
-  "dashboardsAlt": "构建仪表板"
+  "traceAlt": "请求追踪",
+  "stackAlt": "调用栈",
+  "searchAlt": "错误列表"
 }

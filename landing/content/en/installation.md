@@ -1,39 +1,36 @@
-# Installation options
+# Choose an installation
 
-Choose the deployment based on how much interruption and event loss your application can tolerate.
+| Goal | Start with | What persists |
+| --- | --- | --- |
+| Try a real SDK locally | [Lite](#lite) | SQLite, files and the encryption key in one Docker volume |
+| Run a shared service | [Pro](production.md) | PostgreSQL, Valkey and file storage |
+| Plan for losing a host | [Multi-node guide](https://github.com/yaroslavlky/erivo/tree/main/deploy/ha) | Depends on your database, queue and storage failover |
 
 ## Lite
 
-One application process runs the web API, background jobs and queue. SQLite and files share a local volume. Use the [quick start](../) for local evaluation. For synthetic test data on a private host, use a separate checkout with a fresh volume and the demo profile.
+Follow [Your first error](index.md) for a new instance. Lite runs the API, worker and scheduler in one process. A restart can discard events still in its memory queue.
+
+If you already created the container, check its state and start it again if stopped.
 
 ```bash
-docker compose -f compose.lite.yaml --profile demo up -d --build
+docker ps -a --filter name=erivo
+docker start erivo
+docker logs --tail 50 erivo
 ```
 
-Demo credentials are public. Keep this environment isolated. Never copy a demo database into production.
+For port 9000, use `-p 127.0.0.1:9000:8000` and add `-e PUBLIC_URL=http://localhost:9000` before the image name in the original command. Update the DSN in each sender. Localhost inside a container refers to that container.
 
-## Keep your data
+### Keep your data during an update
 
-The one-command installation stores the database, attachments and a random encryption key in the erivo-data volume. To change port, replace the first 8000 with 9000 and add `-e PUBLIC_URL=http://localhost:9000` before the image name. For a remote machine, use an SSH tunnel to reach localhost. Use Pro for public deployments.
+1. Stop senders and wait until recent events are visible. Record the current image digest.
+2. Stop Erivo and snapshot the whole `erivo-data` volume, including `.secret-key`. Keep a separate copy of the key if you set `SECRET_KEY` yourself.
+3. Recreate the container with your chosen image version and the same volume and environment.
+4. Sign in, open a saved issue and send another event. If verification fails, restore the previous volume snapshot and image together.
 
-## Update Lite
-
-Wait for the queue to drain. Stop the container and back up the entire volume including the hidden .secret-key file. Treat this backup as a secret. Record the previous image digest for rollback. Run these commands, then repeat the quick start with the same volume.
-
-```bash
-docker stop erivo
-docker pull ghcr.io/yaroslavlky/erivo:latest
-docker rm erivo
-```
-
-Verify login and a saved issue. To roll back, restore the previous volume snapshot and image together. Never remove the volume to troubleshoot a failed login. Existing Compose deployments should keep their original configuration and SECRET_KEY. The image switches to standalone mode only when DATABASE_URL is absent.
+The standalone image selects Lite when `DATABASE_URL` is absent. Keep the original URL and key for existing Compose installations.
 
 ## Pro
 
-The Pro stack runs PostgreSQL 17 and Valkey 8 alongside API, worker and scheduler containers. The migration job must succeed before the roles start. [Install a versioned deployment](../production/) for public use.
+Follow the [production deployment](production.md). The default stack uses PostgreSQL 17 and Valkey 8. Separate API, worker and scheduler containers start after migrations succeed. Plan for database, queue and file backups together.
 
-The ingest API validates an envelope and acknowledges its queue write. Workers clean, group and persist events. The scheduler runs maintenance. Alert jobs and background processing can lag behind a healthy API.
-
-## Analytics
-
-Start with PostgreSQL. The optional `compose.analytics.yaml` overlay uses an image with pg_duckdb. Benchmark representative queries in staging, including memory and disk usage. Check extension compatibility before changing images on a database with existing data.
+Start with PostgreSQL for analytics. Test the optional `compose.analytics.yaml` overlay with representative queries and a separate database. Check extension compatibility, disk use and memory before switching images.

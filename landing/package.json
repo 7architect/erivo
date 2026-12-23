@@ -4,7 +4,10 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "docs": "uv run --script build_docs.py",
+    "predev": "npm run docs",
     "dev": "rsbuild dev",
+    "prebuild": "npm run docs",
     "build": "tsc --noEmit && rsbuild build",
     "preview": "rsbuild preview",
     "typecheck": "tsc --noEmit"
@@ -23,8 +26,6 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "daisyui": "5.8.3",
-    "highlight.js": "^11.12.0",
-    "marked": "^18.4.1",
     "postcss": "^8.5.34",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3"

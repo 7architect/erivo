@@ -11,7 +11,7 @@ export function SiteHeader() {
     { href: "#quickstart", label: t("quickstartNav") },
     { href: "#editions", label: "Lite & Pro" },
     { href: guides + "docs/", label: t("docs") },
-    { href: guides + "benchmarks/", label: t("performanceNav") },
+    { href: guides + "docs/benchmarks/", label: t("performanceNav") },
   ];
 
   function closeMenu() {
@@ -19,7 +19,7 @@ export function SiteHeader() {
   }
 
   return (
-    <header className="site-header glass">
+    <header className="site-header">
       <a className="site-header-brand" href="#top" aria-label="Erivo">
         <img src={`${assets}img/logo.svg`} alt="" />
       </a>
@@ -46,8 +46,8 @@ export function SiteHeader() {
             ))}
           </div>
         </details>
-        <a className="btn btn-sm rounded-full btn-glow" href={repo} aria-label="GitHub">
-          <img className="lg !h-4 !w-4 !opacity-100" src={`${assets}logos/github.svg`} alt="" />
+        <a className="btn btn-sm btn-outline" href={repo} aria-label="GitHub">
+          <img className="size-4 brightness-0 invert" src={`${assets}logos/github.svg`} alt="" />
           <span className="site-header-github-label">GitHub</span>
         </a>
         <details

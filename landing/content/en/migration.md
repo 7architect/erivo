@@ -1,17 +1,33 @@
 # Move from Sentry
 
-## Plan a pilot
+Start with one staging application. Keep the old DSN and source account available until you verify new events, alerts and access in Erivo.
 
-From the repository root, run `uv sync --locked`. Supply SENTRY_AUTH_TOKEN for read access to the source organization and ERIVO_TOKEN for the destination via your secret manager. Pre-create the destination organization when using a scoped project token. The slugs must match. Review existing projects with the same slugs. They will be reused.
+## What moves
 
-## Transfer metadata
+| Data | Action |
+| --- | --- |
+| Organization and projects | The script creates missing entries and leaves existing slugs in place. Review skipped or conflicting names. |
+| Release metadata | Add `--releases` to include eligible releases. Upload build artifacts separately. |
+| Issues, event summaries and comments | Optional local JSONL export. Erivo does not import historical issues. |
+| Membership, permissions, alerts and integrations | Recreate and test manually. |
 
-Run the preview below. Use `--source https://sentry.example.org` for self-hosted Sentry. Replace `--dry-run` with `--apply` after reviewing the plan. To export available issue summaries, notes and event summaries locally, add `--archive history.jsonl`. Even a preview writes this optional file. Protect it as personal data and verify the final complete marker. Historical events are not replayed. Recreate team access, ownership, rules and artifacts separately.
+## Preview changes
 
-## Cut over
-
-Change the DSN in staging first. Verify stack traces, release, environment and notification delivery. Roll out one service at a time. Keep Sentry available during the observation period. To roll back, restore its DSN and CI destination, then redeploy.
+From the repository root, with the project Python dependencies installed, provide `SENTRY_AUTH_TOKEN` for the source and `ERIVO_TOKEN` for the destination through a secret store. Use separate origins. Replace `shop` and the target URL. For self-hosted Sentry, add `--source https://sentry.example.org`.
 
 ```bash
-uv run python -m scripts.migrate_from_sentry --target https://errors.example.org --org shop --releases --dry-run
+python scripts/migrate_from_sentry.py --org shop \
+  --target https://errors.example.org --dry-run
 ```
+
+Read every operation. Use `--apply` instead of `--dry-run` only after reviewing the destination organization and existing slugs.
+
+!!! warning "An archive writes local data even in preview mode"
+    `--archive history.jsonl` creates a new file containing potentially sensitive records. Keep it private. Verify that the last record is `{"complete": true}`. An interrupted export needs a new filename.
+
+## Cut over gradually
+
+1. Configure a new Erivo DSN in staging. Rebuild the application if the DSN is embedded in the bundle.
+2. [Send an exception](platforms.md), verify the source location, and test the alert route.
+3. Switch one production service. Compare delivery, grouping and error volume before moving the rest.
+4. To roll back, restore the previous DSN and redeploy. Events already delivered to Erivo remain there.

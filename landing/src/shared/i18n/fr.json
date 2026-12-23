@@ -46,7 +46,7 @@
   "flowStorage": "Stockage",
   "flowApi": "Outils MCP",
   "quickstartTitle": "Envoyez votre première erreur",
-  "quickstartBody": "Ouvrez localhost:8000, créez un compte administrateur et connectez un projet avec son DSN.",
+  "quickstartBody": "Lancez la commande Docker et ouvrez localhost:8000. Créez un compte et un projet. Remplacez le DSN de l’exemple par celui du projet, exécutez le code et recherchez « Hello Erivo » dans les erreurs.",
   "editionsTitle": "Choisissez un déploiement",
   "editionStorage": "Base de données",
   "editionQueue": "File d’attente",
@@ -61,13 +61,10 @@
   "faqPrice": "Quel est le coût ?",
   "faqPriceAnswer": "Vous payez votre infrastructure. Erivo ne facture ni les événements ni les utilisateurs.",
   "footer": "Suivi des erreurs auto-hébergé",
-  "overviewAlt": "Vue du projet",
+  "overviewAlt": "Vue d’ensemble",
   "title": "Suivez les erreurs sur votre serveur",
   "description": "Connectez votre SDK Sentry à Erivo. Remontez de l’exception à la ligne de code avec les traces et les journaux associés.",
-  "traceAlt": "Suivez une requête",
-  "replayAlt": "Relecture et profils",
-  "stackAlt": "Consultez le code source",
-  "flamegraphAlt": "Relecture et profils",
-  "searchAlt": "Repérez les erreurs récurrentes",
-  "dashboardsAlt": "Créez un tableau de bord"
+  "traceAlt": "Trace",
+  "stackAlt": "Pile d’appels",
+  "searchAlt": "Erreurs"
 }

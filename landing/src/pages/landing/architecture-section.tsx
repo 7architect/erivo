@@ -14,14 +14,14 @@ const flowNodes = [
 export function ArchitectureSection() {
   const { assets, t } = useLanding();
   return (
-    <section id="how" className="mx-auto max-w-[1200px] px-5 md:px-8 py-20">
-      <h2 className="h-sec metal text-center">{t("architectureTitle")}</h2>
+    <section id="how" className="content-section">
+      <h2 className="h-sec">{t("architectureTitle")} · Pro</h2>
       <ol className="flow-list mt-10">
         {flowNodes.map(node => (
           <li key={node.caption} className="flow-node">
             <div className="flow-box">
               <img src={assets + node.icon} alt={node.icon.split("/")[1].split(".")[0].replace("-color", "").replace("icon","Erivo")}
-                className={"monochrome" in node ? "flow-logo-light" : undefined} />
+                width={node.width} className={"monochrome" in node ? "flow-logo-light" : undefined} />
             </div>
             <span className="flow-caption">{t(node.caption)}</span>
           </li>
