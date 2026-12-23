@@ -99,12 +99,12 @@ export function DataTable<TData extends { id: string | number }>({
 			containerClassName="[[data-layout=wide]_&]:-mx-(--gutter) [[data-layout=wide]_&]:w-auto"
 			className={cn("border-y text-[13px]", mobileHiddenColumns.length > 0 && "max-sm:table-fixed")}
 		>
-			<TableHeader>
+			<TableHeader className="bg-muted/45">
 				{table.getHeaderGroups().map((group) => (
 					<TableRow key={group.id} className="hover:bg-transparent">
 						{group.headers.map((header) => (
 							<TableHead key={header.id} scope="col" className={cn(
-								"h-8 px-3 text-xs text-muted-foreground",
+								"h-9 px-3 text-xs font-medium text-muted-foreground",
 								edgePadding,
 								mobileHiddenColumns.includes(header.column.id) && "hidden sm:table-cell",
 								header.column.columnDef.meta?.className,
@@ -143,7 +143,7 @@ export function DataTable<TData extends { id: string | number }>({
 						<TableRow
 							key={row.id}
 							data-state={row.getIsSelected() ? "selected" : undefined}
-							className={cn("hover:bg-muted/40 focus-within:bg-muted/40", onRowClick && "cursor-pointer")}
+							className={cn("hover:bg-primary/5 focus-within:bg-primary/5 data-[state=selected]:bg-primary/10", onRowClick && "cursor-pointer")}
 							onClick={(event) => {
 								if (!(event.target as HTMLElement).closest("a,button,input,[role=checkbox]")) onRowClick?.(row.original);
 							}}

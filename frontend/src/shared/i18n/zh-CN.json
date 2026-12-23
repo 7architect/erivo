@@ -417,7 +417,10 @@
         "stack_message": "按错误类型、堆栈跟踪和规范化消息分组",
         "example": "例如，「ValueError: 邮箱地址无效」和「ValueError: 未填写姓名」的堆栈跟踪相同时，默认会归为同一问题。若将消息也用于分组，则会归为两个问题。",
         "notice": "更改仅适用于之后收到的事件，已有事件不会重新分组。"
-      }
+      },
+      "nameHint": "重命名项目不会更改其网址或 DSN。",
+      "platformHint": "设置 SDK 配置指南中的默认平台。",
+      "activeHint": "关闭后将停止接收新事件，已有数据仍可访问。"
     },
     "search": "查找项目",
     "setup": "配置 SDK",
@@ -570,7 +573,8 @@
         "stack": "按错误类型和堆栈跟踪分组",
         "stack_message": "按错误类型、堆栈跟踪和规范化消息分组",
         "message": "按规范化消息分组"
-      }
+      },
+      "openNew": "打开新事件"
     },
     "tags": {
       "empty": "此问题没有标签",
@@ -638,7 +642,11 @@
         "unresolved": "未解决",
         "resolved": "已解决",
         "ignored": "已忽略"
-      }
+      },
+      "selectedOnPage": "本页已选 {{count}} 项",
+      "more": "更多操作",
+      "filters": "筛选",
+      "quickSearches": "快速搜索"
     },
     "triage": {
       "resolveNow": "立即标记为已解决",

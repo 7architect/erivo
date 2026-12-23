@@ -417,7 +417,10 @@
         "stack_message": "Tipo de error, traza de pila y mensaje normalizado",
         "example": "Con la misma traza de pila, «ValueError: correo no válido» y «ValueError: falta el nombre» se agrupan en una sola incidencia de forma predeterminada. Si se tiene en cuenta el mensaje, se crean dos incidencias.",
         "notice": "Los cambios solo se aplican a eventos futuros. Los eventos existentes se quedan en sus grupos."
-      }
+      },
+      "nameHint": "Cambiar el nombre no modifica la URL ni el DSN del proyecto.",
+      "platformHint": "Define la plataforma predeterminada de la guía de configuración del SDK.",
+      "activeHint": "Desactiva esta opción para dejar de recibir eventos nuevos. Los datos existentes seguirán disponibles."
     },
     "search": "Buscar proyecto",
     "setup": "Configurar el SDK",
@@ -570,7 +573,8 @@
         "stack": "Agrupados por tipo de error y traza de pila",
         "stack_message": "Agrupados por tipo de error, traza de pila y mensaje normalizado",
         "message": "Agrupados por mensaje normalizado"
-      }
+      },
+      "openNew": "Abrir evento nuevo"
     },
     "tags": {
       "empty": "La incidencia no tiene etiquetas",
@@ -638,7 +642,11 @@
         "unresolved": "Sin resolver",
         "resolved": "Resuelta",
         "ignored": "Ignorada"
-      }
+      },
+      "selectedOnPage": "Selección en esta página: {{count}}",
+      "more": "Más acciones",
+      "filters": "Filtros",
+      "quickSearches": "Búsquedas rápidas"
     },
     "triage": {
       "resolveNow": "Resolver ahora",

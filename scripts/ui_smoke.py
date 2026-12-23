@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 import httpx
-from playwright.sync_api import Page, expect, sync_playwright
+from playwright.sync_api import Page, Route, expect, sync_playwright
 from seed_telemetry import replay_snapshot, send
 
 BASE = "http://127.0.0.1:8431"
@@ -127,6 +127,37 @@ def check_no_horizontal_overflow(page: Page) -> None:
     assert max(widths["document"], widths["body"]) <= widths["viewport"], (page.url, widths)
 
 
+def check_event_selection(page: Page) -> None:
+    issue_url = page.url
+    page.get_by_role("button", name=re.compile("^Actions for ")).click()
+    page.get_by_role("menuitem", name="Delete", exact=True).click()
+    dialog = page.get_by_role("alertdialog", name="Delete issue?")
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(dialog).to_be_hidden()
+    page.keyboard.press("Escape")
+    event_id = page.locator("main aside code").first
+    expect(event_id).to_have_text(re.compile(r"[a-f0-9]{32}"))
+    original = event_id.inner_text()
+    incoming = uuid4().hex
+
+    def prepend_event(route: Route) -> None:
+        events = route.fetch().json()
+        new = {**events[0], "id": incoming, "eventID": incoming}
+        route.fulfill(json=[new, *events])
+
+    page.route("**/issues/*/events/?*", prepend_event, times=1)
+    page.reload()
+    open_new = page.get_by_role("button", name="Open new event", exact=True)
+    expect(open_new).to_be_visible()
+    expect(event_id).to_have_text(original)
+    page.route(
+        f"**/events/{incoming}/", lambda route: route.fulfill(json={"id": incoming}), times=1
+    )
+    open_new.click()
+    expect(event_id).to_have_text(incoming)
+    expect(page).to_have_url(f"{issue_url}?event={incoming}")
+
+
 def check_issue_workflow(page: Page, org: str, marker: str) -> None:
     issue_url = page.url.split("?", 1)[0]
     issues_url = f"{BASE}/o/{org}/issues"
@@ -138,11 +169,27 @@ def check_issue_workflow(page: Page, org: str, marker: str) -> None:
 
     page.goto(issues_url)
     expect(issue_link).to_be_visible()
+    page.get_by_role("button", name="Unresolved", exact=True).click()
+    expect(page.get_by_text("All statuses", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Reset filters", exact=True).click()
+    search = page.get_by_role("combobox", name="Search issues", exact=True)
+    expect(search).to_have_value("is:unresolved")
     unresolved = f"is:unresolved {marker}"
     search_issues(page, unresolved)
     expect(issue_link).to_be_visible()
+    row = issue_link.locator("xpath=ancestor::tr")
+    expect(
+        row.get_by_role("img", name="Events in the last 24 hours: 1", exact=True)
+    ).to_be_visible()
+    row.get_by_role("checkbox").click()
+    expect(page.get_by_role("group", name="Selected on this page: 1")).to_be_visible()
+    page.get_by_role("button", name="Clear selection", exact=True).click()
     issue_link.click()
     expect(page).to_have_url(issue_url)
+    expect(issue_heading).to_be_visible()
+    page.go_back()
+    expect(issue_link).to_be_focused()
+    issue_link.click()
     expect(issue_heading).to_be_visible()
     expect(status).to_have_text("Unresolved")
 
@@ -180,6 +227,11 @@ def check_issue_workflow(page: Page, org: str, marker: str) -> None:
         expect(page).to_have_url(issues_url)
         expect(issue_link).to_be_visible()
         check_no_horizontal_overflow(page)
+        page.get_by_role("button", name="Toggle sidebar", exact=True).click()
+        sidebar.get_by_role("button", name="Switch project").click()
+        page.get_by_role("option", name="Checkout", exact=True).click()
+        expect(page).to_have_url(f"{BASE}/o/{org}/p/checkout")
+        expect(sidebar).to_be_hidden()
     finally:
         page.set_viewport_size(desktop_viewport)
 
@@ -311,6 +363,7 @@ def check_setup(page: Page) -> None:
     page.wait_for_url("**/issues/*")
     page.wait_for_timeout(800)
     screenshot(page, "issue")
+    check_event_selection(page)
     check_issue_workflow(page, org, marker)
     check_investigation(page, org, marker, trace, replay)
     check_management(page, org)

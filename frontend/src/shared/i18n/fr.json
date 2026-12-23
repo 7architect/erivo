@@ -417,7 +417,10 @@
         "stack_message": "Type d’erreur, trace de pile et message normalisé",
         "example": "Avec la même trace de pile, « ValueError : adresse e-mail invalide » et « ValueError : nom manquant » forment un seul problème par défaut. Si le message est pris en compte, ils forment deux problèmes.",
         "notice": "Les changements ne s’appliquent qu’aux prochains événements. Les événements existants restent dans leurs groupes."
-      }
+      },
+      "nameHint": "Renommer le projet ne modifie ni son URL ni son DSN.",
+      "platformHint": "Détermine la plateforme par défaut du guide de configuration du SDK.",
+      "activeHint": "Désactivez cette option pour refuser les nouveaux événements. Les données existantes restent accessibles."
     },
     "search": "Rechercher un projet",
     "setup": "Configurer le SDK",
@@ -570,7 +573,8 @@
         "stack": "Regroupés par type d’erreur et trace de pile",
         "stack_message": "Regroupés par type d’erreur, trace de pile et message normalisé",
         "message": "Regroupés par message normalisé"
-      }
+      },
+      "openNew": "Ouvrir le nouvel événement"
     },
     "tags": {
       "empty": "Ce problème ne comporte aucune étiquette",
@@ -638,7 +642,11 @@
         "unresolved": "Non résolu",
         "resolved": "Résolu",
         "ignored": "Ignoré"
-      }
+      },
+      "selectedOnPage": "Sélection sur cette page : {{count}}",
+      "more": "Autres actions",
+      "filters": "Filtres",
+      "quickSearches": "Recherches rapides"
     },
     "triage": {
       "resolveNow": "Résoudre maintenant",

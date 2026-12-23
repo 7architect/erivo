@@ -149,7 +149,7 @@ export function LogsPage() {
 	return (
 		<div className="flex min-h-0 min-w-0 flex-1 flex-col">
 			<h1 className="sr-only">{t("logs.title")}</h1>
-			<div className="flex max-h-[50dvh] shrink-0 flex-col gap-2 overflow-y-auto border-b px-(--gutter) py-2.5">
+			<div className="flex max-h-[50dvh] shrink-0 flex-col gap-2 overflow-y-auto border-b px-(--gutter) py-3">
 				<div className="flex flex-wrap items-center gap-2">
 					<LogSearch key={`${traceId ?? ""}:${query}`} query={query} trace={traceId ?? ""}
 						onApply={(query, trace) => apply({ query: query || null, trace: trace || null })} />
@@ -165,7 +165,7 @@ export function LogsPage() {
 						value={level || "all"}
 						onValueChange={(next) => { if (next) apply({ level: next === "all" ? null : next }); }}
 						aria-label={t("logs.level")}
-						className="max-w-full overflow-x-auto"
+						className="max-w-full overflow-x-auto max-sm:flex-wrap"
 					>
 						<ToggleGroupItem value="all" className="px-2.5 text-xs">{t("logs.allLevels")}</ToggleGroupItem>
 						{levels.map((value) => (
@@ -236,14 +236,24 @@ function LogSearch({ query, trace, onApply }: { query: string; trace: string; on
 	const { t } = useTranslation();
 	const [draft, setDraft] = useState(query);
 	const [traceDraft, setTraceDraft] = useState(trace);
+	const [showTrace, setShowTrace] = useState(Boolean(trace));
 	return (
 		<form className="flex min-w-0 flex-1 basis-full flex-wrap gap-2 lg:basis-96" data-page-search
 			onSubmit={(event) => { event.preventDefault(); onApply(draft.trim(), traceDraft); }}>
-			<SearchField className="h-8 flex-1 basis-52" label={t("logs.searchMessage")} value={draft} onChange={setDraft}
+			<SearchField className="h-8 flex-1 basis-full sm:basis-40" label={t("logs.searchMessage")} value={draft} onChange={setDraft}
 				onClear={() => { setDraft(""); if (query) onApply("", trace); }} maxLength={200} enterKeyHint="search" />
-			<SearchField className="h-8 flex-1 basis-40" label={t("logs.traceId")} value={traceDraft} onChange={(value) => setTraceDraft(value.trim())}
-				onClear={() => { setTraceDraft(""); if (trace) onApply(query, ""); }} title={t("logs.traceIdHint")}
-				pattern="[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}" enterKeyHint="search" />
+			{showTrace ? (
+				<SearchField className="h-8 flex-1 basis-64 font-mono" autoFocus={!trace} label={t("logs.traceId")}
+					value={traceDraft} onChange={(value) => setTraceDraft(value.trim())}
+					onClear={() => { setTraceDraft(""); setShowTrace(false); if (trace) onApply(query, ""); }}
+					onKeyDown={event => { if (event.key === "Escape" && !traceDraft && !trace) setShowTrace(false); }}
+					title={t("logs.traceIdHint")}
+					pattern="[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}" enterKeyHint="search" />
+			) : (
+				<Button type="button" variant="outline" size="sm" className="h-8" onClick={() => setShowTrace(true)}>
+					<MapPointWaveIcon />{t("logs.traceId")}
+				</Button>
+			)}
 			<Button type="submit" size="sm" className="h-8">{t("common.search")}</Button>
 		</form>
 	);

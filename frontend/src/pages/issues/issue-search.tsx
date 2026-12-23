@@ -34,7 +34,7 @@ type IssueSearchProps = {
 	org: string;
 	projects: string[];
 	query: string;
-	isPreset: boolean;
+	presets: PickerItem[];
 	onApply: (query: string) => void;
 	invalid?: string;
 	tags: string[];
@@ -51,7 +51,7 @@ export function IssueSearch(props: IssueSearchProps) {
 	}} />;
 }
 
-function IssueSearchForm({ org, projects, query, isPreset, onApply, invalid, tags, assignees, releases, platforms, recent }: IssueSearchProps & { recent: string[] }) {
+function IssueSearchForm({ org, projects, query, presets, onApply, invalid, tags, assignees, releases, platforms, recent }: IssueSearchProps & { recent: string[] }) {
 	const { t } = useTranslation();
 	const input = useRef<HTMLInputElement>(null);
 	const [applied, setApplied] = useState(query);
@@ -83,8 +83,13 @@ function IssueSearchForm({ org, projects, query, isPreset, onApply, invalid, tag
 			.map((item) => ({ ...item, kind: "value" }))
 		: fieldItems;
 	const matches = choices.filter((item) => [item.value, item.label].some((text) => text.toLocaleLowerCase().includes(needle))).slice(0, 40);
-	const suggestions = !prefix && !draft.trim()
-		? [...recent.map((value) => ({ value, label: value, kind: "recent" as const })), ...matches]
+	const showPresets = !draft.trim() || draft === query && presets.some(item => item.value === draft);
+	const suggestions = showPresets
+		? [
+			...presets.map(item => ({ ...item, kind: "recent" as const })),
+			...recent.filter(value => !presets.some(item => item.value === value)).map(value => ({ value, label: value, kind: "recent" as const })),
+			...matches,
+		]
 		: matches;
 
 	if (applied !== query) {
@@ -139,7 +144,7 @@ function IssueSearchForm({ org, projects, query, isPreset, onApply, invalid, tag
 	}
 
 	return (
-		<div className="space-y-2">
+		<div className="min-w-0 flex-1 space-y-2">
 			<form role="search" data-page-search className="flex items-center gap-2 sm:flex-wrap" onSubmit={(event) => {
 				event.preventDefault();
 				submit(draft);
@@ -164,7 +169,7 @@ function IssueSearchForm({ org, projects, query, isPreset, onApply, invalid, tag
 				>
 					<ComboboxInput
 						ref={input}
-						className="h-10 min-w-0 flex-1 font-mono sm:basis-52"
+						className="h-10 min-w-0 flex-1 font-mono sm:h-8 sm:basis-52"
 						showTrigger={false}
 						aria-label={t("issues.search")}
 						placeholder={t("issues.searchPlaceholder")}
@@ -184,7 +189,7 @@ function IssueSearchForm({ org, projects, query, isPreset, onApply, invalid, tag
 					</ComboboxInput>
 					<ComboboxContent className="w-[min(24rem,var(--anchor-width),var(--available-width))] min-w-0">
 						<div className="flex items-center justify-between gap-2 border-b px-3 py-2 text-xs text-muted-foreground">
-							<span>{separator >= 0 ? t("issues.filterValue") : t("issues.filterFields")}</span>
+							<span>{showPresets ? t("issues.inbox.quickSearches") : separator >= 0 ? t("issues.filterValue") : t("issues.filterFields")}</span>
 							{field ? <code className="truncate">{negation}{field}:</code> : <Kbd aria-hidden="true">↑ ↓</Kbd>}
 						</div>
 						<ComboboxEmpty className="px-3">{tagKey && values.isPending ? t("common.loading") : t("issues.enterToSearch")}</ComboboxEmpty>
@@ -211,7 +216,7 @@ function IssueSearchForm({ org, projects, query, isPreset, onApply, invalid, tag
 						position(query, query.length);
 					}}>{t("issues.inbox.discard")}</Button>
 				</div>
-			) : <div className={`flex flex-wrap gap-1.5 empty:hidden ${isPreset ? "max-sm:hidden" : ""}`}>
+			) : query !== "is:unresolved" && <div className="flex flex-wrap gap-1.5 empty:hidden">
 				{Array.from(query.matchAll(tokenPattern)).filter(([token]) => token.includes(":")).map(({ 0: token, index }) => {
 					const colon = token.indexOf(":") + 1;
 					return <div key={index} className="flex max-w-full items-center rounded-md border bg-muted/40">

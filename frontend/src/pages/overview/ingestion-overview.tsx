@@ -42,8 +42,8 @@ export function IngestionOverview({ data, pending, statsHref, filters }: {
 	const viewLabel = (view: View) => t(`overview.ingestionViews.${view}`);
 
 	return (
-		<div className="grid gap-4 xl:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)]">
-			<Card className="min-w-0">
+		<>
+			<Card className="min-w-0 md:order-first md:col-span-2 xl:order-none xl:col-span-1">
 				<CardHeader>
 					<div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
 						<div className="space-y-1">
@@ -60,7 +60,7 @@ export function IngestionOverview({ data, pending, statsHref, filters }: {
 					</div>
 				</CardHeader>
 				<CardContent>
-					{pending && <Skeleton className="h-[17.5rem] w-full" />}
+					{pending && <Skeleton className="h-52 w-full" />}
 					{!pending && total > 0 && points.length > 0 ? (
 						<>
 							<div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -72,13 +72,13 @@ export function IngestionOverview({ data, pending, statsHref, filters }: {
 								data={points}
 								label={viewLabel(view)}
 								variant="bars"
-								className="h-52 sm:h-64"
+								className="h-44 sm:h-48"
 								timeZone="UTC"
 								color={colors[view]}
 							/>
 						</>
 					) : !pending && data && (
-						<p className="grid min-h-52 place-items-center text-center text-sm text-muted-foreground sm:min-h-64">
+						<p className="grid min-h-44 place-items-center text-center text-sm text-muted-foreground sm:min-h-48">
 							{t(total > 0 ? "overview.historyUnavailable" : "overview.noIngestion")}
 						</p>
 					)}
@@ -96,7 +96,7 @@ export function IngestionOverview({ data, pending, statsHref, filters }: {
 					{data && (total > 0 ? (
 						<>
 							<div className="border-b pb-3">
-								<p className="text-2xl leading-8 font-semibold tracking-tight tabular-nums">{format.percent(accepted / total)}</p>
+								<p className="text-3xl leading-9 font-semibold tracking-tight tabular-nums">{format.percent(accepted / total)}</p>
 								<p className="text-xs text-muted-foreground">{t("overview.acceptedShare")}</p>
 							</div>
 							<div className="-mx-2.5">
@@ -118,6 +118,6 @@ export function IngestionOverview({ data, pending, statsHref, filters }: {
 					) : <p className="text-sm text-muted-foreground">{t("overview.noIngestion")}</p>)}
 				</CardContent>
 			</Card>
-		</div>
+		</>
 	);
 }

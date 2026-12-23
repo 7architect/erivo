@@ -22,9 +22,9 @@ export function LatencyOverview({ data, pending, href }: {
 	const maximum = data?.p99_ms ?? 0;
 
 	return (
-		<Card className="min-w-0 self-start">
+		<Card className="min-w-0">
 			<CardHeader className="flex flex-wrap items-center justify-between gap-2">
-				<CardTitle><h2>{t("overview.performance")}</h2></CardTitle>
+				<CardTitle><h2>{t("overview.latency")}</h2></CardTitle>
 				{href && (
 					<Button asChild variant="ghost" size="xs">
 						<Link to={href}>{t("transactions.title")} <ArrowRightIcon aria-hidden="true" /></Link>
@@ -35,7 +35,7 @@ export function LatencyOverview({ data, pending, href }: {
 				{data && data.count > 0 && (
 					<div className="border-b pb-3">
 						<p className="text-xs text-muted-foreground">{t("transactions.summary.errorRate")}</p>
-						<p className="text-2xl font-semibold tabular-nums">{format.percent(data.error_rate)}</p>
+						<p className="text-3xl font-semibold tracking-tight tabular-nums">{format.percent(data.error_rate)}</p>
 					</div>
 				)}
 				{pending && <Skeleton className="h-28 w-full" />}
@@ -45,7 +45,7 @@ export function LatencyOverview({ data, pending, href }: {
 							<div key={key} className="grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-3">
 								<dt className="font-mono text-xs font-medium text-muted-foreground">{t(`overview.percentiles.${key}`)}</dt>
 								<dd className="flex items-center gap-3">
-									<span aria-hidden="true" className="h-1.5 flex-1 overflow-hidden rounded-sm bg-muted">
+									<span aria-hidden="true" className="h-2 flex-1 overflow-hidden rounded-sm bg-muted">
 										<span className="block h-full rounded-sm bg-chart-1" style={{ width: `${maximum > 0 ? (value ?? 0) / maximum * 100 : 0}%` }} />
 									</span>
 									<span className="min-w-16 text-right text-sm font-medium tabular-nums">{format.duration(value)}</span>

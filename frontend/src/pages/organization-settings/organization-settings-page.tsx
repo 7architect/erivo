@@ -44,9 +44,9 @@ export function OrganizationSettingsPage() {
 							<CardTitle>{t("organization.settings.access")}</CardTitle>
 							{data.role && <CardDescription>{t("organization.settings.role", { role: t(`roles.${data.role}`) })}</CardDescription>}
 						</CardHeader>
-						<CardContent className="space-y-2">
+						<CardContent className="divide-y">
 							{links.map(({ path, title, hint }) => (
-								<Item key={path} variant="outline" asChild>
+								<Item key={path} className="rounded-none border-0 px-0" asChild>
 									<Link to={`/o/${org}/${path}`}>
 										<ItemContent>
 											<ItemTitle>{title}</ItemTitle>
@@ -113,54 +113,52 @@ function SettingsForm({ org, organization, canEdit }: { org: string; organizatio
 	}
 
 	return (
-		<Card>
-			<CardHeader>
-				<CardTitle>{t("organization.settings.general")}</CardTitle>
-				<CardDescription>{t(canEdit ? "organization.settings.description" : "organization.settings.readOnly")}</CardDescription>
-			</CardHeader>
-			<CardContent>
-				<form className="space-y-4" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-					<Field data-invalid={invalidName}>
-						<FieldLabel htmlFor="org-settings-name">{t("orgs.fields.name")}</FieldLabel>
-						<Input
-							id="org-settings-name" value={name ?? organization.name} maxLength={100}
-							onChange={(event) => setName(event.target.value)} readOnly={!canEdit || save.isPending}
-							aria-invalid={invalidName}
-						/>
-						{invalidName && <FieldError>{t("common.required")}</FieldError>}
-					</Field>
-					<Accordion type="single" collapsible value={section} onValueChange={setSection} className="rounded-lg border px-3">
-						<AccordionItem value="advanced">
-							<AccordionTrigger>{t("organization.settings.advanced")}</AccordionTrigger>
-							<AccordionContent>
-								<Field data-invalid={invalidJson}>
-									<FieldLabel htmlFor="org-settings-json">{t("organization.settings.json")}</FieldLabel>
-									{canEdit && <FieldDescription>{t("organization.settings.jsonHint")}</FieldDescription>}
-									<Textarea
-										id="org-settings-json" className="min-h-36 font-mono text-xs" spellCheck={false}
-										value={settings ?? currentJson} readOnly={!canEdit || save.isPending} aria-invalid={invalidJson}
-										onChange={(event) => { setSettings(event.target.value); setInvalidJson(false); }}
-									/>
-									{invalidJson && <FieldError>{t("organization.settings.invalidJson")}</FieldError>}
-								</Field>
-							</AccordionContent>
-						</AccordionItem>
-					</Accordion>
-					<ErrorAlert error={save.error} />
-					{canEdit && (
-						<div className="flex flex-wrap gap-2">
-							<Button type="submit" disabled={!dirty || save.isPending || invalidName}>
-								{save.isPending && <Spinner />}{t("common.save")}
+		<section className="space-y-5">
+			<header className="space-y-1">
+				<h2 className="text-lg font-semibold tracking-tight">{t("organization.settings.general")}</h2>
+				<p className="text-sm text-muted-foreground">{t(canEdit ? "organization.settings.description" : "organization.settings.readOnly")}</p>
+			</header>
+			<form className="space-y-4" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+				<Field data-invalid={invalidName}>
+					<FieldLabel htmlFor="org-settings-name">{t("orgs.fields.name")}</FieldLabel>
+					<Input
+						id="org-settings-name" value={name ?? organization.name} maxLength={100}
+						onChange={(event) => setName(event.target.value)} readOnly={!canEdit || save.isPending}
+						aria-invalid={invalidName}
+					/>
+					{invalidName && <FieldError>{t("common.required")}</FieldError>}
+				</Field>
+				<Accordion type="single" collapsible value={section} onValueChange={setSection} className="border-y">
+					<AccordionItem value="advanced">
+						<AccordionTrigger>{t("organization.settings.advanced")}</AccordionTrigger>
+						<AccordionContent>
+							<Field data-invalid={invalidJson}>
+								<FieldLabel htmlFor="org-settings-json">{t("organization.settings.json")}</FieldLabel>
+								{canEdit && <FieldDescription>{t("organization.settings.jsonHint")}</FieldDescription>}
+								<Textarea
+									id="org-settings-json" className="min-h-36 font-mono text-xs" spellCheck={false}
+									value={settings ?? currentJson} readOnly={!canEdit || save.isPending} aria-invalid={invalidJson}
+									onChange={(event) => { setSettings(event.target.value); setInvalidJson(false); }}
+								/>
+								{invalidJson && <FieldError>{t("organization.settings.invalidJson")}</FieldError>}
+							</Field>
+						</AccordionContent>
+					</AccordionItem>
+				</Accordion>
+				<ErrorAlert error={save.error} />
+				{canEdit && (
+					<div className="flex flex-wrap gap-2">
+						<Button type="submit" disabled={!dirty || save.isPending || invalidName}>
+							{save.isPending && <Spinner />}{t("common.save")}
+						</Button>
+						{(dirty || save.error) && (
+							<Button type="button" variant="ghost" disabled={save.isPending} onClick={() => { reset(); save.reset(); }}>
+								{t("common.cancel")}
 							</Button>
-							{(dirty || save.error) && (
-								<Button type="button" variant="ghost" disabled={save.isPending} onClick={() => { reset(); save.reset(); }}>
-									{t("common.cancel")}
-								</Button>
-							)}
-						</div>
-					)}
-				</form>
-			</CardContent>
-		</Card>
+						)}
+					</div>
+				)}
+			</form>
+		</section>
 	);
 }

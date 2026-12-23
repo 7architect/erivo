@@ -1,3 +1,4 @@
+import { useEffect, useRef, type ReactNode } from "react";
 import type { IssueEvent } from "@/entities/issue";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
@@ -6,9 +7,8 @@ import { EventDiff } from "./event-diff";
 import { useIssueFilters } from "./use-issue-filters";
 import { asRecord, records } from "@/shared/lib/records";
 import { useFormatters } from "@/shared/hooks/use-formatters";
-import { Badge } from "@/shared/ui/badge";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/shared/ui/accordion";
 import { Button } from "@/shared/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
 import { HighlightedCode } from "@/components/highlighted-code";
 import { CopyButton } from "@/components/copy-button";
@@ -33,7 +33,8 @@ export function tagQuery(key: string, value: string) {
 	return `${key}:"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
 }
 
-export function EventInspector({ event, org, project, issueId, events }: {
+export function EventInspector({ event, org, project, issueId, events, summary }: {
+	summary: ReactNode;
 	event: Record<string, unknown>;
 	org: string;
 	project: string;
@@ -59,13 +60,51 @@ export function EventInspector({ event, org, project, issueId, events }: {
 
 	const canCompare = events.some(item => item.id !== eventId);
 	const requested = params.get("panel") ?? (params.has("compare") ? "compare" : "event");
-	const panels = ["event", "breadcrumbs", "context", request && "request", user && "user", canCompare && "compare", "raw"];
-	const panel = panels.includes(requested) ? requested : "event";
-	const context = (
-		<aside className="min-w-0 space-y-3">
-			<Card size="sm">
-				<CardHeader><CardTitle>{t("issues.detail.eventContext")}</CardTitle></CardHeader>
-				<CardContent className="space-y-3">
+	const activeSection = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		activeSection.current?.scrollIntoView({ block: "nearest" });
+	}, [requested]);
+
+	const sections = [
+		{ id: "breadcrumbs", title: `${t("issues.detail.breadcrumbs")} · ${breadcrumbs.length}`, content: <EventBreadcrumbs breadcrumbs={breadcrumbs} /> },
+		{ id: "context", title: t("issues.detail.eventContext"), content: <JsonView title={t("issues.detail.contexts")} value={contexts ?? {}} /> },
+		{ id: "request", title: t("guide.request"), content: request && <JsonView value={request} /> },
+		{ id: "user", title: t("guide.user"), content: user && <JsonView value={user} /> },
+		{ id: "compare", title: t("guide.compare"), content: canCompare && <EventDiff org={org} issueId={issueId} selected={event} events={events} /> },
+		{
+			id: "raw", title: t("issues.detail.raw"), content: (
+				<Tabs defaultValue="tree" className="gap-3">
+					<TabsList className="h-auto max-w-full flex-wrap">
+						<TabsTrigger value="tree">{t("json.tree")}</TabsTrigger>
+						<TabsTrigger value="code">JSON</TabsTrigger>
+					</TabsList>
+					<TabsContent value="tree"><JsonView value={event} /></TabsContent>
+					<TabsContent value="code"><EventJsonCode event={event} /></TabsContent>
+				</Tabs>
+			),
+		},
+	];
+
+	return (
+		<div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_19rem] xl:grid-cols-[minmax(0,1fr)_22rem] lg:gap-6">
+			<div className="min-w-0">
+				{traceId && <Button variant="outline" size="xs" className="mb-2 lg:hidden" asChild>
+					<Link to={`${base}/traces/${encodeURIComponent(traceId)}`}>{t("guide.trace")} · {traceId.slice(0, 8)}</Link>
+				</Button>}
+				<EventStack event={event} />
+				<Accordion type="single" collapsible value={requested} onValueChange={panel => apply({ panel: panel || "event" })}>
+					{sections.map(({ id, title, content }) => content && (
+						<AccordionItem key={id} value={id} ref={requested === id ? activeSection : null}
+							className="min-w-0 scroll-mt-[calc(var(--header-height)+5rem)]">
+							<AccordionTrigger>{title}</AccordionTrigger>
+							<AccordionContent className="h-auto min-w-0">{content}</AccordionContent>
+						</AccordionItem>
+					))}
+				</Accordion>
+			</div>
+			<aside className="min-w-0 space-y-4 lg:border-l lg:pl-5 lg:pt-3">
+				{summary}
+				<section className="space-y-3 border-t pt-3 wrap-anywhere">
 					<div className="flex items-center justify-between gap-2">
 						<div className="min-w-0">
 							<p className="text-xs text-muted-foreground">{t("issues.detail.eventId")}</p>
@@ -81,72 +120,27 @@ export function EventInspector({ event, org, project, issueId, events }: {
 					]} />
 					{traceId && <div className="flex items-center justify-between gap-2 border-t pt-2">
 						<div className="min-w-0">
-							<p className="text-xs text-muted-foreground">{t("logs.traceId")}</p>
+							<p className="text-xs text-muted-foreground">{t("guide.trace")}</p>
 							<Link className="font-mono text-xs break-all text-primary hover:underline" to={`${base}/traces/${encodeURIComponent(traceId)}`}>{traceId}</Link>
 						</div>
 						<CopyButton value={traceId} />
 					</div>}
-				</CardContent>
-			</Card>
-			<EventAttachments org={org} project={project} eventId={eventId} />
-			{tags.length > 0 && <Card size="sm">
-				<CardHeader><CardTitle>{t("issues.tabs.tags")} · {tags.length}</CardTitle></CardHeader>
-				<CardContent className="flex flex-wrap gap-1.5">
-					{tags.map(([key, value], index) => <Button key={index} asChild size="xs" variant="secondary" className="h-auto max-w-full py-1 text-left whitespace-normal">
-						<Link to={`/o/${org}/issues?${new URLSearchParams({ query: tagQuery(key, value) })}`}><span className="min-w-0 wrap-anywhere"><span className="text-muted-foreground">{key} · </span>{value}</span></Link>
-					</Button>)}
-				</CardContent>
-			</Card>}
-		</aside>
-	);
-
-	return (
-		<Tabs value={panel} onValueChange={panel => apply({ panel })} className="min-w-0 gap-3">
-			<nav className="flex min-w-0 flex-wrap items-center gap-2" aria-label={t("guide.inspect")}>
-				{environment && <Badge variant="outline" className="max-w-full truncate">{environment}</Badge>}
-				{release && <Button asChild size="xs" variant="secondary" className="max-w-full">
-					<Link to={`/o/${org}/releases/${encodeURIComponent(release)}`}><span className="truncate">{t("issues.events.release")} · {release}</span></Link>
-				</Button>}
-				{traceId && <>
-					<Button variant="outline" size="xs" asChild><Link to={`${base}/traces/${encodeURIComponent(traceId)}`}>{t("guide.trace")} · {traceId.slice(0, 8)}</Link></Button>
-					<Button variant="outline" size="xs" asChild><Link to={`/o/${org}/logs?${new URLSearchParams({ project, trace: traceId })}`}>{t("guide.logs")}</Link></Button>
-				</>}
-				{replayId && <Button variant="outline" size="xs" asChild><Link to={`${base}/replays/${encodeURIComponent(replayId)}`}>{t("guide.replay")}</Link></Button>}
-			</nav>
-			<TabsList className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto [&_button]:h-7">
-				<TabsTrigger value="event">{t("issues.detail.eventOverview")}</TabsTrigger>
-				<TabsTrigger value="breadcrumbs">{t("issues.detail.breadcrumbs")} · {breadcrumbs.length}</TabsTrigger>
-				<TabsTrigger value="context">{t("issues.detail.eventContext")}</TabsTrigger>
-				{request && <TabsTrigger value="request">{t("guide.request")}</TabsTrigger>}
-				{user && <TabsTrigger value="user">{t("guide.user")}</TabsTrigger>}
-				{canCompare && <TabsTrigger value="compare">{t("guide.compare")}</TabsTrigger>}
-				<TabsTrigger value="raw">{t("issues.detail.raw")}</TabsTrigger>
-			</TabsList>
-			{request && <TabsContent value="request"><JsonView value={request} /></TabsContent>}
-			{user && <TabsContent value="user"><JsonView value={user} /></TabsContent>}
-			{canCompare && <TabsContent value="compare"><EventDiff org={org} issueId={issueId} selected={event} events={events} /></TabsContent>}
-			<TabsContent value="event" className="grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,1fr)_19rem]">
-				<EventStack event={event} />
-				{context}
-			</TabsContent>
-			<TabsContent value="context" className="grid min-w-0 items-start gap-3 lg:grid-cols-[19rem_minmax(0,1fr)]">
-				{context}
-				{contexts && Object.keys(contexts).length > 0 && <JsonView title={t("issues.detail.contexts")} value={contexts} />}
-			</TabsContent>
-			<TabsContent value="breadcrumbs">
-				<EventBreadcrumbs breadcrumbs={breadcrumbs} />
-			</TabsContent>
-			<TabsContent value="raw">
-				<Tabs defaultValue="tree" className="gap-3">
-					<TabsList className="h-auto max-w-full flex-wrap">
-						<TabsTrigger value="tree">{t("json.tree")}</TabsTrigger>
-						<TabsTrigger value="code">JSON</TabsTrigger>
-					</TabsList>
-					<TabsContent value="tree"><JsonView value={event} /></TabsContent>
-					<TabsContent value="code"><EventJsonCode event={event} /></TabsContent>
-				</Tabs>
-			</TabsContent>
-		</Tabs>
+					{(traceId || replayId) && <nav className="flex flex-wrap gap-2" aria-label={t("guide.inspect")}>
+						{traceId && <Button variant="outline" size="xs" asChild><Link to={`/o/${org}/logs?${new URLSearchParams({ project, trace: traceId })}`}>{t("guide.logs")}</Link></Button>}
+						{replayId && <Button variant="outline" size="xs" asChild><Link to={`${base}/replays/${encodeURIComponent(replayId)}`}>{t("guide.replay")}</Link></Button>}
+					</nav>}
+				</section>
+				{tags.length > 0 && <section className="space-y-2 border-t pt-3">
+					<h2 className="text-sm font-medium">{t("issues.tabs.tags")} · {tags.length}</h2>
+					<div className="flex flex-wrap gap-1.5">
+						{tags.map(([key, value], index) => <Button key={index} asChild size="xs" variant="secondary" className="h-auto max-w-full py-1 text-left whitespace-normal">
+							<Link to={`/o/${org}/issues?${new URLSearchParams({ query: tagQuery(key, value) })}`}><span className="min-w-0 wrap-anywhere"><span className="text-muted-foreground">{key} · </span>{value}</span></Link>
+						</Button>)}
+					</div>
+				</section>}
+				<EventAttachments org={org} project={project} eventId={eventId} />
+			</aside>
+		</div>
 	);
 }
 
