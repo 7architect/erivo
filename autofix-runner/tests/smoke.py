@@ -24,6 +24,7 @@ TEST_PATH = "tests/test_erivo_regression.py"
 task = {
     "base_sha": "f" * 40,
     "mode": "draft_pr",
+    "verification": "runner",
     "context": {"error": "wrong calculation"},
     "files": {"calc.py": BASE},
     "release_files": {"calc.py": BASE},

@@ -13,6 +13,8 @@ from erivo.domains.autofix.github import (
     GitHubApp,
     GitHubError,
     Snapshot,
+    _paths,
+    patch_diff,
     validate_changes,
 )
 from erivo.domains.projects.models import Project
@@ -55,7 +57,10 @@ class GitHub:
         self.pulls = []
         self.posts = []
         self.tree = PATCH
+        self.expected_paths = {FILE, "tests/test_erivo_regression_5.py"}
         self.write = False
+        self.fail_first_pull = False
+        self.allow_write = True
 
     def handle(self, request):
         assert request.url.host == "api.github.com"
@@ -66,6 +71,7 @@ class GitHub:
             body = json.loads(request.content)
             assert body["repository_ids"] == [4]
             self.write = body["permissions"]["contents"] == "write"
+            assert self.allow_write or not self.write
             expected = (
                 {"contents": "write", "pull_requests": "write"}
                 if self.write
@@ -78,6 +84,10 @@ class GitHub:
         if request.method == "POST":
             assert self.write
             self.posts.append(path)
+            if path == "/pulls" and self.fail_first_pull:
+                assert self.branch == HEAD
+                self.fail_first_pull = False
+                return httpx.Response(503)
             return httpx.Response(201, json=self.create(path, json.loads(request.content)))
         assert request.method == "GET"
         if path == f"/git/ref/heads/{BRANCH}" and not self.branch:
@@ -112,10 +122,7 @@ class GitHub:
     def create(self, path, body):
         if path == "/git/trees":
             assert body["base_tree"] == TREE
-            assert {node["path"] for node in body["tree"]} == {
-                FILE,
-                "tests/test_erivo_regression_5.py",
-            }
+            assert {node["path"] for node in body["tree"]} == self.expected_paths
             return {"sha": PATCH}
         if path == "/git/commits":
             assert body["parents"] == [BASE] and body["tree"] == PATCH
@@ -236,3 +243,49 @@ async def test_reject_redirect_and_hide_credentials(status, retryable, key, proj
             await service.snapshot(project, RELEASE, [FILE])
         assert caught.value.retryable == retryable
         assert "secret" not in str(caught.value)
+
+
+@pytest.mark.parametrize("frame", [FILE, f"/root/{FILE}"])
+def test_prefer_exact_or_longest_frame_over_shorter_suffix(frame):
+    assert _paths({FILE: {}, "billing.py": {}}, [frame]) == [FILE]
+
+
+def test_short_name_must_identify_one_source():
+    with pytest.raises(GitHubError, match="ambiguous_frame"):
+        _paths({FILE: {}, "other/billing.py": {}}, ["billing.py"])
+
+
+async def test_suggestion_rechecks_current_base_with_read_only_token(app, project):
+    service, github = app
+    await service.ensure_current(project, SNAPSHOT)
+    github.base = "c" * 40
+    with pytest.raises(GitHubError, match="base_changed"):
+        await service.ensure_current(project, SNAPSHOT)
+    assert not github.write and not github.posts
+
+
+async def test_static_draft_does_not_claim_regression_coverage(app, project):
+    service, github = app
+    github.expected_paths = {FILE}
+    await service.publish(project, SNAPSHOT, {FILE: "value = 2"}, 5, 42, verified=False)
+    assert "Tests were not run" in github.pulls[0]["body"]
+    assert "regression" not in github.pulls[0]["body"]
+
+
+def test_generic_patch_is_bound_to_source_and_retains_final_newlines():
+    path = "src/index.ts"
+    snapshot = replace(SNAPSHOT, files={path: "const x = 1"})
+    changes = {path: "const x = 2\n"}
+    assert _paths({path: {}}, [path], python=False) == [path]
+    validate_changes(snapshot, changes, python=False)
+    assert patch_diff(snapshot, changes) == (
+        "--- a/src/index.ts\n+++ b/src/index.ts\n@@ -1 +1 @@\n"
+        "-const x = 1\n\\ No newline at end of file\n+const x = 2\n"
+    )
+    with pytest.raises(GitHubError, match="forbidden_path"):
+        validate_changes(snapshot, {**changes, TEST: "test"})
+    for extra in (TEST, "src/other.ts"):
+        with pytest.raises(GitHubError, match="forbidden_path"):
+            validate_changes(snapshot, {**changes, extra: "new"}, python=False)
+    with pytest.raises(GitHubError, match="diff_budget"):
+        validate_changes(snapshot, {path: "new\n" * 201}, python=False)

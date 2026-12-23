@@ -12395,6 +12395,7 @@
             "enum": [
               "disabled",
               "analyze",
+              "suggest",
               "draft_pr"
             ],
             "title": "Mode"
@@ -12474,6 +12475,104 @@
             ],
             "title": "Pr Url"
           },
+          "patch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patch"
+          },
+          "base_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Sha"
+          },
+          "harness": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "native",
+                  "hermes"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "disabled",
+                  "analyze",
+                  "suggest",
+                  "draft_pr"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "static",
+                  "runner",
+                  "ci"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification"
+          },
+          "check_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "not_run",
+                  "passed",
+                  "failed",
+                  "pending_ci"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Status"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -12519,6 +12618,7 @@
             "enum": [
               "disabled",
               "analyze",
+              "suggest",
               "draft_pr"
             ],
             "title": "Mode"
@@ -12528,7 +12628,8 @@
             "enum": [
               "openai",
               "anthropic",
-              "openrouter"
+              "openrouter",
+              "compatible"
             ],
             "title": "Provider"
           },
@@ -12538,15 +12639,46 @@
             "pattern": "^[a-zA-Z0-9_./:+-]*$",
             "title": "Model"
           },
+          "harness": {
+            "type": "string",
+            "enum": [
+              "native",
+              "hermes"
+            ],
+            "title": "Harness",
+            "default": "native"
+          },
+          "verification": {
+            "type": "string",
+            "enum": [
+              "static",
+              "runner",
+              "ci"
+            ],
+            "title": "Verification",
+            "default": "static"
+          },
           "profile": {
             "type": "string",
             "maxLength": 100,
             "pattern": "^[a-zA-Z0-9_.-]*$",
-            "title": "Profile"
+            "title": "Profile",
+            "default": ""
           },
           "consent": {
             "type": "boolean",
             "title": "Consent"
+          },
+          "compatible_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compatible Url"
           },
           "api_key": {
             "anyOf": [
@@ -12570,7 +12702,6 @@
           "mode",
           "provider",
           "model",
-          "profile",
           "consent"
         ],
         "title": "AutoFixSettingsIn"
@@ -12587,6 +12718,7 @@
             "enum": [
               "disabled",
               "analyze",
+              "suggest",
               "draft_pr"
             ],
             "title": "Mode"
@@ -12596,7 +12728,8 @@
             "enum": [
               "openai",
               "anthropic",
-              "openrouter"
+              "openrouter",
+              "compatible"
             ],
             "title": "Provider"
           },
@@ -12606,11 +12739,31 @@
             "pattern": "^[a-zA-Z0-9_./:+-]*$",
             "title": "Model"
           },
+          "harness": {
+            "type": "string",
+            "enum": [
+              "native",
+              "hermes"
+            ],
+            "title": "Harness",
+            "default": "native"
+          },
+          "verification": {
+            "type": "string",
+            "enum": [
+              "static",
+              "runner",
+              "ci"
+            ],
+            "title": "Verification",
+            "default": "static"
+          },
           "profile": {
             "type": "string",
             "maxLength": 100,
             "pattern": "^[a-zA-Z0-9_.-]*$",
-            "title": "Profile"
+            "title": "Profile",
+            "default": ""
           },
           "consent": {
             "type": "boolean",
@@ -12630,6 +12783,21 @@
           "github_bound": {
             "type": "boolean",
             "title": "Github Bound"
+          },
+          "gateway_ready": {
+            "type": "boolean",
+            "title": "Gateway Ready"
+          },
+          "compatible_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compatible Url"
           }
         },
         "type": "object",
@@ -12638,11 +12806,12 @@
           "mode",
           "provider",
           "model",
-          "profile",
           "consent",
           "has_api_key",
           "profiles",
-          "github_bound"
+          "github_bound",
+          "gateway_ready",
+          "compatible_url"
         ],
         "title": "AutoFixSettingsOut"
       },

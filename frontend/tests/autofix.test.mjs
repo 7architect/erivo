@@ -23,6 +23,9 @@ const settings = {
 	provider: "openai",
 	model: "model-name",
 	mode: "analyze",
+	harness: "hermes",
+	verification: "static",
+	gateway_ready: true,
 	consent: true,
 	profile: "python-313",
 	profiles: ["python-313"],
@@ -32,16 +35,18 @@ const settings = {
 const values = initialSettings(settings);
 
 test("settings preserve version and distinguish keeping, rotating and removing a key", () => {
-	assert.deepEqual(settingsPayload(values, "", false), {
+	assert.deepEqual(settingsPayload(values, "", false, null), {
 		version: 4,
 		provider: "openai",
 		model: "model-name",
 		mode: "analyze",
+		harness: "hermes",
+		verification: "static",
 		consent: true,
 		profile: "python-313",
 	});
-	assert.equal(settingsPayload(values, "  replacement ", false).api_key, "replacement");
-	const remove = settingsPayload({ ...values, mode: "disabled" }, "", true);
+	assert.equal(settingsPayload(values, "  replacement ", false, null).api_key, "replacement");
+	const remove = settingsPayload({ ...values, mode: "disabled" }, "", true, null);
 	assert.equal(remove.api_key, "");
 	assert.equal(remove.consent, false);
 });
@@ -54,6 +59,34 @@ test("activation requires a ready project, binding, explicit consent, key and a 
 	assert.equal(canEnable({ ...settings, github_bound: false }, values, true, true), false);
 	assert.equal(canEnable(settings, values, false, true), false);
 	assert.equal(canEnable(settings, values, true, false), false);
+});
+
+test("native suggestions work without Kubernetes, but runner checks cannot bypass setup", () => {
+	const lite = { ...settings, profiles: [], gateway_ready: false };
+	const suggest = { ...values, mode: "suggest", harness: "native", profile: "" };
+	assert.equal(canEnable(lite, suggest, true, true), true);
+	assert.equal(canEnable(lite, { ...suggest, verification: "runner" }, true, true), false);
+	assert.equal(canEnable({ ...settings, gateway_ready: false }, values, true, true), false);
+	assert.equal(canEnable(settings, { ...values, mode: "suggest" }, true, true), true);
+	assert.equal(canEnable(settings, { ...values, verification: "runner" }, true, true), false);
+	assert.equal(
+		canEnable(settings, { ...values, mode: "suggest", verification: "runner" }, true, true),
+		true,
+	);
+	assert.equal(canEnable(lite, { ...suggest, verification: "ci" }, true, true), false);
+	assert.equal(
+		canEnable(lite, { ...suggest, mode: "draft_pr", verification: "ci" }, true, true),
+		true,
+	);
+});
+
+test("compatible providers require an operator-configured destination", () => {
+	const compatible = { ...values, provider: "compatible" };
+	assert.equal(canEnable(settings, compatible, true, true), false);
+	const endpoint = "https://example.test/v1";
+	assert.equal(canEnable({ ...settings, compatible_url: endpoint }, compatible, true, true), true);
+	assert.equal(settingsPayload(compatible, "key", false, endpoint).compatible_url, endpoint);
+	assert.equal(settingsPayload(values, "key", false, endpoint).compatible_url, undefined);
 });
 
 test("poll only for live attempts", () => {

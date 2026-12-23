@@ -23,7 +23,7 @@ from erivo.domains.outcomes.service import OutcomeService
 from erivo.domains.performance.service import PerformanceService
 from erivo.domains.pipeline.service import IngestPipelineService
 from erivo.domains.telemetry.uptime import UptimeService
-from erivo.tasks.autofix import runtime_config, schedule_autofix
+from erivo.tasks.autofix import schedule_autofix
 from erivo.tasks.jobs import create_jobs, outbox_loop
 
 logger = logging.getLogger(__name__)
@@ -93,8 +93,7 @@ async def _start_autofix(
     lite = settings.lite
     if role in ("api", "all"):
         supervisor.start((await container.get(AutoFixClusters)).watch(stop), "autofix-smoke")
-    if settings.AUTOFIX_GATEWAY_URL and (role in ("beat", "all") or (lite and role == "api")):
-        runtime_config(settings)
+    if settings.AUTOFIX_GITHUB_BINDINGS and (role in ("beat", "all") or (lite and role == "api")):
         supervisor.start(
             schedule_autofix(
                 await container.get(AutoFixService),

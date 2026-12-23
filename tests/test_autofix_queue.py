@@ -11,7 +11,7 @@ from sqlalchemy import delete, select, update
 from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.core.valkey import create_valkey
-from erivo.domains.autofix.evidence_repository import EvidenceRepository
+from erivo.domains.autofix.evidence import load_evidence
 from erivo.domains.autofix.models import AutoFixConfig, AutoFixRun
 from erivo.domains.autofix.queue import AutoFixQueue
 from erivo.domains.autofix.repository import AutoFixRepository, Signal
@@ -228,7 +228,6 @@ async def test_queue_rollback_and_project_fairness(resources, monkeypatch):
 
 async def test_evidence_pins_release_and_never_forwards_payload_or_paths(resources):
     db, pipeline, queue = resources
-    repo = EvidenceRepository(db)
     frame = {
         "filename": "/home/user/app/server.py?token=private",
         "in_app": True,
@@ -240,7 +239,7 @@ async def test_evidence_pins_release_and_never_forwards_payload_or_paths(resourc
     payload = orjson.dumps({"release": "v1", "exception": {"values": [exc]}})
     await pipeline.persist_batch([replace(event(), payload=payload)])
     [run] = await queue.claim()
-    evidence = await repo.load(run)
+    evidence = await load_evidence(db, run)
     assert evidence.project.id == 1 and evidence.release == "v1"
     assert evidence.paths == ["home/user/app/server.py"]
     assert evidence.context == {
@@ -254,7 +253,7 @@ async def test_evidence_pins_release_and_never_forwards_payload_or_paths(resourc
             .where(Project.id == 1)
             .values(settings={"scrub": {"deny_keys": ["type"]}})
         )
-    clean = await repo.load(run)
+    clean = await load_evidence(db, run)
     assert clean.release == "a" * 40 and clean.context == {"frames": evidence.context["frames"]}
     for name, value in (
         ("event_id", None),
@@ -265,17 +264,16 @@ async def test_evidence_pins_release_and_never_forwards_payload_or_paths(resourc
         old = getattr(run, name)
         setattr(run, name, value)
         with pytest.raises(ExecutionError, match="missing_event"):
-            await repo.load(run)
+            await load_evidence(db, run)
         setattr(run, name, old)
 
 
 async def test_evidence_rejects_absent_and_malformed_evidence(resources):
     db, pipeline, queue = resources
-    repo = EvidenceRepository(db)
     await pipeline.persist_batch([event()])
     [run] = await queue.claim()
     with pytest.raises(ExecutionError, match="missing_release"):
-        await repo.load(run)
+        await load_evidence(db, run)
     huge = zstandard.ZstdCompressor(write_content_size=False).compress(
         b"a" * (MAX_EVENT_BYTES + 100)
     )
@@ -287,7 +285,7 @@ async def test_evidence_rejects_absent_and_malformed_evidence(resources):
         async with db.transaction() as session:
             await session.execute(update(Event).values(payload=payload, release="v1"))
         with pytest.raises(ExecutionError, match=reason):
-            await repo.load(run)
+            await load_evidence(db, run)
 
 
 @pytest.fixture
@@ -351,3 +349,19 @@ async def test_postgres_migration_and_competing_workers(postgres):
         assert not await queue.claim()
     finally:
         await db.dispose()
+
+
+async def test_cancelled_rows_do_not_consume_claim_limit(resources):
+    db, pipeline, queue = resources
+    await pipeline.persist_batch([event(fingerprint=str(i)) for i in range(3)])
+    async with db.transaction() as session:
+        ids = list(await session.scalars(select(AutoFixRun.issue_id).order_by(AutoFixRun.id)))
+        await session.execute(update(Issue).where(Issue.id.in_(ids[:2])).values(status="resolved"))
+    [ready] = await queue.claim(2)
+    assert ready.issue_id == ids[2]
+    async with db.session() as session:
+        assert list(await session.scalars(select(AutoFixRun.status).order_by(AutoFixRun.id))) == [
+            "cancelled",
+            "cancelled",
+            "running",
+        ]

@@ -29,7 +29,7 @@ from erivo.domains.alerts.controller import router as alerts
 from erivo.domains.audit.controller import router as audit
 from erivo.domains.autofix.cluster_controller import router as autofix_cluster
 from erivo.domains.autofix.controller import router as autofix
-from erivo.domains.autofix.gateway import router as autofix_gateway
+from erivo.domains.autofix.gateway_controller import router as autofix_gateway
 from erivo.domains.cron.controller import router as cron
 from erivo.domains.dashboard.controller import router as dashboard
 from erivo.domains.discover.controller import router as discover

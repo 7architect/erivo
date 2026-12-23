@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -43,6 +43,8 @@ class AutoFixConfig(Base):
     options: Mapped[dict[str, Any]] = mapped_column(json_type())
     encrypted_key: Mapped[str | None] = mapped_column(Text)
 
+
+PATCH_TTL = timedelta(days=7)
 
 _active = text("status IN ('queued', 'running')")
 _auto = text("trigger <> 'manual'")

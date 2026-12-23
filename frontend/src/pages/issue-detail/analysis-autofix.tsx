@@ -2,6 +2,7 @@ import { CodeSquareIcon } from "@solar-icons/react/linear/code-square";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ErrorAlert } from "@/components/error-alert";
+import { HighlightedCode } from "@/components/highlighted-code";
 import { StatusBadge, type Tone } from "@/components/status-badge";
 import { apiClient } from "@/shared/api/client";
 import type { components } from "@/shared/api/schema";
@@ -36,13 +37,15 @@ export function AnalysisAutoFix({ issueId }: { issueId: number }) {
 	const history = useQuery({
 		queryKey,
 		queryFn: ({ signal }) => unwrap(apiClient.GET(endpoint, { params, signal })),
-		refetchInterval: query => (query.state.data?.items.some(isActiveRun) ? 5000 : false),
+		gcTime: 0,
+		refetchInterval: query =>
+			!query.state.error && query.state.data?.items.some(isActiveRun) ? 5000 : false,
 	});
 	const start = useMutation({
 		mutationFn: () => unwrap(apiClient.POST(endpoint, { params })),
 		onSettled: () => client.invalidateQueries({ queryKey }),
 	});
-	const data = history.data;
+	const data = history.isError ? undefined : history.data;
 	const [latest, ...older] = data?.items ?? [];
 	const busy = start.isPending || data?.items.some(isActiveRun);
 	return (
@@ -55,7 +58,7 @@ export function AnalysisAutoFix({ issueId }: { issueId: number }) {
 				data.mode !== "disabled" && (
 					<Button size="sm" disabled={busy || history.isError} onClick={() => start.mutate()}>
 						{busy && <Spinner aria-hidden />}
-						{t("autofix.start")}
+						{t(data.mode === "suggest" ? "autofix.mode.suggest" : "autofix.start")}
 					</Button>
 				)
 			}
@@ -106,16 +109,37 @@ function RunLabel({ run }: { run: Run }) {
 function Result({ run }: { run: Run }) {
 	const { t } = useTranslation();
 	const pr = pullRequestLink(run.pr_url);
+	const metadata = [
+		run.mode && t(`autofix.mode.${run.mode}`),
+		run.harness && t(`autofix.harness.${run.harness}`),
+		run.model,
+		run.verification && run.mode !== "analyze" && t(`autofix.verification.${run.verification}`),
+		run.attempt > 0 && t("autofix.attempt", { n: run.attempt }),
+	]
+		.filter(Boolean)
+		.join(" · ");
+	const filename = `erivo-${run.id}.patch`;
 	return (
 		<div className="space-y-2">
-			{run.attempt > 0 && (
-				<div className="text-xs text-muted-foreground">
-					{t("autofix.attempt", { n: run.attempt })}
-				</div>
-			)}
+			{metadata && <p className="text-xs text-muted-foreground">{metadata}</p>}
+			{run.base_sha && <code className="text-xs text-muted-foreground">{run.base_sha}</code>}
+			{run.check_status && <p>{t(`autofix.checkStatus.${run.check_status}`)}</p>}
 			{run.summary && <p className="whitespace-pre-wrap">{run.summary}</p>}
 			{run.reason && (
 				<p className="text-muted-foreground">{t("autofix.reason", { reason: run.reason })}</p>
+			)}
+			{run.patch && (
+				<>
+					<HighlightedCode language="diff" code={run.patch} file={filename} />
+					<Button asChild size="sm" variant="outline">
+						<a
+							download={filename}
+							href={`data:text/plain;charset=utf-8,${encodeURIComponent(run.patch)}`}
+						>
+							{t("autofix.download")}
+						</a>
+					</Button>
+				</>
 			)}
 			{pr && (
 				<Button asChild size="sm" variant="outline">

@@ -34,6 +34,8 @@ BODY = {
     "provider": "openai",
     "model": "model",
     "profile": "python-313",
+    "harness": "hermes",
+    "verification": "runner",
     "api_key": "provider-key",
 }
 
@@ -43,7 +45,15 @@ async def resources(tmp_path):
     settings = Settings(
         DATABASE_URL=f"sqlite+aiosqlite:///{tmp_path / 'autofix.db'}",
         AUTOFIX_GITHUB_BINDINGS={42: (1234, 5678)},
-        AUTOFIX_PROFILES={"python-313": {"checks": "python-regression"}},
+        AUTOFIX_GITHUB_APP_ID=1,
+        AUTOFIX_GITHUB_PRIVATE_KEY="placeholder",
+        AUTOFIX_GATEWAY_URL="https://gateway.local/internal/autofix",
+        AUTOFIX_PROFILES={
+            "python-313": {
+                "agent_image": "agent@sha256:" + "1" * 64,
+                "checks_image": "checks@sha256:" + "2" * 64,
+            }
+        },
         SECRET_KEY="test-secret" * 4,
     )
     database = Database(settings)
@@ -247,3 +257,36 @@ async def test_refuse_provider_key_with_development_secret(resources):
     assert (
         await api.put(SETTINGS, json={**BODY, "mode": "disabled", "api_key": ""})
     ).status_code == 200
+
+
+async def test_lite_without_gateway_can_only_use_native_text(resources):
+    api, service, _, settings, _ = resources
+    settings.AUTOFIX_GATEWAY_URL = ""
+    assert (await api.put(SETTINGS, json=BODY)).status_code == 422
+    assert (await api.post(HISTORY)).status_code == 409
+    native = {
+        **BODY,
+        "mode": "suggest",
+        "harness": "native",
+        "profile": "",
+        "verification": "static",
+    }
+    assert (await api.put(SETTINGS, json={**native, "verification": "runner"})).status_code == 422
+    assert (await api.put(SETTINGS, json=native)).status_code == 200
+    assert (await service.runtime(42)).mode == "suggest"
+
+
+async def test_compatible_endpoint_change_requires_new_key_and_consent(resources):
+    api, service, _, settings, _ = resources
+    settings.AUTOFIX_COMPATIBLE_URL = "https://first.example/v1"
+    body = {**BODY, "provider": "compatible", "compatible_url": settings.AUTOFIX_COMPATIBLE_URL}
+    assert (await api.put(SETTINGS, json=body)).status_code == 200
+    settings.AUTOFIX_COMPATIBLE_URL = "https://second.example/v1"
+    assert await service.runtime(42) is None
+    view = (await api.get(SETTINGS)).json()
+    assert not view["has_api_key"] and not view["consent"]
+    body["version"] = 1
+    assert (await api.put(SETTINGS, json=body)).status_code == 409
+    body["compatible_url"] = view["compatible_url"]
+    assert (await api.put(SETTINGS, json={**body, "api_key": None})).status_code == 422
+    assert (await api.put(SETTINGS, json={**body, "api_key": "new-key"})).status_code == 200

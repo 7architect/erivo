@@ -1759,17 +1759,19 @@
     "invalidRepository": "Enter an HTTPS repository URL on github.com or gitlab.com.",
     "branch": "Base branch",
     "repositoryHint": "AutoFix requires GitHub. After changing the repository or branch, save the project and enable AutoFix again.",
-    "description": "Hermes periodically analyzes new issues and regressions in a separate Kubernetes job for each issue.",
+    "description": "Analyze new issues and regressions on schedule or run AutoFix manually from Analysis.",
     "modeLabel": "Mode",
     "mode": {
       "disabled": "Disabled",
       "analyze": "Analysis only",
-      "draft_pr": "Analysis and draft PR"
+      "draft_pr": "Analysis and draft PR",
+      "suggest": "Suggest a fix"
     },
     "info": {
       "disabled": "AutoFix is disabled in project settings.",
-      "analyze": "Hermes reviews the code and saves a report without making changes on GitHub.",
-      "draft_pr": "If the fix passes checks, Erivo will open a draft PR on GitHub for review."
+      "analyze": "Review the code and save a report without writing to GitHub.",
+      "draft_pr": "Allow Erivo to push a branch and open a draft PR. This may trigger CI.",
+      "suggest": "Review and download the proposed patch in Analysis. Erivo won’t write to GitHub."
     },
     "profile": "Kubernetes profile",
     "pickProfile": "Choose a profile",
@@ -1780,7 +1782,8 @@
     "providers": {
       "openai": "OpenAI",
       "openrouter": "OpenRouter",
-      "anthropic": "Anthropic"
+      "anthropic": "Anthropic",
+      "compatible": "OpenAI-compatible API"
     },
     "model": "Model ID",
     "key": "API key",
@@ -1809,7 +1812,27 @@
       "new_issue": "New issue",
       "regression": "Regression",
       "manual": "Manual"
-    }
+    },
+    "agent": "Agent",
+    "checks": "Verification",
+    "harness": {
+      "native": "Erivo Native",
+      "hermes": "Hermes"
+    },
+    "verification": {
+      "static": "Static checks only",
+      "runner": "Isolated tests in Kubernetes",
+      "ci": "CI after publication"
+    },
+    "checkStatus": {
+      "not_run": "Tests not run",
+      "passed": "Tests passed",
+      "failed": "Tests failed",
+      "pending_ci": "Waiting for CI"
+    },
+    "download": "Download patch",
+    "gatewayRequired": "Ask the operator to configure AUTOFIX_GATEWAY_URL for Kubernetes.",
+    "endpointRequired": "This API endpoint is no longer configured."
   },
   "analysis": {
     "suspects": "Suspect commits",

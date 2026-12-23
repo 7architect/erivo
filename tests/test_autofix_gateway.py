@@ -13,14 +13,10 @@ from test_autofix_settings import resources as resources
 
 from erivo.api.errors import DomainError, install_errors
 from erivo.core.crypto import SecretBox
-from erivo.domains.autofix.gateway import (
-    MAX_REQUEST,
-    MAX_RESPONSE,
-    Gateway,
-    Result,
-    capability,
-    router,
-)
+from erivo.domains.autofix.gateway import Gateway, capability
+from erivo.domains.autofix.gateway_controller import MAX_REQUEST, router
+from erivo.domains.autofix.gateway_schemas import Result
+from erivo.domains.autofix.model_client import MAX_RESPONSE
 from erivo.domains.autofix.models import AutoFixRun
 from erivo.domains.autofix.queue import AutoFixQueue
 
@@ -31,7 +27,11 @@ CHAT = "v1/chat/completions"
 @pytest.fixture
 async def live(resources, request):
     api, service, database, settings, _ = resources
-    body = {**BODY, "mode": "draft_pr", **getattr(request, "param", {})}
+    body = {
+        **BODY,
+        "mode": "draft_pr",
+        **getattr(request, "param", {}),
+    }
     assert (await api.put(SETTINGS, json=body)).status_code == 200
     assert (await api.post(HISTORY)).status_code == 200
     queue = AutoFixQueue(database)
@@ -106,6 +106,7 @@ async def test_capability_and_result(live, resources):
         {"execution_id": "other"},
         {"base_sha": "b" * 40},
         {"verified": True},
+        {"summary": "bad\x00report"},
         {"extra": 1},
     ]:
         assert (await client.post("result", json={**result, **change})).status_code == 422
@@ -207,7 +208,7 @@ async def test_provider_proxy(live, endpoint):
     assert (await client.post(CHAT, json={"messages": MESSAGES})).status_code == 429
 
 
-@pytest.mark.parametrize("live", [{"mode": "analyze"}], indirect=True)
+@pytest.mark.parametrize("live", [{"mode": "analyze", "verification": "static"}], indirect=True)
 async def test_analysis_cannot_patch_or_submit_checks(live):
     client, queue, run, state, result, *_ = live
     tools = [{"type": "function", "function": {"name": "apply_patch"}}]
@@ -216,3 +217,23 @@ async def test_analysis_cannot_patch_or_submit_checks(live):
     assert (await client.post("result", json=result)).status_code == 422
     assert await queue.checkpoint(run, {**state, "phase": "checks"})
     assert (await client.get("input")).status_code == 403
+
+
+@pytest.mark.parametrize("live", [{"mode": "suggest", "verification": "static"}], indirect=True)
+async def test_suggestion_accepts_agent_edits_without_checks(live):
+    client, queue, run, state, result, *_ = live
+    assert (await client.post("result", json=result)).status_code == 204
+    assert await queue.checkpoint(run, {**state, "phase": "checks"})
+    assert (await client.get("input")).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "live",
+    [{"harness": "native", "mode": "suggest", "verification": "static", "profile": ""}],
+    indirect=True,
+)
+async def test_gateway_denies_native_agent(live):
+    client, *_, calls, _ = live
+    assert (await client.get("input")).status_code == 403
+    assert (await client.post(CHAT, json={"messages": MESSAGES})).status_code == 403
+    assert not calls

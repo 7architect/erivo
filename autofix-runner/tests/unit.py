@@ -34,6 +34,15 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn("+    return value * 2", workspace.compare_release("calc.py"))
         self.assertEqual(workspace.changes(), {"calc.py": FIX})
 
+    def test_static_suggestion_only_edits_existing_files(self):
+        workspace = Workspace(
+            {**task, "mode": "suggest", "verification": "static", "files": {"app.js": "old"}}
+        )
+        workspace.apply_patch("app.js", "old", "new")
+        with self.assertRaises(ValueError):
+            workspace.apply_patch(TEST_PATH, "", TEST)
+        self.assertEqual(workspace.changes(), {"app.js": "new"})
+
     def test_bad_paths(self):
         for path in ("", ".git/secret", "/etc/passwd", "./file", "x/../y", "x//y", "a\\b"):
             with self.subTest(path=path), self.assertRaises(ValueError):

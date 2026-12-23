@@ -14,12 +14,14 @@ from dishka import Provider, Scope, make_async_container, provide
 from dishka.integrations.fastapi import setup_dishka
 from fastapi import FastAPI
 from sqlalchemy import update
+from test_autofix_github import key as key
 from test_autofix_settings import BODY, HISTORY, SETTINGS
 from test_autofix_settings import resources as resources
 
 from erivo.api.errors import install_errors
 from erivo.core.crypto import SecretBox
-from erivo.domains.autofix.gateway import Gateway, router
+from erivo.domains.autofix.gateway import Gateway
+from erivo.domains.autofix.gateway_controller import router
 from erivo.domains.autofix.github import GitHubApp, Snapshot
 from erivo.domains.autofix.models import AutoFixRun
 from erivo.domains.autofix.queue import AutoFixQueue
@@ -75,11 +77,7 @@ class Jobs:
     cancel = cleanup
 
 
-@pytest.mark.parametrize("scenario", ["ok", "analyze", "restart", "failed", "missing"])
-async def test_full_service(resources, scenario):
-    api, configs, db, settings, _ = resources
-    mode = "analyze" if scenario == "analyze" else "draft_pr"
-    assert (await api.put(SETTINGS, json={**BODY, "mode": mode})).status_code == 200
+async def add_event(db):
     now = datetime.now(UTC)
     event = {
         "message": "private",
@@ -100,6 +98,15 @@ async def test_full_service(resources, scenario):
                 payload=zstandard.ZstdCompressor().compress(orjson.dumps(event)),
             )
         )
+
+
+@pytest.mark.parametrize("scenario", ["ok", "analyze", "restart", "failed", "missing"])
+async def test_full_service(resources, scenario):
+    api, configs, db, settings, _ = resources
+    mode = "analyze" if scenario == "analyze" else "draft_pr"
+    assert (await api.put(SETTINGS, json={**BODY, "mode": mode})).status_code == 200
+    await add_event(db)
+    now = datetime.now(UTC)
     run_id = (await api.post(HISTORY)).json()["id"]
     queue = AutoFixQueue(db)
     box = SecretBox(settings.SECRET_KEY)
@@ -134,7 +141,7 @@ async def test_full_service(resources, scenario):
     finally:
         await container.close()
     run = await queue.current(run_id)
-    assert run.state == {}
+    assert run.state["base_sha"] == "a" * 40 and "input" not in run.state
     assert jobs.started == (
         ["agent"] if scenario in ("missing", "analyze") else ["agent", "checks"]
     )
@@ -193,7 +200,108 @@ async def test_scheduler_uses_selected_backend_and_stops():
 
 def test_scheduler_rejects_unsafe_default_secret():
     from erivo.core.settings import Settings
-    from erivo.tasks.autofix import runtime_config
+    from erivo.domains.autofix.settings import runtime_config
 
     with pytest.raises(ValueError, match="SECRET_KEY"):
         runtime_config(Settings(SECRET_KEY="short"))
+
+
+@pytest.mark.parametrize("scenario", ["suggest", "stale", "retry", "revoked"])
+async def test_lite_without_runner(resources, monkeypatch, scenario, key):
+    import subprocess
+
+    import test_autofix_github as gh
+    from test_autofix_settings import MEMBER
+
+    from erivo.domains.autofix import native
+    from erivo.domains.autofix.repository import AutoFixRepository
+
+    api, configs, db, settings, users = resources
+    settings.AUTOFIX_PROFILES = {}
+    settings.AUTOFIX_GATEWAY_URL = ""
+    settings.AUTOFIX_GITHUB_BINDINGS = {42: (3, 4)}
+    publication = scenario in ("retry", "revoked")
+    body = {
+        **BODY,
+        "mode": "draft_pr" if publication else "suggest",
+        "profile": "",
+        "harness": "native",
+        "verification": "static",
+    }
+    assert (await api.put(SETTINGS, json=body)).status_code == 200
+    await add_event(db)
+    run_id = (await api.post(HISTORY)).json()["id"]
+    queue = AutoFixQueue(db)
+    github = gh.GitHub(key)
+    monkeypatch.setattr(gh, "REPO", "org/project")
+    monkeypatch.setattr(gh, "FILE", "pkg/f.py")
+    monkeypatch.setattr(gh, "BRANCH", f"erivo/fix-12-{run_id}")
+    github.expected_paths = {gh.FILE}
+    github.fail_first_pull = publication
+    github.allow_write = publication
+
+    calls = []
+
+    async def complete(http, config, payload):
+        assert (
+            not calls
+            and "tools" not in payload
+            and "private" not in payload["messages"][1]["content"]
+        )
+        calls.append(payload)
+        if scenario == "stale":
+            github.base = gh.HEAD
+        fix = {"summary": "Original report", "changes": {gh.FILE: "value = 2\n"}}
+        return {"choices": [{"message": {"content": orjson.dumps(fix).decode()}}]}
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("No runner or subprocess allowed")
+
+    monkeypatch.setattr(native.model_client, "complete", complete)
+    monkeypatch.setattr(subprocess, "Popen", forbidden)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(github.handle)) as http:
+        app = GitHubApp(http, 1, key, settings.AUTOFIX_GITHUB_BINDINGS)
+        service = AutoFixService(db, settings, configs, queue, SecretBox(settings.SECRET_KEY), app)
+        await service.batch(forbidden)
+        run = await queue.current(run_id)
+        assert len(calls) == 1
+        if publication:
+            assert run.status == "queued" and run.reason == "github_http_503"
+            assert run.state["phase"] == "publish" and "Original report" not in str(run.state)
+            if scenario == "revoked":
+                settings.AUTOFIX_GITHUB_BINDINGS.clear()
+            async with db.transaction() as session:
+                await session.execute(update(AutoFixRun).values(due_at=datetime.now(UTC)))
+            await service.batch(forbidden)
+            run = await queue.current(run_id)
+            assert github.posts.count("/git/refs") == 1
+            if scenario == "revoked":
+                assert run.status == "cancelled" and not github.pulls
+            else:
+                assert run.summary == "Original report" and run.pr_url.endswith("/pull/9")
+                assert len(github.pulls) == 1
+            return
+    assert not github.posts
+    if scenario == "stale":
+        assert run.reason == "github_base_changed" and "patch" not in run.state
+        return
+    assert run.state["patch"].startswith("enc:") and "value =" not in str(run.state)
+
+    async def history():
+        return (await api.get(HISTORY)).json()["items"][0]
+
+    item = await history()
+    assert "+value = 2" in item["patch"] and item["check_status"] == "not_run"
+    assert item["base_sha"] == gh.BASE and item["harness"] == "native"
+    manager = users[0]
+    users[0] = MEMBER
+    assert (await history())["patch"] is None
+    users[0] = manager
+    async with db.transaction() as session:
+        await session.execute(
+            update(AutoFixRun).values(finished_at=datetime.now(UTC) - timedelta(days=8))
+        )
+    assert (await history())["patch"] is None
+    async with db.transaction() as session:
+        await AutoFixRepository(session).expire_patches(datetime.now(UTC) - timedelta(days=7))
+    assert "patch" not in (await queue.current(run.id)).state

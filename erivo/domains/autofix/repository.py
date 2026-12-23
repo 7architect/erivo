@@ -13,7 +13,7 @@ from erivo.domains.issues.models import Issue
 from erivo.domains.projects.models import Project
 from erivo.domains.projects.repository import ProjectRepository
 
-ENABLED = ("analyze", "draft_pr")
+ENABLED = ("analyze", "suggest", "draft_pr")
 ACTIVE = ("queued", "running")
 
 
@@ -58,6 +58,17 @@ class AutoFixRepository:
                 finished_at=datetime.now(UTC),
             )
         )
+
+    async def expire_patches(self, before: datetime) -> None:
+        query = (
+            select(AutoFixRun)
+            .where(
+                AutoFixRun.finished_at <= before, AutoFixRun.state["patch"].as_string().is_not(None)
+            )
+            .limit(100)
+        )
+        for run in await self._session.scalars(query):
+            run.state = {key: value for key, value in run.state.items() if key != "patch"}
 
     async def history(self, issue_id: int, limit: int = 20) -> list[AutoFixRun]:
         query = (
@@ -157,16 +168,19 @@ class AutoFixRepository:
             )
 
     @staticmethod
-    def _runs():
-        eligible = and_(
+    def _eligible():
+        return and_(
             Project.is_active.is_(True),
             Issue.status == "unresolved",
             Issue.project_id == AutoFixRun.project_id,
             AutoFixConfig.mode.in_(ENABLED),
             AutoFixConfig.version == AutoFixRun.config_version,
         )
+
+    @staticmethod
+    def _runs():
         return (
-            select(AutoFixRun, eligible.label("eligible"))
+            select(AutoFixRun, AutoFixRepository._eligible().label("eligible"))
             .join(Project, Project.id == AutoFixRun.project_id)
             .join(Issue, Issue.id == AutoFixRun.issue_id)
             .outerjoin(AutoFixConfig, AutoFixConfig.project_id == AutoFixRun.project_id)
@@ -195,23 +209,31 @@ class AutoFixRepository:
             )
             .exists()
         )
-        due = (AutoFixRun.status.in_(ACTIVE), AutoFixRun.due_at <= now, ~checking)
+        due = (AutoFixRun.status.in_(ACTIVE), AutoFixRun.due_at <= now)
+        eligible = self._eligible()
+        stale = (
+            self._runs()
+            .where(*due, eligible.is_not(True))
+            .limit(limit)
+            .with_for_update(of=AutoFixRun, skip_locked=True)
+        )
+        for run, _ in await self._session.execute(stale):
+            self.cancel(run, now)
+        native = and_(
+            AutoFixConfig.options["harness"].as_string() == "native",
+            AutoFixConfig.options["verification"].as_string() != "runner",
+        )
         ordered = select(AutoFixRun.id, rank.label("position")).join(Issue).where(*due).subquery()
         query = (
             self._runs()
+            .where(eligible, ~checking | native)
             .join(ordered, ordered.c.id == AutoFixRun.id)
             .where(*due)
             .order_by(ordered.c.position, AutoFixRun.due_at, AutoFixRun.id)
             .limit(limit)
             .with_for_update(of=AutoFixRun, skip_locked=True)
         )
-        runs: list[AutoFixRun] = []
-        for run, eligible in await self._session.execute(query):
-            if eligible:
-                runs.append(run)
-            else:
-                self.cancel(run, now)
-        return runs
+        return list(await self._session.scalars(query))
 
     async def locked(self, run_id: int, now: datetime) -> AutoFixRun | None:
         await self._sqlite_writer()

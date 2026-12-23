@@ -16,9 +16,17 @@ from erivo.api.errors import DomainError
 from erivo.core.crypto import ENCRYPTED_PREFIX, SecretBox
 from erivo.core.db import Database
 from erivo.core.settings import Settings
-from erivo.domains.autofix.evidence_repository import EvidenceRepository
-from erivo.domains.autofix.gateway import Result, capability
-from erivo.domains.autofix.github import GitHubApp, GitHubError, Snapshot, validate_changes
+from erivo.domains.autofix import native
+from erivo.domains.autofix.evidence import load_evidence
+from erivo.domains.autofix.gateway import capability
+from erivo.domains.autofix.gateway_schemas import Result
+from erivo.domains.autofix.github import (
+    GitHubApp,
+    GitHubError,
+    Snapshot,
+    patch_diff,
+    validate_changes,
+)
 from erivo.domains.autofix.models import AutoFixRun
 from erivo.domains.autofix.queue import AutoFixQueue
 from erivo.domains.autofix.runtime import (
@@ -53,7 +61,7 @@ class AutoFixService:
         box: SecretBox,
         github: GitHubApp,
     ) -> None:
-        self._evidence = EvidenceRepository(database)
+        self._database = database
         self._settings = settings
         self._configs = configs
         self._queue = queue
@@ -75,12 +83,20 @@ class AutoFixService:
 
     async def _project_run(self, run: AutoFixRun, backend_for: BackendFactory) -> None:
         try:
+            config = await self._configs.runtime(run.project_id)
+            if (
+                not config
+                or run.state.get("phase") == "publish"
+                or (config.harness == "native" and config.verification != "runner")
+            ):
+                await self.process(run, None)
+                return
             async with backend_for(run.project_id) as backend:
                 await self.process(run, backend)
         except ExecutionError as exc:
             await self._queue.finish(run, "failed", reason=exc.reason, retryable=exc.retryable)
 
-    async def process(self, run: AutoFixRun, backend: ExecutionBackend) -> None:
+    async def process(self, run: AutoFixRun, backend: ExecutionBackend | None) -> None:
         # Cancellation of the scheduler leaves the checkpoint and Job intact for reclaim.
         try:
             await self._advance(run, backend)
@@ -98,7 +114,7 @@ class AutoFixService:
         except (KeyError, ValueError, TypeError):
             await self._queue.finish(run, "failed", reason="invalid_execution_state")
         # Revoke the capability before deleting a failed or cancelled Job.
-        if run.state.get("ref") and not run.state.get("completed"):
+        if backend and run.state.get("ref") and not run.state.get("completed"):
             # finish() may have lost its lease to another owner of this same Job.
             current = await self._queue.current(run.id)
             if current and current.status == "running":
@@ -112,7 +128,7 @@ class AutoFixService:
         config = await self._configs.runtime(run.project_id)
         if not config or config.version != run.config_version:
             raise _CancelledError("configuration_changed")
-        if run.state.get("phase") == "checks" and config.mode != "draft_pr":
+        if run.state.get("phase") == "checks" and config.verification != "runner":
             raise _CancelledError("configuration_changed")
         return config
 
@@ -125,6 +141,9 @@ class AutoFixService:
         execution_id = str(uuid4())
         raw = orjson.dumps({**task, "execution_id": execution_id})
         state = {
+            "history": {
+                k: task[k] for k in ("base_sha", "mode", "model", "harness", "verification")
+            },
             "execution_id": execution_id,
             "phase": phase,
             "deadline": (datetime.now(UTC) + PHASE_TIMEOUT).isoformat(),
@@ -133,37 +152,31 @@ class AutoFixService:
         }
         await self._checkpoint(run, state)
 
-    async def _advance(self, run: AutoFixRun, backend: ExecutionBackend) -> None:
+    async def _advance(self, run: AutoFixRun, backend: ExecutionBackend | None) -> None:
         config = await self._authorize(run)
+        checks = config.verification == "runner" and config.mode != "analyze"
+        if run.state.get("phase") == "publish":
+            await self._publish(run, orjson.loads(self._decrypt(run.state["input"])))
+            return
         if not run.state:
-            evidence = await self._evidence.load(run)
-            async with asyncio.timeout(75):
-                snapshot = await self._github.snapshot(
-                    evidence.project, evidence.release, evidence.paths
-                )
-            task = {
-                **asdict(snapshot),
-                "context": evidence.context,
-                "mode": config.mode,
-                "provider": config.provider,
-                "model": config.model,
-            }
-            await self._start(run, "agent", task)
+            await self._prepare(run, config, checks)
+        if run.state["phase"] not in ("agent", "checks"):
+            raise ExecutionError("invalid_phase")
+        task, result = await self._execute(run, backend)
         if run.state["phase"] == "agent":
-            task, result = await self._execute(run, backend)
             if not result.changes:
                 await self._queue.finish(run, "succeeded", summary=result.summary)
                 return
-            if config.mode != "draft_pr":
-                raise _CancelledError("configuration_changed")
-            await asyncio.to_thread(validate_changes, _snapshot(task), result.changes)
-            await self._start(
-                run, "checks", {**task, "changes": result.changes, "summary": result.summary}
+            if config.mode == "analyze":
+                raise ExecutionError("unexpected_changes")
+            await asyncio.to_thread(
+                validate_changes, _snapshot(task), result.changes, python=checks
             )
-        if run.state["phase"] != "checks":
-            raise ExecutionError("invalid_phase")
-        task, result = await self._execute(run, backend)
-        if not result.verified or result.changes:
+            task.update(changes=result.changes, summary=result.summary)
+            if checks:
+                await self._start(run, "checks", task)
+                task, result = await self._execute(run, backend)
+        if run.state["phase"] == "checks" and (not result.verified or result.changes):
             await self._queue.finish(
                 run,
                 "failed",
@@ -171,16 +184,68 @@ class AutoFixService:
                 summary=f"{task['summary']}\n{result.summary}"[:4000],
             )
             return
-        evidence = await self._evidence.load(run)
-        await self._authorize(run)
+        # A GitHub retry must reuse exactly the approved snapshot, patch and report.
+        await self._checkpoint(
+            run,
+            {
+                "phase": "publish",
+                "history": {
+                    **run.state["history"],
+                    "check_status": "passed" if checks else "not_run",
+                },
+                "input": self._box.encrypt(orjson.dumps(task).decode()),
+            },
+        )
+        await self._publish(run, task)
+
+    async def _prepare(self, run: AutoFixRun, config: RuntimeConfig, checks: bool) -> None:
+        evidence = await load_evidence(self._database, run)
         async with asyncio.timeout(75):
-            url = await self._github.publish(
-                evidence.project, _snapshot(task), task["changes"], run.id, run.issue_id
+            snapshot = await self._github.snapshot(
+                evidence.project, evidence.release, evidence.paths, python=checks
             )
-        await self._queue.finish(run, "succeeded", summary=task["summary"], pr_url=url)
+        task = {
+            **asdict(snapshot),
+            "context": evidence.context,
+            "mode": config.mode,
+            "provider": config.provider,
+            "model": config.model,
+            "harness": config.harness,
+            "verification": config.verification,
+        }
+        await self._start(run, "agent", task)
+
+    async def _publish(self, run: AutoFixRun, task: dict[str, Any]) -> None:
+        evidence = await load_evidence(self._database, run)
+        config = await self._authorize(run)
+        snapshot = _snapshot(task)
+        if (
+            task["mode"] != config.mode
+            or task["verification"] != config.verification
+            or (snapshot.repo, snapshot.branch) != (config.repository, config.branch)
+        ):
+            raise _CancelledError("configuration_changed")
+        url = patch = None
+        async with asyncio.timeout(75):
+            if config.mode == "suggest":
+                await self._github.ensure_current(evidence.project, snapshot)
+                diff = await asyncio.to_thread(patch_diff, snapshot, task["changes"])
+                patch = self._box.encrypt(diff)
+            elif config.mode == "draft_pr":
+                url = await self._github.publish(
+                    evidence.project,
+                    snapshot,
+                    task["changes"],
+                    run.id,
+                    run.issue_id,
+                    verified=config.verification == "runner",
+                )
+            else:
+                raise ExecutionError("unexpected_changes")
+        await self._queue.finish(run, "succeeded", summary=task["summary"], pr_url=url, patch=patch)
 
     async def _execute(
-        self, run: AutoFixRun, backend: ExecutionBackend
+        self, run: AutoFixRun, backend: ExecutionBackend | None
     ) -> tuple[dict[str, Any], Result]:
         config = await self._authorize(run)
         state = run.state
@@ -193,6 +258,10 @@ class AutoFixService:
             or (task["repo"], task["branch"]) != (config.repository, config.branch)
         ):
             raise ExecutionError("invalid_execution_state")
+        if state["phase"] == "agent" and config.harness == "native":
+            return task, await native.propose(config, task)
+        if not backend:
+            raise ExecutionError("runner_unavailable")
         if not state.get("completed"):
             await self._observe(run, backend, config, raw)
         current = await self._queue.current(run.id)

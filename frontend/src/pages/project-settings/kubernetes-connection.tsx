@@ -53,9 +53,11 @@ export function KubernetesConnection(path: ProjectPath) {
 	const data = query.data;
 	const checking = data?.status === "checking" && !query.error;
 	return (
-		<section aria-labelledby="af-cluster" className="min-w-0 space-y-3 border-b pb-4">
+		<section aria-labelledby="af-cluster" className="min-w-0 space-y-3 border-t pt-4">
 			<div className="flex flex-wrap items-center justify-between gap-2">
-				<h3 id="af-cluster" className="text-sm font-medium">
+				<h3 id="af-cluster" className="flex items-center gap-2 text-sm font-medium">
+					{/* kubernetes/kubernetes · logo/logo.svg */}
+					<img src="/brand/integrations/kubernetes.svg" className="size-5" alt="" />
 					{t("autofix.cluster.title")}
 				</h3>
 				<div role="status" className="flex items-center gap-2">

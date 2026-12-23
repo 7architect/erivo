@@ -1,10 +1,11 @@
-"""GitHub App snapshots and publication for the Python AutoFix profile."""
+"""GitHub App snapshots and publication for AutoFix."""
 
 import asyncio
 import base64
 import re
 from dataclasses import dataclass
-from difflib import SequenceMatcher
+from difflib import SequenceMatcher, unified_diff
+from io import StringIO
 
 import httpx
 
@@ -16,16 +17,36 @@ TEST = "tests/test_erivo_regression.py"
 MAX_BYTES = 64 * 1024
 MAX_FILES = 5
 MAX_LINES = 200
+SOURCE_EXTENSIONS = frozenset(
+    {
+        "py",
+        "js",
+        "jsx",
+        "ts",
+        "tsx",
+        "go",
+        "java",
+        "kt",
+        "rs",
+        "rb",
+        "php",
+        "cs",
+        "cpp",
+        "c",
+        "h",
+        "swift",
+    }
+)
 EXCLUDED = frozenset(
     {
-        "conftest.py",
-        "settings.py",
-        "config.py",
-        "setup.py",
-        "secrets.py",
-        "credentials.py",
-        "sitecustomize.py",
-        "usercustomize.py",
+        "conftest",
+        "settings",
+        "config",
+        "setup",
+        "secrets",
+        "credentials",
+        "sitecustomize",
+        "usercustomize",
         "migrations",
         "deploy",
         "ci",
@@ -45,11 +66,13 @@ class Snapshot:
     release_files: dict[str, str]
 
 
-def _source(path: str) -> bool:
+def _source(path: str, *, python: bool) -> bool:
+    stem, _, ext = path.rpartition(".")
     return (
         len(path) <= 256
-        and bool(re.fullmatch(r"(?:[\w-]+/)*[\w-]+\.py", path, re.ASCII))
-        and not EXCLUDED.intersection(path.lower().split("/"))
+        and (ext == "py" if python else ext in SOURCE_EXTENSIONS)
+        and bool(re.fullmatch(r"(?:[\w-]+/)*[\w-]+", stem, re.ASCII))
+        and not EXCLUDED.intersection(stem.lower().split("/"))
         and not path.rsplit("/", 1)[-1].startswith("test_")
     )
 
@@ -59,22 +82,42 @@ def _check_text(text: str) -> None:
         raise GitHubError("github_invalid_source")
 
 
-def validate_changes(snapshot: Snapshot, changes: dict[str, str]) -> None:
-    """Only permit known source files and one new regression test."""
-    if TEST not in changes or not 2 <= len(changes) <= MAX_FILES:
+def validate_changes(snapshot: Snapshot, changes: dict[str, str], *, python: bool = True) -> None:
+    """Only the isolated Python profile can add its prescribed regression test."""
+    if not 1 <= len(changes) <= MAX_FILES or (python and (TEST not in changes or len(changes) < 2)):
         raise GitHubError("github_invalid_patch")
     count = 0
     for path, content in changes.items():
-        if path != TEST and (not _source(path) or path not in snapshot.files):
+        if python and path == TEST:
+            if path in snapshot.files:
+                raise GitHubError("github_test_conflict")
+        elif path not in snapshot.files or not _source(path, python=python):
             raise GitHubError("github_forbidden_path")
         original = snapshot.files.get(path, "")
         if not content.strip() or content == original:
             raise GitHubError("github_invalid_patch")
         _check_text(content)
-        matcher = SequenceMatcher(None, original.splitlines(True), content.splitlines(True))
+        matcher = SequenceMatcher(
+            None, StringIO(original).readlines(), StringIO(content).readlines()
+        )
         count += sum((b - a) + (d - c) for op, a, b, c, d in matcher.get_opcodes() if op != "equal")
         if count > MAX_LINES:
             raise GitHubError("github_diff_budget")
+
+
+def patch_diff(snapshot: Snapshot, changes: dict[str, str]) -> str:
+    """Render a validated patch, preserving missing final newlines for git apply."""
+    lines: list[str] = []
+    for path, content in changes.items():
+        original = snapshot.files.get(path, "")
+        source = f"a/{path}" if path in snapshot.files else "/dev/null"
+        for line in unified_diff(
+            StringIO(original).readlines(), StringIO(content).readlines(), source, f"b/{path}"
+        ):
+            lines.append(line)
+            if not line.endswith("\n"):
+                lines.append("\n\\ No newline at end of file\n")
+    return "".join(lines)
 
 
 def _ref(ref: str) -> str:
@@ -118,19 +161,24 @@ async def _tree(api: GitHubAPI, commit_sha: str) -> tuple[str, dict[str, Object]
     return tree_sha, {str(item.get("path")): item for item in rows(tree.get("tree"))}
 
 
-def _paths(tree: dict[str, Object], frames: list[str]) -> list[str]:
-    sources = {p for p in tree if _source(p)}
+def _paths(tree: dict[str, Object], frames: list[str], *, python: bool = True) -> list[str]:
+    sources = {p for p in tree if _source(p, python=python)}
     selected: list[str] = []
     for frame in frames[:12]:
-        candidates = [
-            path
-            for path in sources
-            if frame == path or frame.endswith("/" + path) or path.endswith("/" + frame)
-        ]
-        if len(candidates) > 1:
-            raise GitHubError("github_ambiguous_frame")
-        if candidates and candidates[0] not in selected:
-            selected.append(candidates[0])
+        path = (
+            frame
+            if frame in sources
+            else max((p for p in sources if frame.endswith("/" + p)), key=len, default=None)
+        )
+        if path is None:
+            candidates = [p for p in sources if p.endswith("/" + frame)]
+            if len(candidates) > 1:
+                raise GitHubError("github_ambiguous_frame")
+            if not candidates:
+                continue
+            path = candidates[0]
+        if path not in selected:
+            selected.append(path)
         if len(selected) == MAX_FILES:
             break
     if not selected:
@@ -180,14 +228,14 @@ class GitHubApp:
         )
 
     async def snapshot(
-        self, project: Project, release_ref: str, frame_paths: list[str]
+        self, project: Project, release_ref: str, frame_paths: list[str], *, python: bool = True
     ) -> Snapshot:
         api = await self._connect(project, write=False)
         repo = api.repo
         base = sha(await _head(api, repo.branch))
         release = await _release(api, release_ref)
         _, released = await _tree(api, release)
-        paths = _paths(released, frame_paths)
+        paths = _paths(released, frame_paths, python=python)
         current = released if release == base else (await _tree(api, base))[1]
         cache: dict[str, str] = {}
         files: dict[str, str] = {}
@@ -199,6 +247,17 @@ class GitHubApp:
             release_files[path] = await _source_file(api, released[path], cache)
         return Snapshot(repo.path, repo.branch, base, release, files, release_files)
 
+    async def _target(self, project: Project, snapshot: Snapshot, *, write: bool) -> GitHubAPI:
+        api = await self._connect(project, write=write)
+        if (api.repo.path, api.repo.branch) != (snapshot.repo, snapshot.branch):
+            raise GitHubError("github_target_changed")
+        return api
+
+    async def ensure_current(self, project: Project, snapshot: Snapshot) -> None:
+        api = await self._target(project, snapshot, write=False)
+        if snapshot.base_sha != await _head(api, snapshot.branch):
+            raise GitHubError("github_base_changed")
+
     async def publish(
         self,
         project: Project,
@@ -206,11 +265,11 @@ class GitHubApp:
         changes: dict[str, str],
         run_id: int,
         issue_id: int,
+        *,
+        verified: bool = True,
     ) -> str:
-        await asyncio.to_thread(validate_changes, snapshot, changes)
-        api = await self._connect(project, write=True)
-        if (api.repo.path, api.repo.branch) != (snapshot.repo, snapshot.branch):
-            raise GitHubError("github_target_changed")
+        await asyncio.to_thread(validate_changes, snapshot, changes, python=verified)
+        api = await self._target(project, snapshot, write=True)
         branch = f"erivo/fix-{issue_id}-{run_id}"
         marker = f"<!-- erivo-autofix:{project.id}:{issue_id}:{run_id} -->"
         existing = await _previous(api, branch, marker)
@@ -226,11 +285,15 @@ class GitHubApp:
             or await _head(api, snapshot.branch) != snapshot.base_sha
         ):
             raise GitHubError("github_target_changed")
+        checks = (
+            "The isolated regression check failed on the base snapshot and passed with this patch."
+            if verified
+            else "Static patch checks passed. Tests were not run."
+        )
         body = (
             f"{marker}\n\nAutomated draft for Erivo issue {issue_id}. Review before merging.\n\n"
             f"Release `{snapshot.release_sha}` · base `{snapshot.base_sha}`.\n\n"
-            "The isolated regression check failed on the base snapshot and passed with "
-            "this patch. Run the repository's full CI before merging."
+            f"{checks} Run the repository's full CI before merging."
         )
         data = await api.post(
             "/pulls",
@@ -263,7 +326,9 @@ async def _build_tree(
 ) -> str:
     tree_sha, files = await _tree(api, snapshot.base_sha)
     test = f"tests/test_erivo_regression_{run_id}.py"
-    if test in files or ("tests" in files and files["tests"].get("type") != "tree"):
+    if TEST in changes and (
+        test in files or ("tests" in files and files["tests"].get("type") != "tree")
+    ):
         raise GitHubError("github_test_conflict")
     nodes: list[Object] = []
     for path, content in changes.items():

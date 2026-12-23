@@ -1777,17 +1777,19 @@
     "invalidRepository": "Укажите полный HTTPS-адрес репозитория на github.com или gitlab.com.",
     "branch": "Основная ветка",
     "repositoryHint": "Для AutoFix нужен GitHub. После смены репозитория или ветки сохраните проект и заново включите AutoFix.",
-    "description": "Hermes периодически анализирует новые ошибки и регрессии в отдельном задании Kubernetes для каждой ошибки.",
+    "description": "AutoFix разбирает новые ошибки и регрессии по расписанию. Запустить его вручную можно на вкладке «Анализ».",
     "modeLabel": "Режим работы",
     "mode": {
       "disabled": "Выключено",
       "analyze": "Только анализ",
-      "draft_pr": "Анализ и черновик PR"
+      "draft_pr": "Анализ и черновик PR",
+      "suggest": "Предложить исправление"
     },
     "info": {
       "disabled": "AutoFix выключен в настройках проекта.",
-      "analyze": "Hermes изучает код и сохраняет отчёт без изменений в GitHub.",
-      "draft_pr": "Если исправление прошло проверки, Erivo откроет черновик PR в GitHub для ревью."
+      "analyze": "Агент изучит код и сохранит отчёт без изменений в GitHub.",
+      "draft_pr": "Разрешить Erivo создать ветку и черновик PR в GitHub. Это может запустить CI.",
+      "suggest": "Патч можно посмотреть и скачать на вкладке «Анализ». В GitHub ничего не изменится."
     },
     "profile": "Профиль Kubernetes",
     "pickProfile": "Выберите профиль",
@@ -1798,7 +1800,8 @@
     "providers": {
       "openai": "OpenAI",
       "openrouter": "OpenRouter",
-      "anthropic": "Anthropic"
+      "anthropic": "Anthropic",
+      "compatible": "API, совместимый с OpenAI"
     },
     "model": "Идентификатор модели",
     "key": "Ключ API",
@@ -1827,7 +1830,27 @@
       "new_issue": "Новая ошибка",
       "regression": "Регрессия",
       "manual": "Вручную"
-    }
+    },
+    "agent": "Агент",
+    "checks": "Проверка",
+    "harness": {
+      "native": "Erivo Native",
+      "hermes": "Hermes"
+    },
+    "verification": {
+      "static": "Только статическая проверка",
+      "runner": "Изолированные тесты в Kubernetes",
+      "ci": "CI после публикации"
+    },
+    "checkStatus": {
+      "not_run": "Тесты не запускались",
+      "passed": "Тесты пройдены",
+      "failed": "Тесты не пройдены",
+      "pending_ci": "Ожидание CI"
+    },
+    "download": "Скачать патч",
+    "gatewayRequired": "Попросите администратора настроить AUTOFIX_GATEWAY_URL для Kubernetes.",
+    "endpointRequired": "Администратор отключил этот адрес API."
   },
   "analysis": {
     "suspects": "Возможные коммиты-источники",

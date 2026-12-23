@@ -2657,7 +2657,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "disabled" | "analyze" | "draft_pr";
+            mode: "disabled" | "analyze" | "suggest" | "draft_pr";
             /** Can Start */
             can_start: boolean;
         };
@@ -2682,6 +2682,20 @@ export interface components {
             summary: string | null;
             /** Pr Url */
             pr_url: string | null;
+            /** Patch */
+            patch?: string | null;
+            /** Base Sha */
+            base_sha?: string | null;
+            /** Harness */
+            harness?: ("native" | "hermes") | null;
+            /** Model */
+            model?: string | null;
+            /** Mode */
+            mode?: ("disabled" | "analyze" | "suggest" | "draft_pr") | null;
+            /** Verification */
+            verification?: ("static" | "runner" | "ci") | null;
+            /** Check Status */
+            check_status?: ("not_run" | "passed" | "failed" | "pending_ci") | null;
             /**
              * Created At
              * Format: date-time
@@ -2698,18 +2712,35 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "disabled" | "analyze" | "draft_pr";
+            mode: "disabled" | "analyze" | "suggest" | "draft_pr";
             /**
              * Provider
              * @enum {string}
              */
-            provider: "openai" | "anthropic" | "openrouter";
+            provider: "openai" | "anthropic" | "openrouter" | "compatible";
             /** Model */
             model: string;
-            /** Profile */
+            /**
+             * Harness
+             * @default native
+             * @enum {string}
+             */
+            harness: "native" | "hermes";
+            /**
+             * Verification
+             * @default static
+             * @enum {string}
+             */
+            verification: "static" | "runner" | "ci";
+            /**
+             * Profile
+             * @default
+             */
             profile: string;
             /** Consent */
             consent: boolean;
+            /** Compatible Url */
+            compatible_url?: string | null;
             /** Api Key */
             api_key?: string | null;
         };
@@ -2721,15 +2752,30 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "disabled" | "analyze" | "draft_pr";
+            mode: "disabled" | "analyze" | "suggest" | "draft_pr";
             /**
              * Provider
              * @enum {string}
              */
-            provider: "openai" | "anthropic" | "openrouter";
+            provider: "openai" | "anthropic" | "openrouter" | "compatible";
             /** Model */
             model: string;
-            /** Profile */
+            /**
+             * Harness
+             * @default native
+             * @enum {string}
+             */
+            harness: "native" | "hermes";
+            /**
+             * Verification
+             * @default static
+             * @enum {string}
+             */
+            verification: "static" | "runner" | "ci";
+            /**
+             * Profile
+             * @default
+             */
             profile: string;
             /** Consent */
             consent: boolean;
@@ -2739,6 +2785,10 @@ export interface components {
             profiles: string[];
             /** Github Bound */
             github_bound: boolean;
+            /** Gateway Ready */
+            gateway_ready: boolean;
+            /** Compatible Url */
+            compatible_url: string | null;
         };
         /** BindingIn */
         BindingIn: {

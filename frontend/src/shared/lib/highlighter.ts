@@ -7,6 +7,7 @@ const languages = {
 	cpp: () => import("shiki/langs/cpp.mjs"),
 	csharp: () => import("shiki/langs/csharp.mjs"),
 	css: () => import("shiki/langs/css.mjs"),
+	diff: () => import("shiki/langs/diff.mjs"),
 	go: () => import("shiki/langs/go.mjs"),
 	html: () => import("shiki/langs/html.mjs"),
 	java: () => import("shiki/langs/java.mjs"),

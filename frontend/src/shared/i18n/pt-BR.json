@@ -1759,17 +1759,19 @@
     "invalidRepository": "Informe a URL HTTPS de um repositório em github.com ou gitlab.com.",
     "branch": "Branch de destino",
     "repositoryHint": "O AutoFix requer o GitHub. Depois de mudar o repositório ou a branch, salve o projeto e reative o AutoFix.",
-    "description": "O Hermes analisa periodicamente os novos problemas e as regressões em uma tarefa separada do Kubernetes para cada problema.",
+    "description": "O AutoFix analisa novos erros e regressões na frequência programada. Você também pode iniciá-lo na aba Análise.",
     "modeLabel": "Modo",
     "mode": {
       "disabled": "Desativado",
       "analyze": "Apenas análise",
-      "draft_pr": "Análise e rascunho de PR"
+      "draft_pr": "Análise e rascunho de PR",
+      "suggest": "Sugerir correção"
     },
     "info": {
       "disabled": "O AutoFix está desativado nas configurações do projeto.",
-      "analyze": "O Hermes analisa o código e salva um relatório sem fazer alterações no GitHub.",
-      "draft_pr": "Se a correção passar nas verificações, o Erivo abrirá um rascunho de PR no GitHub para revisão."
+      "analyze": "O agente revisa o código e salva um relatório sem alterar o GitHub.",
+      "draft_pr": "Permitir que o Erivo crie uma branch e um rascunho de PR no GitHub. Isso pode acionar a CI.",
+      "suggest": "Revise e baixe o patch na aba Análise. Nada será alterado no GitHub."
     },
     "profile": "Perfil do Kubernetes",
     "pickProfile": "Escolha um perfil",
@@ -1780,7 +1782,8 @@
     "providers": {
       "openai": "OpenAI",
       "openrouter": "OpenRouter",
-      "anthropic": "Anthropic"
+      "anthropic": "Anthropic",
+      "compatible": "API compatível com OpenAI"
     },
     "model": "ID do modelo",
     "key": "Chave de API",
@@ -1809,7 +1812,27 @@
       "new_issue": "Novo problema",
       "regression": "Regressão",
       "manual": "Manual"
-    }
+    },
+    "agent": "Agente",
+    "checks": "Verificação",
+    "harness": {
+      "native": "Erivo Native",
+      "hermes": "Hermes"
+    },
+    "verification": {
+      "static": "Somente análise estática",
+      "runner": "Testes isolados no Kubernetes",
+      "ci": "CI após a publicação"
+    },
+    "checkStatus": {
+      "not_run": "Testes não executados",
+      "passed": "Testes aprovados",
+      "failed": "Falha nos testes",
+      "pending_ci": "Aguardando CI"
+    },
+    "download": "Baixar patch",
+    "gatewayRequired": "Peça ao administrador para configurar AUTOFIX_GATEWAY_URL para o Kubernetes.",
+    "endpointRequired": "Este endereço de API não está mais configurado."
   },
   "analysis": {
     "suspects": "Commits suspeitos",

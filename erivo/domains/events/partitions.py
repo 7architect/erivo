@@ -8,6 +8,8 @@ from erivo.core.db import Database
 from erivo.core.settings import Settings
 from erivo.core.sql import is_sqlite
 from erivo.domains.alerts.models import AlertDelivery, NotificationOutbox, NotificationTrigger
+from erivo.domains.autofix.models import PATCH_TTL
+from erivo.domains.autofix.repository import AutoFixRepository
 from erivo.domains.events.models import Attachment, Event, EventReceipt
 from erivo.domains.events.storage import LocalStorage, S3Storage
 from erivo.domains.issues.models import Issue, IssueOccurrence, IssueStatBucket
@@ -90,6 +92,7 @@ class PartitionManager:
 
         issue_cutoff = now - timedelta(days=self._settings.ISSUE_RETENTION_DAYS)
         async with self._database.transaction() as session:
+            await AutoFixRepository(session).expire_patches(now - PATCH_TTL)
             await session.execute(
                 delete(AlertDelivery).where(AlertDelivery.created_at < issue_cutoff)
             )

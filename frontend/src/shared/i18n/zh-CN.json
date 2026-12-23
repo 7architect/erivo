@@ -1759,17 +1759,19 @@
     "invalidRepository": "请输入 github.com 或 gitlab.com 上的 HTTPS 仓库地址。",
     "branch": "目标分支",
     "repositoryHint": "AutoFix 需要使用 GitHub。更改仓库或分支后，请保存项目并重新启用 AutoFix。",
-    "description": "Hermes 会定期分析新问题和回归问题，每个问题都在独立的 Kubernetes 任务中处理。",
+    "description": "AutoFix 定期分析新错误和回归问题，也可从“分析”选项卡手动启动。",
     "modeLabel": "模式",
     "mode": {
       "disabled": "已停用",
       "analyze": "仅分析",
-      "draft_pr": "分析并创建 PR 草稿"
+      "draft_pr": "分析并创建 PR 草稿",
+      "suggest": "建议修复方案"
     },
     "info": {
       "disabled": "项目设置中已停用 AutoFix。",
-      "analyze": "Hermes 会检查代码并保存报告，不会修改 GitHub 上的内容。",
-      "draft_pr": "如果修复通过检查，Erivo 将在 GitHub 上创建 PR 草稿，供开发者审核。"
+      "analyze": "智能体会检查代码并保存报告，不会修改 GitHub 仓库。",
+      "draft_pr": "允许 Erivo 在 GitHub 上创建分支和草稿 PR。这可能会触发 CI。",
+      "suggest": "在“分析”中查看并下载补丁。不会修改 GitHub 仓库。"
     },
     "profile": "Kubernetes 配置",
     "pickProfile": "选择配置",
@@ -1780,7 +1782,8 @@
     "providers": {
       "openai": "OpenAI",
       "openrouter": "OpenRouter",
-      "anthropic": "Anthropic"
+      "anthropic": "Anthropic",
+      "compatible": "兼容 OpenAI 的 API"
     },
     "model": "模型 ID",
     "key": "API 密钥",
@@ -1809,7 +1812,27 @@
       "new_issue": "新问题",
       "regression": "回归问题",
       "manual": "手动启动"
-    }
+    },
+    "agent": "智能体",
+    "checks": "验证方式",
+    "harness": {
+      "native": "Erivo Native",
+      "hermes": "Hermes"
+    },
+    "verification": {
+      "static": "仅静态检查",
+      "runner": "在 Kubernetes 中进行隔离测试",
+      "ci": "发布后由 CI 验证"
+    },
+    "checkStatus": {
+      "not_run": "未运行测试",
+      "passed": "测试通过",
+      "failed": "测试失败",
+      "pending_ci": "等待 CI"
+    },
+    "download": "下载补丁",
+    "gatewayRequired": "请联系管理员为 Kubernetes 配置 AUTOFIX_GATEWAY_URL。",
+    "endpointRequired": "此 API 地址已停用。"
   },
   "analysis": {
     "suspects": "可疑提交",

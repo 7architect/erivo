@@ -86,6 +86,7 @@ class AutoFixQueue:
         reason: str | None = None,
         summary: str | None = None,
         pr_url: str | None = None,
+        patch: str | None = None,
         retryable: bool = False,
     ) -> bool:
         if status not in ("succeeded", "failed", "cancelled"):
@@ -95,13 +96,22 @@ class AutoFixQueue:
             row = await AutoFixRepository(session).locked(run.id, now)
             if row is None or row.lease_token != run.lease_token:
                 return False
-            row.state = {}
             row.lease_token = None
             row.reason = reason
             if status == "failed" and retryable and row.attempt < MAX_ATTEMPTS:
+                if row.state.get("phase") != "publish":
+                    row.state = {}
                 row.status = "queued"
                 row.due_at = now + timedelta(minutes=2 ** (row.attempt - 1))
             else:
+                phase = row.state.get("phase")
+                row.state = row.state.get("history", {})
+                if phase == "checks" and status == "failed":
+                    row.state["check_status"] = "failed"
+                elif pr_url and row.state.get("verification") == "ci":
+                    row.state["check_status"] = "pending_ci"
+                if patch:
+                    row.state = {**row.state, "patch": patch}
                 row.status = status
                 row.summary = summary
                 row.pr_url = pr_url
